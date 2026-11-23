@@ -872,6 +872,24 @@
       </div>
     </div>
 
+    <!-- Tanı merkezi: tüm adımlarda görünen, indirilebilir deneme kaydı -->
+    <div id="tanilama-merkezi" class="rule-box mt-3" style="display:none; background:#f8fafc; border-left:4px solid #2563eb;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div>
+          <strong>Tanı Merkezi</strong>
+          <div id="tanilama-ozet" class="help" style="margin-top:4px;">Deneme başlatılmadı.</div>
+        </div>
+        <div class="flex gap-1">
+          <button type="button" class="btn btn-sm btn-secondary" onclick="tanilamaRaporunuIndir()">Tanı raporunu indir</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="tanilamaRaporunuKopyala()">Özeti kopyala</button>
+        </div>
+      </div>
+      <details id="tanilama-detay" style="margin-top:10px;">
+        <summary style="cursor:pointer; font-weight:700;">Aşama kaydı ve karar kanıtı</summary>
+        <div id="tanilama-olaylar" style="margin-top:8px; max-height:240px; overflow:auto;"></div>
+      </details>
+    </div>
+
     <!-- STEP 1: Genel Ayarlar -->
     <div class="step-content active" id="step-1">
       <h2>📅 Dönem Ayarları</h2>
@@ -1230,7 +1248,7 @@
             title="Tüm personelin mazeretlerini, yıllık izinlerini ve nöbet izinlerini sıfırlar">
             <i class="fa-solid fa-trash-can"></i> Tümünü Temizle
           </button>
-          <input type="file" id="mazeret-excel" hidden accept=".xlsx,.xls" onchange="mazeretExcelYukle(this)">
+          <input type="file" id="mazeret-excel" hidden accept=".xlsx,.xls,.xlsm" onchange="mazeretExcelYukle(this)">
           <input type="file" id="kadro-dosya" hidden accept=".json,application/json" onchange="kadroDosyaYukle(this)">
         </div>
       </div>
@@ -1276,8 +1294,8 @@
             <i class="fa-solid fa-calculator"></i> Yeniden Hesapla
           </button>
           <button class="btn btn-sm" style="background:#059669; color:#fff;" onclick="hedefleriHesapla()"
-            title="Hazırlık analizini tekrar çalıştır">
-            <i class="fa-solid fa-magnifying-glass-chart"></i> Hazırlık Analizi
+            title="Hedefleri hızlıca yeniden hesaplatır">
+            <i class="fa-solid fa-bullseye"></i> Hedefleri Görüntüle
           </button>
           <button class="btn btn-warning btn-sm" onclick="verileriSifirla()"
             title="Tüm hesaplamaları ve cache'i temizle">
@@ -1555,6 +1573,136 @@
     let bekleyenHazirlikKarari = null;
     let aktifPlanKontrati = null;
     let aktifPlanHash = null;
+    // Her hedef/kapasite/final denemesini tek bir izde birleştirir.
+    let tanilamaDenemeId = null;
+    let tanilamaIstekSayac = 0;
+    let tanilamaOlaylar = [];
+    const TANILAMA_SURUMU = 'web-diagnostics-v1';
+
+    function tanilamaIdOlustur(prefix = 'deneme') {
+      const rastgele = (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+        ? globalThis.crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      return `${prefix}-${rastgele}`;
+    }
+
+    function tanilamaDenemesiBaslat(neden = 'kullanici') {
+      if (!tanilamaDenemeId) {
+        tanilamaDenemeId = tanilamaIdOlustur();
+        tanilamaOlayi('istemci', 'DENEME_BASLADI', { neden });
+      }
+      return tanilamaDenemeId;
+    }
+
+    function tanilamaYeniDeneme(neden = 'kullanici') {
+      tanilamaDenemeId = tanilamaIdOlustur();
+      tanilamaIstekSayac = 0;
+      tanilamaOlaylar = [];
+      tanilamaDenemesiBaslat(neden);
+    }
+
+    function tanilamaOlayi(asama, durum, detay = {}) {
+      const olay = {
+        zaman: new Date().toISOString(),
+        asama: String(asama || 'BILINMIYOR').toUpperCase(),
+        durum: String(durum || 'BILINMIYOR').toUpperCase(),
+        detay: detay && typeof detay === 'object' ? detay : { mesaj: String(detay) }
+      };
+      tanilamaOlaylar.push(olay);
+      if (tanilamaOlaylar.length > 120) tanilamaOlaylar.shift();
+      tanilamaMerkeziGuncelle();
+    }
+
+    function tanilamaIstek() {
+      tanilamaDenemesiBaslat('istek');
+      tanilamaIstekSayac += 1;
+      return {
+        denemeId: tanilamaDenemeId,
+        istekId: `${tanilamaDenemeId}-istek-${tanilamaIstekSayac}`,
+        istemciSurum: TANILAMA_SURUMU
+      };
+    }
+
+    function tanilamaKisaDetay(deger) {
+      try {
+        const metin = typeof deger === 'string' ? deger : JSON.stringify(deger);
+        return metin.length > 900 ? `${metin.slice(0, 900)}…` : metin;
+      } catch (_) { return String(deger); }
+    }
+
+    function tanilamaRaporObjesi() {
+      return {
+        surum: TANILAMA_SURUMU,
+        denemeId: tanilamaDenemeId,
+        olusturma: new Date().toISOString(),
+        girdi: {
+          yil: document.getElementById('inp-yil')?.value || null,
+          ay: document.getElementById('inp-ay')?.value || null,
+          gunlukSlot: document.getElementById('inp-gunluk')?.value || null,
+          araGun: document.getElementById('inp-aragun')?.value || null,
+          personel: personelListesi.length,
+          gorev: gorevler.length,
+          kural: kurallar.length,
+          manuelAtama: manuelAtamalar.length
+        },
+        olaylar: tanilamaOlaylar,
+        sonKapasite: hazirlikKapasiteSonucu ? {
+          durum: hazirlikKapasiteSonucu.durum,
+          analiz_id: hazirlikKapasiteSonucu.analiz_id || null,
+          neden: hazirlikKapasiteSonucu.neden || null,
+          teshis: hazirlikKapasiteSonucu.teshis || null,
+          kismi_cozum: hazirlikKapasiteSonucu.kismi_cozum ? {
+            doldurulan_slot: hazirlikKapasiteSonucu.kismi_cozum.doldurulan_slot,
+            bos_slot: hazirlikKapasiteSonucu.kismi_cozum.bos_slot,
+            toplam_slot: hazirlikKapasiteSonucu.kismi_cozum.toplam_slot,
+            solver_status: hazirlikKapasiteSonucu.kismi_cozum.solver_status
+          } : null
+        } : null,
+        sonSolverTanisi: solverSorunRaporu || null
+      };
+    }
+
+    function tanilamaOzetMetni() {
+      const son = tanilamaOlaylar[tanilamaOlaylar.length - 1];
+      if (!son) return 'Deneme başlatılmadı.';
+      let karar = null;
+      for (let i = tanilamaOlaylar.length - 1; i >= 0; i -= 1) {
+        if (['INFEASIBLE', 'UNKNOWN', 'FEASIBLE', 'HATA'].includes(tanilamaOlaylar[i].durum)) {
+          karar = tanilamaOlaylar[i];
+          break;
+        }
+      }
+      return `Deneme: ${tanilamaDenemeId || '-'} · Son aşama: ${son.asama}/${son.durum}`
+        + (karar ? ` · Son karar: ${karar.asama}/${karar.durum}` : '');
+    }
+
+    function tanilamaMerkeziGuncelle() {
+      const panel = document.getElementById('tanilama-merkezi');
+      if (!panel || !tanilamaOlaylar.length) return;
+      panel.style.display = 'block';
+      const ozet = document.getElementById('tanilama-ozet');
+      if (ozet) ozet.textContent = tanilamaOzetMetni();
+      const liste = document.getElementById('tanilama-olaylar');
+      if (liste) liste.innerHTML = tanilamaOlaylar.slice(-40).map(x =>
+        `<div style="padding:5px 7px; margin:3px 0; background:#fff; border-left:3px solid ${['INFEASIBLE','HATA'].includes(x.durum) ? '#dc2626' : x.durum === 'UNKNOWN' ? '#d97706' : '#2563eb'}; font-size:12px;">`
+        + `<strong>${escapeHtml(x.asama)} / ${escapeHtml(x.durum)}</strong> · ${escapeHtml(new Date(x.zaman).toLocaleTimeString('tr-TR'))}`
+        + `<div class="help">${escapeHtml(tanilamaKisaDetay(x.detay))}</div></div>`
+      ).join('');
+    }
+
+    function tanilamaRaporunuIndir() {
+      const blob = new Blob([JSON.stringify(tanilamaRaporObjesi(), null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `nobet-tanilama-${tanilamaDenemeId || 'rapor'}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function tanilamaRaporunuKopyala() {
+      const metin = JSON.stringify(tanilamaRaporObjesi(), null, 2);
+      try { await navigator.clipboard.writeText(metin); alert('Tanı raporu panoya kopyalandı.'); }
+      catch (_) { window.prompt('Tanı raporunu kopyalayın:', metin); }
+    }
 
     // Saat değerleri
     const SAAT_DEGER = { hici: 8, prs: 8, cum: 16, cmt: 24, pzr: 16 };
@@ -3700,6 +3848,10 @@
         const p3 = document.getElementById('birlikte-p3').value;
         const secilen = [p1, p2, p3].filter(v => v);
         if (secilen.length < 2) return alert('En az 2 kişi seçiniz');
+        // Birlikte yazılacaklar Excel/VBA'da bir tercih ve aynı görev ailesinde
+        // eşleştirme kuralıdır; grubun ayın her gününde aynı anda çalışmasını
+        // zorlayan hard kısıt değildir. Mutlak eşitlik isteniyorsa kayıt daha
+        // sonra açıkça `hard` politika ile işaretlenebilir.
         kurallar.push({ tur: 'birlikte', kisiler: [...new Set(secilen)], politika: 'soft' });
       }
       hedefleriBayatIsaretle('Personel kuralı eklendi.');
@@ -4170,6 +4322,17 @@
       };
     }
 
+    function normalizeLoadedKural(kural) {
+      if (!kural || typeof kural !== 'object') return kural;
+      // Eski arayüz kayıtlarında birlikte kuralının politika alanı yoktu.
+      // Excel/VBA ile uyumlu varsayılan, birlikte çalışmayı tercih etmektir;
+      // günlük eşitlik ancak açıkça hard seçilmişse uygulanır.
+      if (kural.tur === 'birlikte' && !Object.prototype.hasOwnProperty.call(kural, 'politika') && !kural.aslaGevsetme) {
+        return { ...kural, politika: 'soft' };
+      }
+      return kural;
+    }
+
     function gorevKisitlamaListesiGuncelle() {
       const container = document.getElementById('gorev-kisitlama-liste');
       if (!container) return;
@@ -4366,18 +4529,122 @@
 
           const workbook = new ExcelJS.Workbook();
           await workbook.xlsx.load(e.target.result);
-          const worksheet = workbook.worksheets[0];
+
+          const excelCellText = (value) => {
+            if (value && typeof value === 'object') {
+              if (Array.isArray(value.richText)) return value.richText.map(part => part?.text || '').join('');
+              if (value.text != null) return String(value.text);
+              if (value.result != null) return String(value.result);
+            }
+            return value == null ? '' : String(value);
+          };
+
+          // Çalışma Listesi dosyalarında ilk sayfa genellikle yıllık nöbet
+          // çetelemesidir. Mazeret kaynağı ise "Çalışma Listesi" sayfasıdır
+          // (A=Sıra, B=Personel, C:AF=1..31 günleri). Eski kod ilk sayfayı
+          // ve A sütununu seçtiği için bu dosyada hiç kimse doğru okunmuyordu.
+          const normSheet = (s) => normalizeAd(String(s || ''));
+          let worksheet = workbook.worksheets.find(ws => {
+            const n = normSheet(ws.name);
+            return n.includes('calisma listesi') || n.includes('çalisma listesi');
+          });
+          if (!worksheet) {
+            // Sayfa adı farklıysa başlık satırından güvenli biçimde seç.
+            worksheet = workbook.worksheets.find(ws => {
+              const maxRows = Math.min(ws.rowCount || 0, 15);
+              const maxCols = Math.min(ws.columnCount || 0, 40);
+              for (let r = 1; r <= maxRows; r++) {
+                let hasPersonel = false;
+                let hasDayOneTwo = false;
+                for (let c = 1; c <= maxCols; c++) {
+                  const v = ws.getRow(r).getCell(c).value;
+                  const t = normalizeAd(excelCellText(v));
+                  if (t === 'personel' || t.includes('ad soyad')) hasPersonel = true;
+                  if (excelCellText(v).trim() === '1' &&
+                    excelCellText(ws.getRow(r).getCell(c + 1).value).trim() === '2') {
+                    hasDayOneTwo = true;
+                  }
+                }
+                if (hasPersonel && hasDayOneTwo) return true;
+              }
+              return false;
+            });
+          }
+          if (!worksheet) worksheet = workbook.worksheets[0];
+          if (!worksheet) { alert('Excel dosyasında sayfa bulunamadı.'); return; }
+
+          // İsim sütununu ve gün başlık satırını tespit et. Standart şablon
+          // B4=Personel, C4=1 düzenini destekler; eski A1 düzeni de korunur.
+          let nameCol = 1;
+          let dayStartCol = 2;
+          let headerRow = 1;
+          let headerFound = false;
+          const maxRows = Math.min(worksheet.rowCount || 0, 20);
+          const maxCols = Math.min(worksheet.columnCount || 0, 80);
+          for (let r = 1; r <= maxRows; r++) {
+            let personelCol = null;
+            let firstDayCol = null;
+            for (let c = 1; c <= maxCols; c++) {
+              const v = worksheet.getRow(r).getCell(c).value;
+              const t = normalizeAd(excelCellText(v));
+              if (t === 'personel' || t.includes('ad soyad')) personelCol = c;
+              if (excelCellText(v).trim() === '1' &&
+                excelCellText(worksheet.getRow(r).getCell(c + 1).value).trim() === '2') {
+                firstDayCol = c;
+              }
+            }
+            if (personelCol && firstDayCol) {
+              nameCol = personelCol;
+              dayStartCol = firstDayCol;
+              headerRow = r;
+              headerFound = true;
+              break;
+            }
+          }
+          // Eski şablonlarda başlıklar sayısal gün yerine serbest metin olabilir.
+          // Yalnız ilk veri satırında mevcut personel adını doğrulayabiliyorsak
+          // A=personel, B=1. gün düzenine güvenli geri dönüş yap.
+          if (!headerFound) {
+            for (let r = 1; r <= Math.min(maxRows, 6); r++) {
+              const adayAd = excelCellText(worksheet.getRow(r).getCell(1).value).trim();
+              if (adayAd && personelListesi.some(p => p.ad && normalizeAd(p.ad) === normalizeAd(adayAd))) {
+                nameCol = 1;
+                dayStartCol = 2;
+                headerRow = Math.max(0, r - 1);
+                headerFound = true;
+                break;
+              }
+            }
+          }
+          if (!headerFound) {
+            const sayfalar = workbook.worksheets.map(ws => ws.name).join(', ');
+            console.warn('[MAZERET] Personel/gün başlıkları bulunamadı; içe aktarma durduruldu.', {
+              sayfa: worksheet.name, sayfalar
+            });
+            alert('Excel dosyasında Personel ve gün (1, 2, 3...) başlıkları bulunamadı. ' +
+              'Çalışma Listesi sayfasını içeren dosyayı seçin.');
+            input.value = '';
+            return;
+          }
+
+          console.info('[MAZERET] Excel kaynağı seçildi:', {
+            sayfa: worksheet.name,
+            baslikSatiri: headerRow,
+            isimSutunu: nameCol,
+            gunBaslangicSutunu: dayStartCol,
+            gunSayisi
+          });
 
           let yuklenen = 0;
           const eslesmeyenAdlar = new Set();
           let nobetler = []; // 08:00-08:00 olan hücreler için
 
-          // Satırları tara (2'den başla, 1 header)
+          // Satırları tara (tespit edilen başlıktan sonraki veri satırları)
           worksheet.eachRow((row, rowNumber) => {
-            if (rowNumber === 1) return; // Header atla
+            if (rowNumber <= headerRow) return; // başlık satırlarını atla
 
-            const adCell = row.getCell(1);
-            const ad = adCell.value ? String(adCell.value).trim() : '';
+            const adCell = row.getCell(nameCol);
+            const ad = excelCellText(adCell.value).trim();
             if (!ad) return;
             const adNorm = normalizeAd(ad);
             if (/^\d+(?:[./-]\d+)*$/.test(adNorm) || adNorm.length < 3) return;
@@ -4398,18 +4665,14 @@
               return;
             }
 
-            // Sütunları tara (2'den başla, 1 ad sütunu)
-            for (let col = 2; col <= gunSayisi + 1; col++) {
+            // Gün sütunlarını tara (Çalışma Listesi'nde C sütunundan başlar)
+            for (let gun = 1; gun <= gunSayisi; gun++) {
+              const col = dayStartCol + gun - 1;
               const cell = row.getCell(col);
-              const gun = col - 1; // Sütun 2 = Gün 1
-
-              if (gun > gunSayisi) break;
 
               // Hücre değeri
               let valStr = '';
-              if (cell.value) {
-                valStr = String(cell.value).toUpperCase().trim();
-              }
+              valStr = excelCellText(cell.value).toUpperCase().trim();
 
               // Hücre arka plan rengi kontrol
               let bgColor = '';
@@ -4483,6 +4746,13 @@
             console.warn(`[MAZERET] ${eslesmeyenAdlar.size} satir personel listesiyle eslesmedi:`,
               [...eslesmeyenAdlar].slice(0, 20));
           }
+          console.info('[MAZERET] Excel içe aktarma özeti:', {
+            sayfa: worksheet.name,
+            eslesenPersonel: personelListesi.length - eslesmeyenAdlar.size,
+            eslesmeyenSatir: eslesmeyenAdlar.size,
+            yuklenen,
+            nobetKaydi: nobetler.length
+          });
 
           input.value = '';
           mazeretGridOlustur();
@@ -5469,6 +5739,9 @@
       }
 
       try {
+        if (!tanilamaDenemeId || tanilamaOlaylar.at(-1)?.asama === 'FINAL') {
+          tanilamaYeniDeneme('hedef_hesapla');
+        }
         hedefHesaplamaKilidiAc();
 
         // Personel listesi boşsa uyar
@@ -5492,6 +5765,11 @@
         }
       } catch (error) {
         console.error('Hedef hesaplama hatası:', error);
+        tanilamaOlayi('HEDEF', error?.hazirlikKullaniciIptali ? 'KULLANICI_DURDURDU' : 'HATA', {
+          mesaj: error?.message || String(error),
+          hedefModeliHatasi: error?.hedefModeliHatasi === true,
+          tani: error?.hedefTanisi || null
+        });
         if (!error?.hazirlikKullaniciIptali) hedefHatasiniGoster(error);
       } finally {
         hedefHesaplamaKilidiKapat();
@@ -7954,7 +8232,14 @@
 
       const kaydet = () => {
         const yeniDeger = parseInt(input.value) || 0;
-        personelListesi[idx].hedef[tip] = yeniDeger;
+        const p = personelListesi[idx];
+        p.hedef[tip] = yeniDeger;
+        // Elle düzenlenen hedef, yeniden hesaplamada kaybolmaması için
+        // kullanıcının açık hedef kilidi olarak saklanır. Aksi halde hedef
+        // isteği p.hedef alanını göndermediğinden backend yeni CP-SAT hedefi
+        // seçer ve hücredeki değer sessizce geri yazılır.
+        kilitliHedefler[String(p.id)] = { ...p.hedef };
+        hedefleriBayatIsaretle('Hedef hücresi elle düzenlendi.');
         hedefTablosuGuncelle();
         ozelGorevSectionGuncelle(); // Toplam Hedef badge'ini güncelle
         kaydetDebounced();
@@ -9914,6 +10199,7 @@
     }
 
     function hazirlikKapasiteEylemiUygula(eylem) {
+      tanilamaOlayi('KAPASITE', `KULLANICI_${String(eylem || 'BILINMIYOR').toUpperCase()}`, {});
       const guncelImza = cozumGirdiImzasiOlustur();
       const analizImzasi = hazirlikKapasiteSonucu?._girdiImzasi;
       if (!analizImzasi || analizImzasi !== guncelImza) {
@@ -9987,7 +10273,13 @@
     async function hazirlikKapasiteKontrolEt(requestData) {
       const girdiImzasi = cozumGirdiImzasiOlustur();
       while (true) {
-        console.log('[HEDEF] Tam görev-slotu hazırlık kapasitesi kontrol ediliyor...');
+        tanilamaOlayi('KAPASITE', 'ISTEK_BASLADI', {
+          personel: requestData?.personeller?.length || 0,
+          gun: requestData?.gunSayisi || '-',
+          slot: requestData?.slotSayisi || 0,
+          araGun: requestData?.araGun
+        });
+        console.log('[KAPASITE] Tam görev-slotu hazırlık kapasitesi kontrol ediliyor...');
         const response = await authFetch(BACKEND_URL_KAPASITE, {
           method: 'POST',
           body: JSON.stringify(requestData),
@@ -10019,7 +10311,20 @@
         };
         hazirlikKismiCozumOnayi = null;
         const durum = normalize.durum;
-        console.log(`[HEDEF] Hazırlık kapasite sonucu: ${durum}`);
+        console.log(`[KAPASITE] Hazırlık kapasite sonucu: ${durum}`);
+        tanilamaOlayi('KAPASITE', durum, {
+          http: response.status,
+          mesaj: normalize.fizibilite?.mesaj || normalize.neden?.mesaj || '',
+          trace: result.tanilama || null,
+          neden: normalize.neden || null,
+          teshis: normalize.teshis || null,
+          kismi: normalize.kismiCozum ? {
+            doldurulan_slot: normalize.kismiCozum.doldurulan_slot,
+            bos_slot: normalize.kismiCozum.bos_slot,
+            toplam_slot: normalize.kismiCozum.toplam_slot,
+            solver_status: normalize.kismiCozum.solver_status
+          } : null
+        });
 
         if (durum === 'FEASIBLE') {
           hazirlikKapasiteSonucuGoster(hazirlikKapasiteSonucu);
@@ -10030,9 +10335,19 @@
         aktifPlanKontrati = null;
         aktifPlanHash = null;
         cozumuGecersizKil(`Hazırlık kapasite durumu ${durum}`);
+        // Liste oluşturma 6. adımdan başlatıldıysa karar paneli 5. adımda
+        // kalır. Adımı değiştirmeden Promise beklemek spinner'ın sonsuza
+        // kadar "Oluşturuluyor" görünmesine neden olur.
+        if (currentStep !== 5) goStep(5);
         const kararPromise = hazirlikKullaniciKarariBekle(girdiImzasi);
         hazirlikKapasiteSonucuGoster(hazirlikKapasiteSonucu);
+        document.getElementById('hazirlik-analizi')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        tanilamaOlayi('KAPASITE', 'KULLANICI_KARARI_BEKLENIYOR', {
+          durum,
+          mesaj: 'Rapor 5. adımda açıldı; devam için kullanıcı kararı gerekiyor.'
+        });
         const eylem = await kararPromise;
+        tanilamaOlayi('KAPASITE', `KARAR_${String(eylem || 'BILINMIYOR').toUpperCase()}`, {});
         if (eylem === 'retry') continue;
         if (eylem === 'partial_adopted') return { ...result, action: eylem };
         throw hazirlikSessizIptalHatasi(eylem);
@@ -10042,6 +10357,10 @@
     // OR-Tools ile hedef hesapla
     async function hedefHesaplaOrtools() {
       const istekImzasi = cozumGirdiImzasiOlustur();
+      // Hedef yeniden üretildiğinde önceki tam-kapasite kanıtı bu yeni
+      // snapshot'a ait olmayabilir. Kapasiteyi final adımında yeniden doğrula.
+      hazirlikKapasiteSonucu = null;
+      hazirlikKismiCozumOnayi = null;
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
@@ -10192,18 +10511,17 @@
         kisitlamaExclusive,
         resmiTatiller: resmiTatiller.map(t => ({ gun: t.gun, tip: t.tip }))
       };
-
+      requestData.tanilama = tanilamaIstek();
+      requestData.frontendLoglar = _debugLogBuffer.slice(-100);
+      tanilamaOlayi('HEDEF', 'ISTEK_BASLADI', {
+        personel: personelData.length, gun: gunSayisi, slot: gorevData.length,
+        kural: kuralData.length, araGun
+      });
       console.log(`[HEDEF] OR-Tools hedef isteği: ${personelData.length} personel, ${gunSayisi} gün, ${gorevData.length} görev, ${kuralData.length} kural`);
 
-      const kapasiteKarari = await hazirlikKapasiteKontrolEt(requestData);
-      if (kapasiteKarari?.action === 'partial_adopted') {
-        return {
-          basari: true,
-          kismiCozumBenimsendi: true,
-          mesaj: 'Tam modelin geçerli kısmi çizelgesi kullanıcı onayıyla benimsendi.'
-        };
-      }
-
+      // Hedef önizlemesi yalnız hedef modelini çalıştırır. Tam görev-slotu
+      // kapasite kanıtı daha sonra liste oluşturma adımında yapılır; böylece
+      // hedef ekranı uzun kapasite/what-if ve kullanıcı kararını beklemez.
       const response = await authFetch(BACKEND_URL_HEDEF, {
         method: 'POST',
         body: JSON.stringify(requestData),
@@ -10215,7 +10533,14 @@
       }
 
       const result = await response.json();
+
       console.log(`[HEDEF] OR-Tools hedef sonucu: basari=${result.basari}, ${result.hedefler?.length || 0} hedef, mesaj=${result.mesaj || 'yok'}`);
+      tanilamaOlayi('HEDEF', result.basari ? 'FEASIBLE' : (result.durum || result.karar_durumu || 'UNKNOWN'), {
+        http: response.status, mesaj: result.mesaj || result.error || '',
+        hedef: result.hedefler?.length || 0,
+        trace: result.tanilama || null,
+        onKontrol: result.istatistikler?.on_kontrol || null
+      });
       if (istekImzasi !== cozumGirdiImzasiOlustur()) {
         throw hazirlikSessizIptalHatasi('stale');
       }
@@ -10271,6 +10596,10 @@
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
       const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
       const ozelGorevler = getOzelGorevler();
+
+      if (!tanilamaDenemeId || tanilamaOlaylar.at(-1)?.asama === 'FINAL') {
+        tanilamaYeniDeneme('liste_olustur');
+      }
 
       // Değişim kayıtlarını sıfırla
       gunTipiDegisimKayitlari = [];
@@ -10403,6 +10732,11 @@
 
       } catch (error) {
         console.error('Backend hatası:', error);
+        tanilamaOlayi('UI', error?.hazirlikKullaniciIptali ? 'KULLANICI_DURDURDU' : 'HATA', {
+          mesaj: error?.message || String(error),
+          hazirlikEylemi: error?.hazirlikEylemi || null,
+          hedefModeliHatasi: error?.hedefModeliHatasi === true
+        });
         if (error?.hazirlikKullaniciIptali) {
           console.log('[SOLVER] Hazırlık akışı kullanıcı kararı veya veri değişikliği nedeniyle durduruldu.');
           return;
@@ -10430,6 +10764,7 @@
         solverTeshisGuncelle();
         alert('Nöbet dağıtımı sırasında hata oluştu: ' + error.message + '\n\nOtomatik greedy/yerel fallback kapalı. Lütfen kısıtları gözden geçirip tekrar deneyin.');
       } finally {
+        tanilamaMerkeziGuncelle();
         btnListeOlustur.innerHTML = originalText;
         btnListeOlustur.disabled = false;
       }
@@ -10581,6 +10916,11 @@
         gecmisDonemPolitikasi: GECMIS_DONEM_POLITIKASI,
         tamirPolitikasi: { ...VARSAYILAN_TAMIR_POLITIKASI },
         planHash: aktifPlanHash,
+        // Hedef/kapasite ön izlemesinin doğrulanmış snapshot'ı final solver'a
+        // taşınır; böylece ortak plan ikinci kez CP-SAT ile seçilmez.
+        // Backend bu snapshot'ı doğrular; yoksa eski yeniden hesaplama yoluna
+        // geri döner.
+        planKontrati: aktifPlanKontrati || null,
         kurumProfili: getKurumProfili(),
         maxAraGun: parseInt(document.getElementById('inp-max-aragun')?.value) || 0,
         kisitlamaExclusive: kisitlamaExclusive,
@@ -10593,6 +10933,30 @@
         `manuel=${requestData.manuelAtamalar?.length || 0}, istisna=${requestData.kisitlamaIstisnalari?.length || 0}`
       );
 
+      // Hedef önizlemesinden sonra tam görev-slotu kapasitesini doğrula.
+      // Aynı plan snapshot'ı requestData içinde taşındığı için kapasite
+      // endpoint'i hedefi yeniden üretmeden bu sözleşmeyi tüketebilir.
+      const planImzasi = cozumGirdiImzasiOlustur();
+      const kapasiteHazir = hazirlikKapasiteSonucu
+        && hazirlikKapasiteSonucu._girdiImzasi === planImzasi
+        && String(hazirlikKapasiteSonucu.durum || '').toUpperCase() === 'FEASIBLE';
+      if (!kapasiteHazir) {
+        requestData.tanilama = tanilamaIstek();
+        requestData.frontendLoglar = _debugLogBuffer.slice(-100);
+        const kapasiteKarari = await hazirlikKapasiteKontrolEt(requestData);
+        if (kapasiteKarari?.action === 'partial_adopted') {
+          atananlar = hesaplananListe?.atanan || atananlar;
+          onizlemeGuncelle();
+          return;
+        }
+      }
+
+      requestData.tanilama = tanilamaIstek();
+      requestData.frontendLoglar = _debugLogBuffer.slice(-100);
+      tanilamaOlayi('FINAL', 'ISTEK_BASLADI', {
+        personel: requestData.personeller?.length || 0,
+        gun: gunSayisi, slot: requestData.slotSayisi, araGun
+      });
       const response = await authFetch(BACKEND_URL_ORTOOLS, {
         method: 'POST',
         body: JSON.stringify(requestData),
@@ -10600,6 +10964,12 @@
       });
 
       const result = await response.json();
+      tanilamaOlayi('FINAL', result.basari ? 'FEASIBLE' : (result.durum || result.karar_durumu || 'UNKNOWN'), {
+        http: response.status, mesaj: result.mesaj || result.error || '',
+        sureMs: result.sureMs || 0, trace: result.tanilama || null,
+        status: result.istatistikler?.status || null,
+        teshis: result.teshis || result.istatistikler?.feasibility_debug || null
+      });
 
       // Bayat planın yalnız hash'ini benimsemek eski hedefleri korurdu.
       // Önizlemeyi geçersizleştir; sonraki işlem hedefleri de yenilesin.
@@ -10624,7 +10994,7 @@
       }
       solverDetayLogla(result, requestData);
 
-      if (!response.ok || result.error) {
+      if ((response && !response.ok) || result.error) {
         const hata = new Error(result.error || 'OR-Tools backend hatası');
         if (result.error_type === 'PlanBos') {
           hata.hedefTanisi = result.hedefTanisi || result.istatistikler?.hedef_tanisi || null;
@@ -12701,7 +13071,7 @@
           const data = JSON.parse(saved);
           personelListesi = (data.personelListesi || []).map(normalizeLoadedPersonel);
           resmiTatiller = data.resmiTatiller || [];
-          kurallar = data.kurallar || [];
+          kurallar = (data.kurallar || []).map(normalizeLoadedKural);
           gorevler = (data.gorevler || []).map(normalizeLoadedGorev);
           manuelAtamalar = data.manuelAtamalar || [];
           gorevKisitlamalari = (data.gorevKisitlamalari || []).map(normalizeLoadedGorevKisitlamasi);
@@ -12966,7 +13336,7 @@
 
         gorevler = (data.gorevler || []).map(normalizeLoadedGorev);
 
-        kurallar = data.kurallar || [];
+        kurallar = (data.kurallar || []).map(normalizeLoadedKural);
 
         gorevKisitlamalari = (data.gorevKisitlamalari || []).map(normalizeLoadedGorevKisitlamasi);
 
