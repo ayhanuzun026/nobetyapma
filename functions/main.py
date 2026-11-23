@@ -15,6 +15,7 @@ from utils import (
     _safe_int, get_days_in_month,
     normalize_id,
     _find_duplicate_personel_ids,
+    GUN_TIPLERI,
 )
 from kapasite import kapasite_hesapla
 from http_helpers import _cors_preflight, _json_response, _error_response
@@ -28,6 +29,7 @@ from planlayici import (
     ortak_plan_uret,
     plan_hash_bayat_mi,
     plan_girdi_hash,
+    gorev_talep_raporu as ortak_gorev_talep_raporu,
 )
 from parsers import (
     build_gun_tipleri,
@@ -51,6 +53,79 @@ MAX_PERSONEL = 1000
 MAX_GOREV = 300
 MAX_COZUM_SURESI = 480
 DEBUG_RETENTION_DAYS = 30
+
+
+def _gun_tipleri_kapsam_raporu(gun_sayisi: int, gun_tipleri) -> dict:
+    """Gün tipi haritasının fiziksel ay kapsamını doğrular.
+
+    Hedef modeli yalnız verilen gün tiplerini saydığı için 30 günlük ayda iki
+    gün eksik harita sessizce 240 yerine 224/220 gibi daha küçük bir talep
+    üretebilir. Bu rapor, plan kurulmadan önce eksik/fazla/tanımsız kayıtları
+    görünür bir sözleşme hatasına dönüştürmek için ortak kullanılır.
+    """
+    raw = gun_tipleri if isinstance(gun_tipleri, dict) else {}
+    beklenen = set(range(1, int(gun_sayisi) + 1))
+    sayisal = set()
+    sayisal_olmayan = []
+    tanimsiz_tipler = []
+    for raw_gun, tip in raw.items():
+        try:
+            gun = int(raw_gun)
+        except (TypeError, ValueError):
+            sayisal_olmayan.append(str(raw_gun))
+            continue
+        sayisal.add(gun)
+        if tip not in GUN_TIPLERI:
+            tanimsiz_tipler.append({"gun": gun, "tip": tip})
+    eksik = sorted(beklenen - sayisal)
+    fazla = sorted(sayisal - beklenen)
+    return {
+        "beklenen_gun_sayisi": int(gun_sayisi),
+        "verilen_gun_sayisi": len(sayisal),
+        "eksik_gunler": eksik,
+        "fazladan_gunler": fazla,
+        "sayisal_olmayan_gunler": sayisal_olmayan,
+        "tanimsiz_tipler": tanimsiz_tipler,
+        "tam": not eksik and not fazla and not sayisal_olmayan and not tanimsiz_tipler,
+    }
+
+
+def _gun_tipleri_kapsam_hatasi(gun_sayisi: int, gun_tipleri):
+    """Geçersiz gün tipi haritası için endpoint yanıtı, geçerliyse ``None``."""
+    rapor = _gun_tipleri_kapsam_raporu(gun_sayisi, gun_tipleri)
+    if rapor["tam"]:
+        return None
+    parcalar = []
+    if rapor["eksik_gunler"]:
+        parcalar.append(f"eksik günler: {rapor['eksik_gunler']}")
+    if rapor["fazladan_gunler"]:
+        parcalar.append(f"fazladan günler: {rapor['fazladan_gunler']}")
+    if rapor["sayisal_olmayan_gunler"]:
+        parcalar.append(f"geçersiz gün anahtarları: {rapor['sayisal_olmayan_gunler']}")
+    if rapor["tanimsiz_tipler"]:
+        parcalar.append(f"tanımsız gün tipleri: {rapor['tanimsiz_tipler']}")
+    return _json_response({
+        "error": "Gün tipi haritası ayın tüm günlerini geçerli tiplerle kapsamalıdır. " + "; ".join(parcalar),
+        "error_type": "GunTipiKapsamHatasi",
+        "gunTipiKapsam": rapor,
+    }, status=400)
+
+
+def _gun_tipleri_istekten_uret(data: dict, yil: int, ay: int, gun_sayisi: int, resmi_tatiller):
+    """Gün tipi haritasını ortak biçimde normalize eder.
+
+    Harita gönderilmemişse takvimden üretilir. Açıkça gönderilmiş eksik veya
+    tanımsız kayıtlar sessizce tamamlanmaz, kapsam doğrulamasında raporlanır.
+    """
+    if "gunTipleri" not in data or data.get("gunTipleri") is None:
+        return build_gun_tipleri(yil, ay, gun_sayisi, resmi_tatiller)
+    raw = data.get("gunTipleri")
+    if not isinstance(raw, dict):
+        raise ValueError("gunTipleri sözlük biçiminde olmalıdır")
+    try:
+        return {int(k): v for k, v in raw.items()}
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"gunTipleri gün anahtarı geçersiz: {exc}") from exc
 
 
 def _validate_input_sizes(data: dict, slot_sayisi: int) -> None:
@@ -98,7 +173,8 @@ def _cizelge_olustur(gun_sayisi: int, gorevler, atamalar):
 def _hazirlik_analizi_ekle(cikti: dict, plan_kontrati, *, gun_sayisi: int,
                            gun_tipleri: dict, personeller, gorevler, kurallar,
                            gorev_havuzlari, manuel_atamalar, ara_gun: int,
-                           kisitlama_istisnalari) -> None:
+                           kisitlama_istisnalari, aragun_istisnalari=None,
+                           kapasite_ayarlari=None) -> None:
     try:
         _plan_dict = cikti.get('planKontrati') or (
             ((cikti.get('istatistikler') or {}).get('plan') or {}).get('kontrat')
@@ -113,9 +189,19 @@ def _hazirlik_analizi_ekle(cikti: dict, plan_kontrati, *, gun_sayisi: int,
             gun_sayisi=gun_sayisi, gun_tipleri=gun_tipleri, personeller=personeller,
             gorevler=gorevler, kurallar=kurallar, gorev_havuzlari=gorev_havuzlari,
             manuel_atamalar=manuel_atamalar, ara_gun=ara_gun, plan_kontrati=_plan_dict,
-            kisitlama_istisnalari=kisitlama_istisnalari, max_preview=30
+            kisitlama_istisnalari=kisitlama_istisnalari,
+            aragun_istisnalari=aragun_istisnalari,
+            max_preview=30
         )
         cikti['hazirlikAnalizi'] = _haz
+        talep_raporu = _gorev_talep_raporu(
+            gun_sayisi=gun_sayisi,
+            gun_tipleri=gun_tipleri,
+            gorevler=gorevler,
+            kapasite_ayarlari=kapasite_ayarlari,
+        )
+        cikti['talepRaporu'] = talep_raporu
+        cikti.setdefault('istatistikler', {})['talep_raporu'] = talep_raporu
     except Exception as _e:
         cikti['hazirlikAnalizi'] = {'skor': 0, 'sorunlar': [{'kod': 'ANALIZ_HATA', 'oneri': str(_e)[:120]}]}
 
@@ -126,6 +212,11 @@ def _sonuc_plan_ve_hedefler(sonuc, varsayilan_hedefler: dict):
     plan = (istatistikler.get('plan') or {}).get('kontrat') or {}
     hedefler = plan.get('hedefler') if isinstance(plan, dict) else None
     return plan, (hedefler or varsayilan_hedefler)
+
+
+# Tüm endpoint'lerin kullandığı talep sözleşmesi planlayıcıdaki ortak
+# yardımcıdır. Eski isim geriye dönük test ve çağrılar için korunur.
+_gorev_talep_raporu = ortak_gorev_talep_raporu
 
 
 # Kimlik doğrulama: endpoint'ler geçerli bir Firebase ID token ister.
@@ -175,8 +266,8 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         try:
             yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(
                 data,
-                slot_default=5,
-                slot_raw=data.get("gunlukSayi") or data.get("slotSayisi", 5),
+                slot_default=8,
+                slot_raw=data.get("gunlukSayi") or data.get("slotSayisi", 8),
             )
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -195,7 +286,13 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         saat_degerleri = data.get("saatDegerleri", None)
 
         gun_sayisi = get_days_in_month(yil, ay)
-        gun_tipleri = build_gun_tipleri(yil, ay, gun_sayisi, resmi_tatiller)
+        try:
+            gun_tipleri = _gun_tipleri_istekten_uret(data, yil, ay, gun_sayisi, resmi_tatiller)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GunTipiHatasi"}, status=400)
+        gun_tipleri_hatasi = _gun_tipleri_kapsam_hatasi(gun_sayisi, gun_tipleri)
+        if gun_tipleri_hatasi is not None:
+            return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
@@ -247,6 +344,7 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             aragun_istisnalari=aragun_istisnalari,
             kurum_profili=kurum_profili,
             resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
+            gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
         )
         hedefler = planlama.get("hedefler_map", {})
         plan_kontrati = planlama.get("plan_kontrati")
@@ -340,6 +438,8 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             personeller=personeller, gorevler=gorevler, kurallar=kurallar,
             gorev_havuzlari=gorev_havuzlari, manuel_atamalar=manuel_atamalar,
             ara_gun=kullanilan_ara_gun, kisitlama_istisnalari=kisitlama_istisnalari,
+            aragun_istisnalari=aragun_istisnalari,
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
         )
         return _json_response(cikti)
 
@@ -372,7 +472,11 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
         try:
             yil = _safe_int(data.get("yil", 2025), 2025)
             ay = _safe_int(data.get("ay", 1), 1)
-            slot_sayisi = _safe_int(data.get("slotSayisi", 5), 5)
+            varsayilan_slot_sayisi = len(data.get("gorevler") or []) or 8
+            slot_sayisi = _safe_int(
+                data.get("slotSayisi", varsayilan_slot_sayisi),
+                varsayilan_slot_sayisi,
+            )
             ara_gun = _safe_int(data.get("araGun", 2), 2)
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -392,7 +496,13 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
         saat_degerleri = data.get("saatDegerleri", None)
 
         gun_sayisi = get_days_in_month(yil, ay)
-        gun_tipleri = build_gun_tipleri(yil, ay, gun_sayisi, resmi_tatiller)
+        try:
+            gun_tipleri = _gun_tipleri_istekten_uret(data, yil, ay, gun_sayisi, resmi_tatiller)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GunTipiHatasi"}, status=400)
+        gun_tipleri_hatasi = _gun_tipleri_kapsam_hatasi(gun_sayisi, gun_tipleri)
+        if gun_tipleri_hatasi is not None:
+            return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
         slot_sayisi = len(gorevler)
         personeller = parse_solver_personeller_coz(data, gorevler)
@@ -450,6 +560,7 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
             aragun_istisnalari=aragun_istisnalari,
             kurum_profili=kurum_profili,
             resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
+            gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
         )
         plan_kontrati = planlama.get("plan_kontrati")
         hedefler = planlama.get("hedefler_map") or {}
@@ -466,6 +577,13 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
                 "istatistikler": istatistikler,
                 "kapsam": {"otomatik_plan_hedefleri": "HEDEF_MODELI_BASARISIZ", "plan_kontrati": "YOK"},
             }
+            cikti["talepRaporu"] = _gorev_talep_raporu(
+                gun_sayisi=gun_sayisi,
+                gun_tipleri=gun_tipleri,
+                gorevler=gorevler,
+                kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+            )
+            cikti.setdefault("istatistikler", {})["talep_raporu"] = cikti["talepRaporu"]
             sure_ms = int((time.time() - t0) * 1000)
             log_session("nobet_kapasite", data, cikti, sure_ms,
                         frontend_loglar=data.get("frontendLoglar"))
@@ -496,6 +614,13 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
             "hedefler": planlama.get("hedef_sonuc").hedefler if planlama.get("hedef_sonuc") else [],
             "gorevKotalari": planlama.get("hedef_sonuc").gorev_kotalari if planlama.get("hedef_sonuc") else {},
         }
+        cikti['talepRaporu'] = _gorev_talep_raporu(
+            gun_sayisi=gun_sayisi,
+            gun_tipleri=gun_tipleri,
+            gorevler=gorevler,
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
+        )
+        cikti.setdefault('istatistikler', {})['talep_raporu'] = cikti['talepRaporu']
         sure_ms = int((time.time() - t0) * 1000)
         log_session("nobet_kapasite", data, cikti, sure_ms,
                     frontend_loglar=data.get("frontendLoglar"))
@@ -528,16 +653,49 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
 
         try:
-            gun_sayisi = _safe_int(data.get("gunSayisi", 31), 31)
-            slot_sayisi = _safe_int(data.get("slotSayisi", len(data.get("gorevler") or [])), 0)
-            gun_tipleri_raw = data.get("gunTipleri", {})
-            gun_tipleri = {int(k): v for k, v in gun_tipleri_raw.items()}
+            yil = _safe_int(data.get("yil", 2025), 2025)
+            ay = _safe_int(data.get("ay", 1), 1)
+            # İstemci gün sayısını göndermese bile yıl/ay takviminden türet.
+            # Sabit 31 varsayımı Şubat ve 30 günlük aylarda hedef talebini
+            # sessizce büyütüyordu.
+            varsayilan_gun_sayisi = get_days_in_month(yil, ay)
+            gun_sayisi_raw = data.get("gunSayisi")
+            gun_sayisi = _safe_int(
+                varsayilan_gun_sayisi if gun_sayisi_raw is None else gun_sayisi_raw,
+                varsayilan_gun_sayisi,
+            )
+            varsayilan_slot_sayisi = len(data.get("gorevler") or []) or 8
+            slot_sayisi = _safe_int(
+                data.get("slotSayisi", varsayilan_slot_sayisi),
+                varsayilan_slot_sayisi,
+            )
+            gun_tipleri_raw = data.get("gunTipleri")
+            if gun_tipleri_raw is None:
+                gun_tipleri = None
+            elif not isinstance(gun_tipleri_raw, dict):
+                raise ValueError("gunTipleri sözlük biçiminde olmalıdır")
+            else:
+                gun_tipleri = {int(k): v for k, v in gun_tipleri_raw.items()}
             ara_gun = _safe_int(data.get("araGun", 2), 2)
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
 
+        if not (1 <= ay <= 12):
+            return _json_response({"error": f"Geçersiz ay değeri: {ay}"}, status=400)
+        if not (2000 <= yil <= 2100):
+            return _json_response({"error": f"Geçersiz yıl değeri: {yil}"}, status=400)
         if gun_sayisi < 1 or gun_sayisi > 31:
             return _json_response({"error": f"Geçersiz gün sayısı: {gun_sayisi}"}, status=400)
+        if gun_sayisi != get_days_in_month(yil, ay):
+            return _json_response({
+                "error": (
+                    f"Gün sayısı takvimle uyuşmuyor: {yil}-{ay:02d} ayı "
+                    f"{get_days_in_month(yil, ay)} gün olmalı, {gun_sayisi} gönderildi."
+                ),
+                "error_type": "GunSayisiTakvimHatasi",
+                "takvimGunSayisi": get_days_in_month(yil, ay),
+                "gonderilenGunSayisi": gun_sayisi,
+            }, status=400)
         try:
             _validate_input_sizes(data, max(slot_sayisi, len(data.get("gorevler") or [])))
         except ValueError as ve:
@@ -545,6 +703,18 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
 
         saat_degerleri = data.get("saatDegerleri", None)
         resmi_tatiller = data.get("resmiTatiller", [])
+
+        if gun_tipleri is None:
+            try:
+                gun_tipleri = _gun_tipleri_istekten_uret(
+                    data, yil, ay,
+                    gun_sayisi, resmi_tatiller
+                )
+            except ValueError as ve:
+                return _json_response({"error": str(ve), "error_type": "GunTipiHatasi"}, status=400)
+        gun_tipleri_hatasi = _gun_tipleri_kapsam_hatasi(gun_sayisi, gun_tipleri)
+        if gun_tipleri_hatasi is not None:
+            return gun_tipleri_hatasi
 
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
         personeller = parse_solver_personeller_coz(data, gorevler)
@@ -593,6 +763,7 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             aragun_istisnalari=aragun_istisnalari,
             kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
             resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
+            gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
         )
         sonuc = planlama.get("hedef_sonuc")
         plan_kontrati = planlama.get("plan_kontrati")
@@ -606,6 +777,13 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             "planKontrati": plan_kontrati.to_dict() if plan_kontrati else None,
             "planHash": plan_girdi_hash(data) if plan_kontrati else None,
         }
+        cikti['talepRaporu'] = _gorev_talep_raporu(
+            gun_sayisi=gun_sayisi,
+            gun_tipleri=gun_tipleri,
+            gorevler=gorevler,
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
+        )
+        cikti.setdefault('istatistikler', {})['talep_raporu'] = cikti['talepRaporu']
         sure_ms = int((time.time() - t0) * 1000)
         log_session("nobet_hedef_hesapla", data, cikti, sure_ms,
                     frontend_loglar=data.get("frontendLoglar"))
@@ -638,7 +816,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
 
         try:
-            yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(data, slot_default=6)
+            yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(data, slot_default=8)
             max_sure = _solver_suresi(data, 300)
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -661,7 +839,13 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
         saat_degerleri = data.get("saatDegerleri", None)
 
         gun_sayisi = get_days_in_month(yil, ay)
-        gun_tipleri = build_gun_tipleri(yil, ay, gun_sayisi, resmi_tatiller)
+        try:
+            gun_tipleri = _gun_tipleri_istekten_uret(data, yil, ay, gun_sayisi, resmi_tatiller)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GunTipiHatasi"}, status=400)
+        gun_tipleri_hatasi = _gun_tipleri_kapsam_hatasi(gun_sayisi, gun_tipleri)
+        if gun_tipleri_hatasi is not None:
+            return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
@@ -756,6 +940,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 aragun_istisnalari=aragun_istisnalari,
                 kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
                 resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
+                gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
             )
         except Exception as hedef_err:
             logger.exception("Ortak planlama basarisiz: %s", hedef_err)
@@ -790,6 +975,12 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                     hesap_sonuc.istatistikler
                     if hesap_sonuc is not None else {}
                 ),
+                "talepRaporu": _gorev_talep_raporu(
+                    gun_sayisi=gun_sayisi,
+                    gun_tipleri=gun_tipleri,
+                    gorevler=gorevler,
+                    kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+                ),
                 "error_type": "PlanBos"
             }, status=400)
 
@@ -814,6 +1005,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 aragun_istisnalari=aragun_istisnalari,
                 kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
                 resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
+                gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
             )
 
         sonuc, gevsetme_bilgisi, teshis_bilgisi, kullanilan_ara_gun = solve_with_diagnostics(
@@ -891,6 +1083,8 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             personeller=personeller, gorevler=gorevler, kurallar=kurallar,
             gorev_havuzlari=gorev_havuzlari, manuel_atamalar=manuel_atamalar,
             ara_gun=kullanilan_ara_gun, kisitlama_istisnalari=kisitlama_istisnalari,
+            aragun_istisnalari=aragun_istisnalari,
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
         )
         return _json_response(cikti)
 
@@ -936,4 +1130,219 @@ def debug_event_log(req: https_fn.Request) -> https_fn.Response:
     except Exception as e:
         logger.warning("debug_event_log hatasi: %s", e)
         return _json_response({"ok": False, "error": str(e)[:200]}, status=500)
+
+
+# ============================================
+# MAZERET PORTALI (personel self-servis)
+# ============================================
+# Bu üç endpoint personelin Google hesabı olmadığı için _authorized() ile
+# korunmaz; kendi kimlik/güvenlik katmanlarını kullanır. Ayrıntı:
+# kadro_portal.py. Yönetici endpoint'i (kadro_yukle) Firebase ID token +
+# admin UID allowlist ile korunur.
+
+# firestore.rules içindeki isAdmin() listesiyle AYNI tutulmalıdır.
+ADMIN_UIDLER = frozenset({
+    "TJg6pfV9NdU4exBfRrqeaYRWigC3",
+})
+
+
+def _admin_mi(req) -> bool:
+    """Firebase ID token'ı doğrular ve UID'yi admin allowlist'te arar."""
+    header = req.headers.get("Authorization", "") or ""
+    if not header.startswith("Bearer "):
+        return False
+    token = header[len("Bearer "):].strip()
+    if not token:
+        return False
+    try:
+        kimlik = fb_auth.verify_id_token(token)
+    except Exception as exc:
+        logger.warning("kadro_yukle: geçersiz kimlik token'ı: %s", exc)
+        return False
+    return str(kimlik.get("uid") or "") in ADMIN_UIDLER
+
+
+def _istemci_ip(req) -> str:
+    """İlk X-Forwarded-For girişi (Cloud Functions arkasında gerçek istemci)."""
+    xff = req.headers.get("X-Forwarded-For", "") or ""
+    if xff:
+        return xff.split(",")[0].strip()
+    return req.remote_addr or ""
+
+
+def _portal_ayarlari_kontrol():
+    """KADRO_TUZ tanımlı değilse 503 döndürür, aksi halde None."""
+    try:
+        from kadro_portal import tuz
+        tuz()
+        return None
+    except RuntimeError as exc:
+        logger.error("Mazeret portalı yapılandırma hatası: %s", exc)
+        return _json_response(
+            {"error": "Mazeret portalı henüz yapılandırılmadı. Yöneticiye bildirin."},
+            status=503,
+        )
+
+
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256)
+def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
+    """
+    Telefon + TC son 6 ile kimlik doğrular; kısa ömürlü bir token döndürür.
+
+    Yanıt HER ZAMAN aynı yapıda: bilgiler eşleşmese de "eşleşmedi" dışında bir
+    ayrıntı verilmez (kadro listesini taramaya kapı açmamak için).
+    """
+    if req.method == 'OPTIONS':
+        return _cors_preflight()
+    ayar_hatasi = _portal_ayarlari_kontrol()
+    if ayar_hatasi:
+        return ayar_hatasi
+
+    import kadro_portal as kp
+    from datetime import datetime as _dt
+
+    data = req.get_json(silent=True) or {}
+    ip_h = kp.ip_hash(_istemci_ip(req))
+    saatlik = _dt.now(kp.TR_TZ).strftime("%Y%m%d%H")
+
+    try:
+        telefon = kp.telefon_normalize(data.get("telefon"))
+        tc6 = kp.tc_son6_dogrula(data.get("tcSon6"))
+    except ValueError as ve:
+        # Biçim hatası doğrulama denemesi sayılmaz (yazım yanlışı kilitlenmesin)
+        return _json_response({"error": str(ve)}, status=400)
+
+    if kp.hiz_sayac(telefon, saatlik) >= kp.DOGRULA_HATA_LIMIT:
+        return _json_response({
+            "error": "Çok fazla hatalı deneme. Lütfen 1 saat sonra tekrar deneyin."
+        }, status=429)
+    if ip_h and kp.hiz_sayac("ip:" + ip_h, saatlik) >= kp.DOGRULA_IP_HATA_LIMIT:
+        return _json_response({
+            "error": "Çok fazla deneme yapıldı. Lütfen 1 saat sonra tekrar deneyin."
+        }, status=429)
+
+    kadro = kp.kadro_bul(telefon, tc6)
+    if not kadro:
+        kp.hiz_artir(telefon, saatlik)
+        if ip_h:
+            kp.hiz_artir("ip:" + ip_h, saatlik)
+        # Tek tip yanıt — telefon kayıtlı mı, TC yanlış mı ayırt edilmez
+        return _json_response({
+            "ok": False,
+            "error": "Telefon numarası ve TC son 6 hane eşleşmedi. "
+                     "Bilgilerinizi kontrol edin veya yöneticiye başvurun."
+        }, status=403)
+
+    return _json_response({
+        "ok": True,
+        "token": kp.token_uret(kadro["id"]),
+        "ad": kadro["ad"],
+        "birim": kadro["birim"],
+        "aylar": [
+            {"yil": y, "ay": a} for y, a in kp.ay_penceresi()
+        ],
+        "turlar": list(kp.GECERLI_TURLER),
+    }, status=200)
+
+
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256)
+def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
+    """Doğrulanmış personelden mazeret/izin bildirimini kaydeder."""
+    if req.method == 'OPTIONS':
+        return _cors_preflight()
+    ayar_hatasi = _portal_ayarlari_kontrol()
+    if ayar_hatasi:
+        return ayar_hatasi
+
+    import kadro_portal as kp
+    from datetime import datetime as _dt
+
+    data = req.get_json(silent=True) or {}
+    ip_h = kp.ip_hash(_istemci_ip(req))
+
+    kadro_doc_id = kp.token_dogrula(data.get("token"))
+    if not kadro_doc_id:
+        return _json_response({
+            "error": "Oturumun süresi doldu. Lütfen telefon ve TC bilgilerinizle "
+                     "tekrar giriş yapın."
+        }, status=401)
+
+    try:
+        yil, ay = kp.yil_ay_dogrula(data.get("yil"), data.get("ay"))
+        gunler = kp.gunleri_dogrula(data.get("gunler"), yil, ay)
+        tur = kp.tur_dogrula(data.get("tur"))
+        notu = kp.not_dogrula(data.get("not"))
+    except ValueError as ve:
+        return _json_response({"error": str(ve)}, status=400)
+
+    gun_pencere = _dt.now(kp.TR_TZ).strftime("%Y%m%d")
+    saatlik = _dt.now(kp.TR_TZ).strftime("%Y%m%d%H")
+
+    if kp.hiz_sayac(kadro_doc_id, gun_pencere) >= kp.BILDIR_TELEFON_LIMIT:
+        return _json_response({
+            "error": "Bugün için bildirim sınırına ulaştınız. Yarın tekrar "
+                     "deneyebilir veya yöneticiye başvurabilirsiniz."
+        }, status=429)
+    if ip_h and kp.hiz_sayac("ip:" + ip_h, saatlik) >= kp.BILDIR_IP_LIMIT:
+        return _json_response({
+            "error": "Çok fazla bildirim gönderildi. Lütfen 1 saat sonra deneyin."
+        }, status=429)
+
+    kadro = kp.kadro_getir(kadro_doc_id)
+    if not kadro:
+        return _json_response({
+            "error": "Kaydınız bulunamadı. Yöneticiye başvurun."
+        }, status=403)
+
+    sonuc = kp.bildirim_yaz(kadro, yil, ay, gunler, tur, notu, ip_h)
+    kp.hiz_artir(kadro_doc_id, gun_pencere)
+    if ip_h:
+        kp.hiz_artir("ip:" + ip_h, saatlik)
+
+    return _json_response({
+        "ok": True,
+        "referans": sonuc["referans"],
+        "tekrar": sonuc["tekrar"],
+        "yil": yil,
+        "ay": ay,
+        "gunler": gunler,
+        "tur": tur,
+    }, status=200)
+
+
+@https_fn.on_request(min_instances=0, max_instances=3, timeout_sec=120, memory=512)
+def kadro_yukle(req: https_fn.Request) -> https_fn.Response:
+    """
+    Yönetici kadro listesini yükler (yalnız hash'ler — ham TC/telefon gelmez).
+    Beklenen gövde: { kayitlar: [{ ad, sicil, birim, telefonHash, tcSon6Hash }] }
+    """
+    if req.method == 'OPTIONS':
+        return _cors_preflight()
+    ayar_hatasi = _portal_ayarlari_kontrol()
+    if ayar_hatasi:
+        return ayar_hatasi
+    if not _admin_mi(req):
+        return _json_response({
+            "error": "Yetkilendirme gerekli (yönetici hesabı)."
+        }, status=401)
+
+    import kadro_portal as kp
+
+    data = req.get_json(silent=True) or {}
+    kayitlar = data.get("kayitlar")
+    if not isinstance(kayitlar, list):
+        return _json_response({"error": "kayitlar listesi gönderilmedi."}, status=400)
+    if len(kayitlar) > MAX_PERSONEL:
+        return _json_response({
+            "error": f"Tek seferde en fazla {MAX_PERSONEL} kayıt yüklenebilir."
+        }, status=400)
+
+    try:
+        sonuc = kp.kadro_yaz(kayitlar)
+    except Exception as exc:
+        return _error_response(exc, "kadro_yukle")
+
+    logger.info("Kadro yüklendi: %d kayıt, %d atlandı",
+                sonuc["yazilan"], len(sonuc["atlanan"]))
+    return _json_response({"ok": True, **sonuc}, status=200)
 

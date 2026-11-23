@@ -10,6 +10,7 @@ from utils import (
     GUN_TIPLERI, SAAT_DEGERLERI,
     find_matching_id,
     birlikte_aile_anahtari,
+    gorev_aile_anahtari,
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
 )
 from solver_models import (
@@ -1685,7 +1686,7 @@ class HedefHesaplayici:
                             continue
                         esdeger_aile_toplamlari[p.ad] = sum(
                             kota for gorev, kota in (p.gorev_kotalari or {}).items()
-                            if birlikte_aile_anahtari(gorev) == BIRLIKTE_ESDEGER_GOREV_AILE_ADI
+                            if gorev_aile_anahtari(gorev) == BIRLIKTE_ESDEGER_GOREV_AILE_ADI
                         )
                     birlikte_bilgi.append({
                         'kisiler': grup_adlar,

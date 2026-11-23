@@ -42,6 +42,31 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ---------------------------------------------------------------
+    // MAZERET PORTALI
+    // ---------------------------------------------------------------
+    // kadro: telefon/TC parmak izleri. Kimse istemciden okuyamaz veya yazamaz;
+    // yalnız bulut fonksiyonu (admin SDK, kuralları baypas eder) dokunur.
+    match /kadro/{telHash} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // mazeret_hiz: hız sınırı sayaçları — tamamen sunucu tarafı.
+    match /mazeret_hiz/{sayacId} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // mazeret_bildirimleri: personel portaldan yazar (fonksiyon üzerinden),
+    // admin panele okuyup durum günceller. İstemci doğrudan yazamaz.
+    match /mazeret_bildirimleri/{bildirimId} {
+      allow read: if isAdmin();
+      allow create, delete: if false;
+      allow update: if isAdmin() && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['durum', 'islemZamani', 'islemYapan']);
+    }
+
     // Yukarıda açıkça izin verilmeyen her şey: VARSAYILAN REDDET.
     // (Eski "allow read, write: if request.auth != null" catch-all kaldırıldı —
     //  o kural herhangi bir girişli kullanıcıya TÜM koleksiyonlara erişim veriyor,

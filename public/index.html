@@ -899,7 +899,7 @@
         </div>
         <div class="input-group">
           <label>Günlük Nöbetçi Sayısı</label>
-          <input type="number" id="inp-gunluk" value="5" min="1">
+          <input type="number" id="inp-gunluk" value="8" min="1">
         </div>
         <div class="input-group">
           <label>Min. Ara Gün</label>
@@ -1218,11 +1218,20 @@
             title="Excel Formatı:&#10;• 1. sütun: Ad Soyad&#10;• 2-32. sütunlar: 1-31. günler&#10;&#10;Hücre Değerleri:&#10;• MZ veya M = Mazeret&#10;• Yİ veya Y = Yıllık İzin&#10;• Nİ veya NÖBET İZNİ = Nöbet İzni&#10;• 08:00-08:00 = Nöbet (görev seçimi sorulur)&#10;&#10;Renk:&#10;• Sarı arka plan (#FFC000) = Mazeret&#10;• Boş hücre = Müsait">
             <i class="fas fa-file-excel"></i> Mazeret Excel Yükle
           </button>
+          <button class="btn btn-sm" style="background:#0891b2; color:#fff;" onclick="mazeretPortalAc()"
+            title="Personelin kendi girdiği mazeret/izin bildirimlerini incele ve çizelgeye işle">
+            <i class="fas fa-bell"></i> Portal Bildirimleri
+          </button>
+          <button class="btn btn-sm" style="background:#475569; color:#fff;" onclick="document.getElementById('kadro-dosya').click()"
+            title="scripts/kadro_hazirla.py ile üretilen kadro.json dosyasını yükle">
+            <i class="fas fa-users-gear"></i> Kadro Yükle
+          </button>
           <button class="btn btn-sm" style="background:#dc2626; color:#fff;" onclick="tumMazeretleriTemizle()"
             title="Tüm personelin mazeretlerini, yıllık izinlerini ve nöbet izinlerini sıfırlar">
             <i class="fa-solid fa-trash-can"></i> Tümünü Temizle
           </button>
           <input type="file" id="mazeret-excel" hidden accept=".xlsx,.xls" onchange="mazeretExcelYukle(this)">
+          <input type="file" id="kadro-dosya" hidden accept=".json,application/json" onchange="kadroDosyaYukle(this)">
         </div>
       </div>
       <div class="help mb-3" style="background:#f0fdf4; padding:10px; border-radius:8px; border:1px solid #bbf7d0;">
@@ -1472,7 +1481,6 @@
     </div>
   </div>
 
-
   <!-- Geçmiş Detay Modal -->
   <div class="modal" id="gecmis-modal">
     <div class="modal-content">
@@ -1645,10 +1653,15 @@
     }
 
     function kuralPolitikaAlanlari(kural) {
-      const alanlar = {};
-      if (Object.prototype.hasOwnProperty.call(kural || {}, 'politika')) {
-        alanlar.politika = kural.politika;
-      }
+      // Birlikte kuralı varsayılan olarak tercihtir. Kullanıcı açıkça hard
+      // seçmedikçe solver önce aynı gün/görev ailesinde birlikte denesin,
+      // kapasite yetmezse kuralı yumuşatabilsin.
+      const alanlar = {
+        politika: Object.prototype.hasOwnProperty.call(kural || {}, 'politika')
+          ? kural.politika
+          : kural?.tur === 'birlikte' ? 'soft' : 'kullanici_onayli'
+      };
+
       if (Object.prototype.hasOwnProperty.call(kural || {}, 'aslaGevsetme')) {
         alanlar.aslaGevsetme = kural.aslaGevsetme;
       }
@@ -2139,15 +2152,22 @@
       const kaynak = gorev || {};
       const kritik = kaynak.kritik === true;
       const legacyAyriBina = kaynak.ayriBina === true;
-      const binaAnahtari = String(kaynak.baseName || kaynak.ad || `Gorev_${idx + 1}`).trim();
+      const varsayilanAd = kaynak.ad || `Nöbet Yeri ${idx + 1}`;
+      const binaAnahtari = String(kaynak.baseName || varsayilanAd.replace(/ #\d+$/, '')).trim();
       const varsayilanBinaId = legacyAyriBina ? `AYRI_BINA:${binaAnahtari}` : 'ANA_BINA';
+      const gorevAilesi = String(kaynak.gorevAilesi || kaynak.gorev_ailesi || kaynak.baseName || varsayilanAd.replace(/ #\d+$/, '') || binaAnahtari).trim() || binaAnahtari;
       return {
         ...kaynak,
         id: kaynak.id ?? (idx + 1),
-        ad: kaynak.ad || `Nöbet Yeri ${idx + 1}`,
+        ad: varsayilanAd,
+        baseName: String(kaynak.baseName || gorevAilesi).trim() || gorevAilesi,
+        gorevAilesi,
         ayriBina: legacyAyriBina,
         binaId: String(kaynak.binaId || varsayilanBinaId).trim() || varsayilanBinaId,
         kritik,
+        fizikselKapasiteyeDahil: kaynak.fizikselKapasiteyeDahil !== false && kaynak.fiziksel_kapasiteye_dahil !== false,
+        adaletHesabinaDahil: kaynak.adaletHesabinaDahil !== false && kaynak.adalet_hesabina_dahil !== false,
+        disGorev: kaynak.disGorev === true || kaynak.dis_gorev === true,
         istisnaPolitikasi: kritik
           ? 'asla'
           : (kaynak.istisnaPolitikasi || 'kullanici_onayli')
@@ -2157,7 +2177,7 @@
     function gorevleriGuncelle() {
       const container = document.getElementById('gorev-listesi');
       const detayli = true; // Her zaman detaylı mod etkin
-      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 5;
+      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
 
       container.innerHTML = '';
 
@@ -2200,6 +2220,22 @@
           <input type="text" class="gorev-bina-id" data-idx="${i - 1}" value="${escapeHtml(mevcut.binaId)}" onchange="gorevDegisti()" placeholder="ANA_BINA">
         </div>
         <div class="input-group mt-2">
+          <label>Gorev Ailesi</label>
+          <input type="text" class="gorev-ailesi" data-idx="${i - 1}" value="${escapeHtml(mevcut.gorevAilesi || mevcut.baseName || gorevAdi.replace(/ #\d+$/, ''))}" onchange="gorevDegisti()" placeholder="AMELIYATHANE">
+        </div>
+        <div class="input-group mt-2">
+          <label>
+            <input type="checkbox" class="gorev-fiziksel-kapsam" data-idx="${i - 1}" ${mevcut.fizikselKapasiteyeDahil !== false ? 'checked' : ''} onchange="gorevDegisti()">
+            Fiziksel kapasiteye dahil
+          </label>
+        </div>
+        <div class="input-group mt-2">
+          <label>
+            <input type="checkbox" class="gorev-adalet-kapsam" data-idx="${i - 1}" ${mevcut.adaletHesabinaDahil !== false ? 'checked' : ''} onchange="gorevDegisti()">
+            Adalet hesabina dahil
+          </label>
+        </div>
+        <div class="input-group mt-2">
           <label>
             <input type="checkbox" class="gorev-kritik" data-idx="${i - 1}" ${mevcut.kritik ? 'checked' : ''} onchange="gorevDegisti()">
             Kritik Görev (yetki otomatik gevşetilmez)
@@ -2219,10 +2255,15 @@
         gorevler.push({
           id: mevcut.id ?? i,
           ad: gorevAdi,
+          baseName: mevcut.baseName || mevcut.gorevAilesi || gorevAdi.replace(/ #\d+$/, ''),
+          gorevAilesi: mevcut.gorevAilesi || mevcut.baseName || gorevAdi.replace(/ #\d+$/, ''),
           ozel: mevcut.ozel !== undefined ? mevcut.ozel : isOzel,
           ayriBina: mevcut.ayriBina === true,
           binaId: mevcut.binaId,
           kritik: mevcut.kritik === true,
+          fizikselKapasiteyeDahil: mevcut.fizikselKapasiteyeDahil !== false,
+          adaletHesabinaDahil: mevcut.adaletHesabinaDahil !== false,
+          disGorev: mevcut.disGorev === true,
           istisnaPolitikasi: mevcut.istisnaPolitikasi
         });
       }
@@ -2290,6 +2331,21 @@
           const binaAnahtari = gorevler[idx].baseName || gorevler[idx].ad || `Gorev_${idx + 1}`;
           gorevler[idx].binaId = inp.value.trim() || (gorevler[idx].ayriBina ? `AYRI_BINA:${binaAnahtari}` : 'ANA_BINA');
         }
+      });
+      document.querySelectorAll('.gorev-ailesi').forEach(inp => {
+        const idx = parseInt(inp.dataset.idx);
+        if (!gorevler[idx]) return;
+        const aile = inp.value.trim() || gorevler[idx].baseName || gorevler[idx].ad;
+        gorevler[idx].gorevAilesi = aile;
+        gorevler[idx].baseName = aile;
+      });
+      document.querySelectorAll('.gorev-fiziksel-kapsam').forEach(inp => {
+        const idx = parseInt(inp.dataset.idx);
+        if (gorevler[idx]) gorevler[idx].fizikselKapasiteyeDahil = inp.checked;
+      });
+      document.querySelectorAll('.gorev-adalet-kapsam').forEach(inp => {
+        const idx = parseInt(inp.dataset.idx);
+        if (gorevler[idx]) gorevler[idx].adaletHesabinaDahil = inp.checked;
       });
       document.querySelectorAll('.gorev-kritik').forEach(inp => {
         const idx = parseInt(inp.dataset.idx);
@@ -2364,7 +2420,17 @@
 
     // Bir görev adının kaç sütunda olduğunu hesapla
     function gorevSutunSayisi(gorevAdi) {
-      return gorevler.filter(g => g.ad === gorevAdi).length;
+      // Özel görevler kapasite ekranında baseName ile gruplanır. Eski kod
+      // yalnız görünen `ad` alanını karşılaştırdığı için "AMELİYATHANE #1"
+      // ve "AMELİYATHANE #2" gibi iki fiziksel sütunu, "AMELİYATHANE"
+      // kapasitesinde sıfır sayabiliyordu.
+      const hedef = normalizeGorevAdi(gorevAdi);
+      if (!hedef) return 0;
+      return gorevler.filter(g => {
+        const rol = normalizeGorevAdi(g.baseName || g.ad || '');
+        const gorunen = normalizeGorevAdi(g.ad || '');
+        return rol === hedef || gorunen === hedef;
+      }).length;
     }
   </script>
 
@@ -2400,6 +2466,9 @@
         maxNobet,
         esitlemedenMuaf: kaynak.esitlemedenMuaf === true,
         adaletGrubu: String(kaynak.adaletGrubu || 'normal').trim() || 'normal',
+        // Sicil: mazeret portalı bildirimlerinin personelle eşleştirilmesinde
+        // birincil anahtar (ad serbest metin olduğu için tek başına güvenilmez)
+        sicil: String(kaynak.sicil || '').trim(),
         yetkiliGorevler: normalizeYetkiliGorevler(kaynak.yetkiliGorevler)
       };
     }
@@ -2454,6 +2523,7 @@
     <tr>
       <th style="width:40px;">No</th>
       <th style="min-width:150px;">Ad Soyad</th>
+      <th style="width:80px;">Sicil</th>
       <th style="width:90px;">İş Yükü</th>
       <th style="width:80px;">Min.</th>
       <th style="width:80px;">Maks.</th>
@@ -2473,6 +2543,7 @@
         tr.innerHTML = `
       <td>${idx + 1}</td>
       <td><input type="text" class="inp-cell" value="${escapeHtml(p.ad)}" onchange="personelAdDegisti(${idx}, this.value)" style="text-align:left;"></td>
+      <td><input type="text" class="inp-cell personel-model-input" data-personel-id="${escapeHtml(p.id)}" data-alan="sicil" value="${escapeHtml(p.sicil || '')}" placeholder="—" style="text-align:left;"></td>
       <td><input type="number" class="inp-cell personel-model-input" data-personel-id="${escapeHtml(p.id)}" data-alan="isYukuKatsayisi" value="${p.isYukuKatsayisi}" min="0" step="0.05"></td>
       <td><input type="number" class="inp-cell personel-model-input" data-personel-id="${escapeHtml(p.id)}" data-alan="minNobet" value="${p.minNobet}" min="0" step="1"></td>
       <td><input type="number" class="inp-cell personel-model-input" data-personel-id="${escapeHtml(p.id)}" data-alan="maxNobet" value="${p.maxNobet ?? ''}" min="0" step="1" placeholder="Yok"></td>
@@ -2504,7 +2575,9 @@
       const personel = personelListesi.find(p => String(p.id) === String(personelId));
       if (!personel) return;
 
-      if (alan === 'isYukuKatsayisi') {
+      if (alan === 'sicil') {
+        personel.sicil = String(deger || '').trim();
+      } else if (alan === 'isYukuKatsayisi') {
         const sayi = Number.parseFloat(deger);
         personel.isYukuKatsayisi = Number.isFinite(sayi) ? Math.max(0, sayi) : 1;
       } else if (alan === 'minNobet') {
@@ -3627,7 +3700,7 @@
         const p3 = document.getElementById('birlikte-p3').value;
         const secilen = [p1, p2, p3].filter(v => v);
         if (secilen.length < 2) return alert('En az 2 kişi seçiniz');
-        kurallar.push({ tur: 'birlikte', kisiler: [...new Set(secilen)] });
+        kurallar.push({ tur: 'birlikte', kisiler: [...new Set(secilen)], politika: 'soft' });
       }
       hedefleriBayatIsaretle('Personel kuralı eklendi.');
       kuralListesiGuncelle();
@@ -4712,6 +4785,314 @@
     }
 
     // ============================================
+    // MAZERET PORTALI (personel self-servis) — yönetici tarafı
+    // ============================================
+    // Personel public/mazeret.html üzerinden telefon + TC son 6 ile giriş yapıp
+    // mazeret bildirir. Bildirimler mazeret_bildirimleri koleksiyonuna "bekliyor"
+    // durumunda düşer; burada yönetici görüp çizelgeye işler.
+
+    const PORTAL_DOSYA = 'mazeret.html';
+    const BACKEND_URL_KADRO_YUKLE = 'https://us-central1-nobetyap-29acf.cloudfunctions.net/kadro_yukle';
+
+    // Python tarafındaki normal_ad() ile aynı katlama kuralları
+    function portalAdNormalize(ad) {
+      return String(ad || '')
+        .replace(/İ/g, 'I').replace(/ı/g, 'i')
+        .replace(/[çÇ]/g, 'c').replace(/[ğĞ]/g, 'g').replace(/[öÖ]/g, 'o')
+        .replace(/[şŞ]/g, 's').replace(/[üÜ]/g, 'u')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function portalTurEtiketi(tur) {
+      return tur === 'yillik' ? 'Yıllık İzin' : tur === 'rapor' ? 'Rapor' : 'Mazeret';
+    }
+
+    // Bildirimi personel satırıyla eşleştir: önce sicil, sonra normalleştirilmiş ad
+    function portalPersonelBul(bildirim) {
+      if (bildirim.sicil) {
+        const sicilEslesme = personelListesi.find(p =>
+          p.sicil && String(p.sicil).trim() === String(bildirim.sicil).trim());
+        if (sicilEslesme) return { personel: sicilEslesme, yontem: 'sicil' };
+      }
+      const hedef = portalAdNormalize(bildirim.ad);
+      if (!hedef) return { personel: null, yontem: 'yok' };
+      const adEslesme = personelListesi.filter(p => portalAdNormalize(p.ad) === hedef);
+      if (adEslesme.length === 1) return { personel: adEslesme[0], yontem: 'ad' };
+      if (adEslesme.length > 1) return { personel: null, yontem: 'belirsiz' };
+      return { personel: null, yontem: 'yok' };
+    }
+
+    function kadroDosyaYukle(input) {
+      const dosya = input.files && input.files[0];
+      if (!dosya) return;
+      const reader = new FileReader();
+      reader.onload = async function (e) {
+        let veri;
+        try {
+          veri = JSON.parse(String(e.target.result));
+        } catch (hata) {
+          input.value = '';
+          return alert('Dosya okunamadı — geçerli bir kadro.json değil.');
+        }
+        const kayitlar = Array.isArray(veri) ? veri : (veri.kayitlar || []);
+        if (!kayitlar.length) {
+          input.value = '';
+          return alert('Dosyada kadro kaydı bulunamadı.');
+        }
+        if (!confirm(`${kayitlar.length} kadro kaydı yüklenecek. Mevcut kayıtlar güncellenir. Devam?`)) {
+          input.value = '';
+          return;
+        }
+        try {
+          const yanit = await authFetch(BACKEND_URL_KADRO_YUKLE, {
+            method: 'POST',
+            body: JSON.stringify({ kayitlar: kayitlar })
+          });
+          const sonuc = await yanit.json();
+          if (!yanit.ok || !sonuc.ok) {
+            alert('Kadro yüklenemedi: ' + (sonuc.error || yanit.status));
+            return;
+          }
+          let mesaj = `✅ ${sonuc.yazilan} kadro kaydı yüklendi.`;
+          if (sonuc.atlanan && sonuc.atlanan.length) {
+            mesaj += `\n\nAtlanan ${sonuc.atlanan.length} kayıt:`;
+            sonuc.atlanan.slice(0, 10).forEach(a =>
+              mesaj += `\n• ${a.ad || '(adsız)'} — ${a.neden}`);
+            if (sonuc.atlanan.length > 10) mesaj += `\n… ve ${sonuc.atlanan.length - 10} tane daha`;
+          }
+          alert(mesaj);
+        } catch (hata) {
+          alert('Kadro yüklenemedi: ' + hata.message);
+        } finally {
+          input.value = '';
+        }
+      };
+      reader.readAsText(dosya, 'utf-8');
+    }
+
+    let _portalBildirimler = [];
+
+    async function mazeretPortalAc() {
+      if (!db || !auth || !auth.currentUser) {
+        return alert('Portal bildirimlerini görmek için Google ile giriş yapmalısınız.');
+      }
+      const { yil, ay } = getYilAy();
+      try {
+        const anlik = await db.collection('mazeret_bildirimleri')
+          .where('durum', '==', 'bekliyor')
+          .where('yil', '==', yil)
+          .where('ay', '==', ay)
+          .get();
+        _portalBildirimler = anlik.docs.map(d => ({ id: d.id, ...d.data() }));
+      } catch (hata) {
+        console.error('Portal bildirimleri yüklenemedi:', hata);
+        return alert('Bildirimler yüklenemedi: ' + (hata.message || hata) +
+          '\n\nBu ekran yönetici hesabı gerektirir.');
+      }
+      _portalBildirimler.sort((a, b) => {
+        const ta = a.olusturma?.toDate?.()?.getTime?.() || 0;
+        const tb = b.olusturma?.toDate?.()?.getTime?.() || 0;
+        return ta - tb;
+      });
+      portalModalCiz(yil, ay);
+    }
+
+    function portalModalCiz(yil, ay) {
+      const eski = document.getElementById('portal-modal');
+      if (eski) eski.remove();
+
+      const satirlar = _portalBildirimler.map((b, i) => {
+        const eslesme = portalPersonelBul(b);
+        const zaman = b.olusturma?.toDate?.();
+        const zamanMetni = zaman
+          ? zaman.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+          : '—';
+
+        let eslesmeHtml;
+        if (eslesme.personel) {
+          eslesmeHtml = `<span style="color:#15803d; font-weight:600;">✓ ${escapeHtml(eslesme.personel.ad)}</span>
+            <span class="help" style="display:inline;">(${eslesme.yontem} eşleşmesi)</span>`;
+        } else {
+          const neden = eslesme.yontem === 'belirsiz'
+            ? 'Birden fazla personel eşleşti'
+            : 'Personel bulunamadı';
+          eslesmeHtml = `<span style="color:#b45309; font-weight:600;">⚠ ${neden}</span>
+            <select class="portal-personel-sec" data-idx="${i}"
+              style="display:block; margin-top:4px; padding:4px; border:1px solid #e2e8f0; border-radius:6px; max-width:220px;">
+              <option value="">— personel seçin —</option>
+              ${personelListesi.map(p =>
+                `<option value="${escapeHtml(p.id)}">${escapeHtml(p.ad)}</option>`).join('')}
+            </select>`;
+        }
+
+        return `<tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px 8px;">
+            <div style="font-weight:600;">${escapeHtml(b.ad || '—')}</div>
+            <div class="help">${escapeHtml(b.sicil || '')}${b.birim ? ' · ' + escapeHtml(b.birim) : ''}</div>
+            <div class="help">${zamanMetni} · ref <strong>${escapeHtml(b.referans || '—')}</strong></div>
+          </td>
+          <td style="padding:10px 8px;">
+            <span class="badge" style="background:#eff6ff; color:#1e3a8a; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:600;">
+              ${escapeHtml(portalTurEtiketi(b.tur))}
+            </span>
+            <div style="margin-top:4px; font-weight:600;">${(b.gunler || []).join(', ')}</div>
+          </td>
+          <td style="padding:10px 8px; max-width:220px; font-size:12px; color:#475569;">
+            ${b.not ? escapeHtml(b.not) : '<span class="help">not yok</span>'}
+          </td>
+          <td style="padding:10px 8px;">${eslesmeHtml}</td>
+          <td style="padding:10px 8px; white-space:nowrap;">
+            <button class="btn btn-sm btn-primary portal-uygula" data-idx="${i}">Uygula</button>
+            <button class="btn btn-sm btn-secondary portal-reddet" data-idx="${i}">Reddet</button>
+          </td>
+        </tr>`;
+      }).join('');
+
+      const modal = document.createElement('div');
+      modal.className = 'modal active';
+      modal.id = 'portal-modal';
+      modal.innerHTML = `
+        <div class="modal-content" style="max-width:1060px;">
+          <div class="modal-header">
+            <div>
+              <h3 style="margin:0;">🔔 Portal Bildirimleri — ${ay}. ay / ${yil}</h3>
+              <div class="help">${_portalBildirimler.length} bekleyen bildirim · onaylanan günler çizelgeye işlenir</div>
+            </div>
+            <button class="btn btn-sm btn-secondary" onclick="document.getElementById('portal-modal').remove()">Kapat</button>
+          </div>
+          <div class="modal-body">
+            ${_portalBildirimler.length === 0
+              ? `<div style="text-align:center; padding:40px; color:#94a3b8;">
+                   <div style="font-size:32px; margin-bottom:8px;">📭</div>
+                   Bu ay için bekleyen bildirim yok.
+                 </div>`
+              : `<table style="width:100%; border-collapse:collapse; font-size:13px;">
+                   <thead>
+                     <tr style="background:#f8fafc; text-align:left;">
+                       <th style="padding:8px;">Personel</th>
+                       <th style="padding:8px;">Tür / Günler</th>
+                       <th style="padding:8px;">Not</th>
+                       <th style="padding:8px;">Eşleşme</th>
+                       <th style="padding:8px;">İşlem</th>
+                     </tr>
+                   </thead>
+                   <tbody>${satirlar}</tbody>
+                 </table>`}
+            <div class="help" style="margin-top:14px;">
+              Personelin gireceği adres:
+              <a href="/${PORTAL_DOSYA}" target="_blank" rel="noopener" style="color:#2563eb;">/${PORTAL_DOSYA}</a>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(modal);
+
+      modal.querySelectorAll('.portal-uygula').forEach(btn => {
+        btn.addEventListener('click', () => portalBildirimUygula(parseInt(btn.dataset.idx, 10), btn));
+      });
+      modal.querySelectorAll('.portal-reddet').forEach(btn => {
+        btn.addEventListener('click', () => portalBildirimReddet(parseInt(btn.dataset.idx, 10), btn));
+      });
+    }
+
+    async function portalBildirimUygula(idx, btn) {
+      const bildirim = _portalBildirimler[idx];
+      if (!bildirim) return;
+
+      let personel;
+      const eslesme = portalPersonelBul(bildirim);
+      if (eslesme.personel) {
+        personel = eslesme.personel;
+      } else {
+        const sec = document.querySelector(`.portal-personel-sec[data-idx="${idx}"]`);
+        const secilenId = sec?.value;
+        if (!secilenId) {
+          return alert('Bu bildirim bir personelle eşleşmedi. Önce personel seçin.');
+        }
+        personel = personelListesi.find(p => String(p.id) === String(secilenId));
+      }
+      if (!personel) return alert('Personel bulunamadı.');
+
+      const { yil, ay } = getYilAy();
+      if (Number(bildirim.yil) !== yil || Number(bildirim.ay) !== ay) {
+        return alert(
+          `Bu bildirim ${bildirim.ay}. ay / ${bildirim.yil} için. Şu an ${ay}. ay / ${yil} ` +
+          'çizelgesi açık.\n\nÖnce üstteki ay/yıl seçimini değiştirin.'
+        );
+      }
+
+      const gunler = (bildirim.gunler || []).map(g => parseInt(g, 10)).filter(Number.isFinite);
+      if (!gunler.length) return alert('Bildirimde gün yok.');
+
+      const alan = bildirim.tur === 'yillik' ? 'yillikIzinler'
+        : bildirim.tur === 'rapor' ? 'raporlar' : 'mazeretler';
+
+      btn.disabled = true;
+      try {
+        gunler.forEach(gun => {
+          // Mevcut kayıpları önlemek için önce tüm listelerden çıkar (mazeretUygula ile aynı mantık)
+          p_guncelle(personel, gun, alan);
+        });
+
+        await db.collection('mazeret_bildirimleri').doc(bildirim.id).update({
+          durum: 'onaylandi',
+          islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
+          islemYapan: auth.currentUser.uid
+        });
+
+        _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
+        mazeretGridOlustur();
+        mazeretDegisti = true;
+        hedefleriBayatIsaretle('Portal bildirimi çizelgeye işlendi.');
+        kaydetDebounced();
+        _logFrontendEvent('portal_bildirim_onay', { tur: bildirim.tur, gun_sayisi: gunler.length });
+        portalModalCiz(yil, ay);
+      } catch (hata) {
+        console.error('Bildirim uygulanamadı:', hata);
+        alert('Bildirim uygulanamadı: ' + (hata.message || hata));
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // Yardımcı: günü tüm listelerden çıkarıp hedef listeye ekle
+    function p_guncelle(personel, gun, alan) {
+      ['mazeretler', 'yillikIzinler', 'nobetIzinleri', 'egitimler', 'raporlar', 'sabitler']
+        .forEach(a => {
+          if (!Array.isArray(personel[a])) personel[a] = [];
+          personel[a] = personel[a].filter(d => d !== gun);
+        });
+      if (!Array.isArray(personel[alan])) personel[alan] = [];
+      personel[alan].push(gun);
+      personel[alan].sort((a, b) => a - b);
+    }
+
+    async function portalBildirimReddet(idx, btn) {
+      const bildirim = _portalBildirimler[idx];
+      if (!bildirim) return;
+      if (!confirm(`${bildirim.ad || 'Bildirim'} — bu bildirimi reddetmek istiyor musunuz?`)) return;
+
+      btn.disabled = true;
+      try {
+        await db.collection('mazeret_bildirimleri').doc(bildirim.id).update({
+          durum: 'reddedildi',
+          islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
+          islemYapan: auth.currentUser.uid
+        });
+        _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
+        const { yil, ay } = getYilAy();
+        portalModalCiz(yil, ay);
+      } catch (hata) {
+        console.error('Bildirim reddedilemedi:', hata);
+        alert('Bildirim reddedilemedi: ' + (hata.message || hata));
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // ============================================
     // MAZERET ÖZET PANELİ (Step 4)
     // ============================================
     function mazeretOzetGuncelle() {
@@ -5121,7 +5502,7 @@
       try {
         const { yil, ay } = getYilAy();
         const gunSayisi = getGunSayisi(yil, ay);
-        const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 5;
+        const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
         const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
         const ozelGorevler = getOzelGorevler();
 
@@ -6716,7 +7097,7 @@
     function hedefTablosuGuncelle() {
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
-      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 5;
+      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
 
       // Kapasite
       const kapasite = { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0, toplam: 0 };
@@ -8585,6 +8966,25 @@
     function solverSorunRaporuHazirla(result, requestData) {
       const ist = result?.istatistikler || {};
       const feas = ist.feasibility_debug || {};
+      const dolulukRaporu = ist.doluluk_raporu && typeof ist.doluluk_raporu === 'object'
+        ? ist.doluluk_raporu : {};
+      const sayi = (deger, varsayilan = null) => {
+        const n = Number(deger);
+        return Number.isFinite(n) ? n : varsayilan;
+      };
+      const toplamSlot = sayi(ist.toplam_slot, sayi(dolulukRaporu.toplam_slot, null));
+      const bosSlot = sayi(ist.bos_slot_sayisi,
+        sayi(dolulukRaporu.bos_slot, toplamSlot !== null && sayi(ist.toplam_atama, null) !== null
+          ? toplamSlot - sayi(ist.toplam_atama, 0) : null));
+      const toplamAtama = sayi(ist.toplam_atama,
+        toplamSlot !== null && bosSlot !== null ? toplamSlot - bosSlot : null);
+      const hamSlotNedenOzeti = (ist.bos_slot_neden_ozeti && typeof ist.bos_slot_neden_ozeti === 'object')
+        ? ist.bos_slot_neden_ozeti
+        : ((dolulukRaporu.slot_neden_ozeti && typeof dolulukRaporu.slot_neden_ozeti === 'object')
+          ? dolulukRaporu.slot_neden_ozeti : {});
+      const slotNedenOzeti = hamSlotNedenOzeti.neden_sayilari
+        && typeof hamSlotNedenOzeti.neden_sayilari === 'object'
+        ? hamSlotNedenOzeti.neden_sayilari : hamSlotNedenOzeti;
       return {
         status: ist.status || 'BILINMIYOR',
         mesaj: result?.mesaj || result?.error || 'Çözüm bulunamadı',
@@ -8596,6 +8996,12 @@
         zeroPreview: feas.slot_day_zero_candidate_preview || [],
         roleIssues: feas.role_ara_gun_capacity_issues || [],
         takasOnerileri: ist.takas_onerileri || [],
+        dolulukRaporu,
+        toplamSlot,
+        toplamAtama,
+        bosSlot,
+        dolulukYuzde: sayi(ist.doluluk_yuzde, sayi(dolulukRaporu.doluluk_yuzde, null)),
+        slotNedenOzeti,
       };
     }
 
@@ -8616,6 +9022,27 @@
       const zeroPreview = rapor.zeroPreview.slice(0, 8);
       const roleIssues = rapor.roleIssues.slice(0, 8);
       const takasOnerileri = (rapor.takasOnerileri || []).slice(0, 8);
+      const toplamSlot = Number.isFinite(rapor.toplamSlot) ? rapor.toplamSlot : null;
+      const toplamAtama = Number.isFinite(rapor.toplamAtama) ? rapor.toplamAtama : null;
+      const bosSlot = Number.isFinite(rapor.bosSlot) ? rapor.bosSlot : null;
+      const dolulukYuzde = Number.isFinite(rapor.dolulukYuzde)
+        ? rapor.dolulukYuzde
+        : (toplamSlot !== null && toplamSlot > 0 && toplamAtama !== null
+          ? (100 * toplamAtama / toplamSlot) : null);
+      const nedenEtiketleri = {
+        mazeret: 'Mazeret / izin',
+        gorev_uygun_degil: 'Görev uygunluğu / havuz',
+        aday_yok: 'Hiç aday yok',
+        zaten_atandi: 'Aynı gün başka nöbet',
+        hedef_dolu: 'Kota dolu',
+        ara_gun: 'Ara gün kuralı',
+        ayri: 'Ayrı kuralı',
+        serbest: 'Denge / yumuşak kısıt',
+        bilinmeyen: 'Belirlenemeyen'
+      };
+      const nedenSatirlari = Object.entries(rapor.slotNedenOzeti || {})
+        .filter(([, adet]) => Number(adet) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]));
 
       panel.style.display = 'block';
       icerik.innerHTML = `
@@ -8633,6 +9060,34 @@
           ${rapor.teshis?.kok_neden ? `<div class="help" style="margin-top:6px;"><strong>Kök neden:</strong> ${escapeHtml(String(rapor.teshis.kok_neden))}</div>` : ''}
           ${rapor.teshis?.kok_neden_aciklama ? `<div class="help" style="margin-top:4px;">${escapeHtml(String(rapor.teshis.kok_neden_aciklama))}</div>` : ''}
         </div>
+        ${(toplamSlot !== null || toplamAtama !== null || bosSlot !== null || nedenSatirlari.length) ? `
+          <div class="rule-box" style="background:#fff; margin-bottom:12px;">
+            <strong>Kapasite ve 220/240 kök neden özeti</strong>
+            <div style="margin-top:8px; overflow:auto;">
+              <table style="width:100%; min-width:420px; border-collapse:collapse; font-size:12px;">
+                <thead><tr style="background:#f8fafc;">
+                  <th style="padding:6px; text-align:left;">Toplam slot</th>
+                  <th style="padding:6px; text-align:center;">Atanan</th>
+                  <th style="padding:6px; text-align:center;">Boş</th>
+                  <th style="padding:6px; text-align:center;">Doluluk</th>
+                </tr></thead>
+                <tbody><tr>
+                  <td style="padding:6px;">${escapeHtml(String(toplamSlot ?? '-'))}</td>
+                  <td style="padding:6px; text-align:center;">${escapeHtml(String(toplamAtama ?? '-'))}</td>
+                  <td style="padding:6px; text-align:center; color:${bosSlot > 0 ? '#b91c1c' : '#166534'}; font-weight:700;">${escapeHtml(String(bosSlot ?? '-'))}</td>
+                  <td style="padding:6px; text-align:center;">${dolulukYuzde === null ? '-' : `%${dolulukYuzde.toFixed(1)}`}</td>
+                </tr></tbody>
+              </table>
+            </div>
+            ${nedenSatirlari.length ? `
+              <div class="help" style="margin-top:10px; margin-bottom:5px;">Boş slotların baskın nedeni</div>
+              <div style="overflow:auto;">
+                <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                  <thead><tr style="background:#f8fafc;"><th style="padding:5px; text-align:left;">Neden</th><th style="padding:5px; text-align:right;">Slot</th></tr></thead>
+                  <tbody>${nedenSatirlari.map(([kod, adet]) => `<tr><td style="padding:5px;">${escapeHtml(nedenEtiketleri[kod] || kod)}</td><td style="padding:5px; text-align:right; font-weight:700;">${escapeHtml(String(adet))}</td></tr>`).join('')}</tbody>
+                </table>
+              </div>` : '<div class="help" style="margin-top:8px;">Kök neden dağılımı backend yanıtında bulunmuyor.</div>'}
+          </div>` : ''}
         ${manualConflicts.length ? `
           <div class="rule-box" style="background:#fff; margin-bottom:12px;">
             <strong>Manuel Atama Çakışmaları (${rapor.manualConflicts.length})</strong>
@@ -8681,6 +9136,13 @@
       const kismiCozum = fizibiliteKaynak.kismi_cozum || zarf.kismi_cozum || null;
       const teshis = fizibiliteKaynak.teshis || zarf.teshis || {};
       const kapsam = fizibiliteKaynak.kapsam || zarf.kapsam || {};
+      const talepRaporu = (zarf.talepRaporu && typeof zarf.talepRaporu === 'object'
+        ? zarf.talepRaporu
+        : fizibiliteKaynak.talep_raporu && typeof fizibiliteKaynak.talep_raporu === 'object'
+          ? fizibiliteKaynak.talep_raporu
+          : zarf.istatistikler?.talep_raporu && typeof zarf.istatistikler.talep_raporu === 'object'
+            ? zarf.istatistikler.talep_raporu
+            : {});
       const durum = String(fizibiliteKaynak.durum || zarf.durum || 'UNKNOWN').toUpperCase();
       const fizibilite = {
         ...fizibiliteKaynak,
@@ -8696,6 +9158,7 @@
         kismiCozum,
         teshis,
         kapsam,
+        talepRaporu,
         neden: fizibilite.neden && typeof fizibilite.neden === 'object'
           ? fizibilite.neden
           : {}
@@ -8999,7 +9462,7 @@
       if (!container) return;
 
       const normalize = hazirlikKapasiteYanitiNormalizeEt(result);
-      const { fizibilite, durum, kismiCozum, teshis, neden, kapsam } = normalize;
+      const { fizibilite, durum, kismiCozum, teshis, neden, kapsam, talepRaporu } = normalize;
       const hedefModeliHatasi = fizibilite?._hedefModeliHatasi === true;
       const uygun = durum === 'FEASIBLE';
       const bilinmiyor = durum === 'UNKNOWN';
@@ -9048,6 +9511,26 @@
           : 'UNKNOWN — minimum boşluk için kesin hüküm verilemedi.';
 
       const bosSlotlar = hazirlikBosSlotDetaylari(kismiCozum);
+      const hamSlotNedenOzeti = kismiCozum?.bos_slot_neden_ozeti
+        && typeof kismiCozum.bos_slot_neden_ozeti === 'object'
+        ? kismiCozum.bos_slot_neden_ozeti : {};
+      const slotNedenOzeti = hamSlotNedenOzeti.neden_sayilari
+        && typeof hamSlotNedenOzeti.neden_sayilari === 'object'
+        ? hamSlotNedenOzeti.neden_sayilari : hamSlotNedenOzeti;
+      const slotNedenEtiketleri = {
+        mazeret: 'Mazeret / izin',
+        gorev_uygun_degil: 'Görev uygunluğu / havuz',
+        aday_yok: 'Hiç aday yok',
+        zaten_atandi: 'Aynı gün başka nöbet',
+        hedef_dolu: 'Kota dolu',
+        ara_gun: 'Ara gün kuralı',
+        ayri: 'Ayrı kuralı',
+        serbest: 'Denge / yumuşak kısıt',
+        bilinmeyen: 'Belirlenemeyen'
+      };
+      const slotNedenSatirlari = Object.entries(slotNedenOzeti)
+        .filter(([, adet]) => Number(adet) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]));
       const atamalar = hazirlikAtamalari(kismiCozum);
       const pencereler = hazirlikDizi(teshis?.pencereler || neden?.detay?.ara_gun_pencere_aciklari);
       const rolSorunlari = hazirlikDizi(teshis?.rol_sorunlari);
@@ -9103,6 +9586,31 @@
         ...pencereler.map(x => hazirlikKayitMetni(x))
       ].slice(0, 30);
 
+      const talepRaporuVar = talepRaporu && typeof talepRaporu === 'object'
+        && Object.keys(talepRaporu).length > 0;
+      const talepToplami = hazirlikIlkSayi(talepRaporu?.toplam_talep);
+      const talepFizikselToplami = hazirlikIlkSayi(
+        talepRaporu?.fiziksel_toplam_talep,
+        talepToplami
+      );
+      const talepAdaletToplami = hazirlikIlkSayi(talepRaporu?.adalet_toplam_talep);
+      const talepGunSayisi = hazirlikIlkSayi(talepRaporu?.gun_sayisi);
+      const talepGorevSayisiGunluk = hazirlikIlkSayi(talepRaporu?.gorev_sayisi_gunluk);
+      const talepKaynakGorevSayisi = hazirlikIlkSayi(talepRaporu?.kaynak_gorev_sayisi);
+      const talepSentetikGorevSayisi = hazirlikIlkSayi(talepRaporu?.sentetik_gorev_sayisi);
+      const gorevTanimUyarisi = talepRaporu?.gorev_tanim_uyarisi || '';
+      const talepAyarToplami = hazirlikIlkSayi(talepRaporu?.ayar_toplam);
+      const talepAyarTamamlanmisToplami = hazirlikIlkSayi(talepRaporu?.ayar_tamamlanmis_toplam);
+      const hedefModeliTalebi = hazirlikIlkSayi(talepRaporu?.hedef_modeli_talebi);
+      const ayarFarki = hazirlikIlkSayi(talepRaporu?.ayar_farki);
+      const hedefModeliFarki = hazirlikIlkSayi(talepRaporu?.hedef_modeli_fark);
+      const eksikGunler = Array.isArray(talepRaporu?.eksik_gunler) ? talepRaporu.eksik_gunler : [];
+      const fazladanGunler = Array.isArray(talepRaporu?.fazladan_gunler) ? talepRaporu.fazladan_gunler : [];
+      const talepGorevleri = Array.isArray(talepRaporu?.gorevler) ? talepRaporu.gorevler : [];
+      const ayarEksikRoller = Array.isArray(talepRaporu?.ayar_eksik_roller) ? talepRaporu.ayar_eksik_roller : [];
+      const talepKritikUyari = talepRaporu?.kritik_uyari || talepRaporu?.uyari || '';
+      const talepGorevFarklari = talepGorevleri.filter(g => g && g.fark !== null && g.fark !== undefined && Number(g.fark) !== 0);
+
       const aksiyonlar = uygun || (!kararBekleniyor && !hedefModeliHatasi) ? '' : `
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;">
           <button type="button" class="btn btn-secondary" data-hazirlik-action="edit">Verilere dön ve düzelt</button>
@@ -9137,6 +9645,41 @@
             ${solverStatus === 'FEASIBLE' && objectiveBound !== null && bos !== null
             ? `<div class="help" style="margin-top:5px;">Gerçek minimum boşluk ${escapeHtml(objectiveBound)} ile ${escapeHtml(bos)} arasındadır.</div>` : ''}
           ` : ''}
+
+          ${talepRaporuVar ? `
+            <div class="rule-box" style="background:#fff; margin-top:12px; border-left:4px solid ${talepKritikUyari ? '#dc2626' : '#2563eb'};">
+              <strong>Görev talep sözleşmesi</strong>
+              <div class="help" style="margin-top:5px;">Fiziksel görev×gün talebi ile arayüz kapasite ayarı ve hedef modelinin gördüğü talep ayrı gösterilir.</div>
+              <div class="form-grid" style="margin-top:9px;">
+                <div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(talepGorevSayisiGunluk ?? '-')} × ${escapeHtml(talepGunSayisi ?? '-')}</strong><div class="help">Günlük görev × gün sayısı</div></div>
+                <div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(talepKaynakGorevSayisi ?? '-')} + ${escapeHtml(talepSentetikGorevSayisi ?? 0)}</strong><div class="help">Kaynak + sentetik görev</div></div>
+                <div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(talepFizikselToplami ?? '-')}</strong><div class="help">Fiziksel görev talebi</div></div>
+                ${talepAdaletToplami !== null ? `<div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(talepAdaletToplami)}</strong><div class="help">Adalet hesabı talebi</div></div>` : ''}
+                <div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(talepAyarToplami ?? '-')}</strong><div class="help">Arayüz kapasite ayarı</div></div>
+                ${ayarEksikRoller.length ? `<div class="rule-box" style="background:#fff7ed;"><strong>${escapeHtml(talepAyarTamamlanmisToplami ?? '-')}</strong><div class="help">Eksik ayar rolleri gerçek talep ile</div></div>` : ''}
+                <div class="rule-box" style="background:#f8fafc;"><strong>${escapeHtml(hedefModeliTalebi ?? '-')}</strong><div class="help">Hedef modelinin gördüğü talep</div></div>
+              </div>
+              <div style="margin-top:8px; font-size:12px;">
+                <span>Arayüz farkı: <strong>${escapeHtml(ayarFarki ?? '-')}</strong></span>
+                <span style="margin-left:12px;">Hedef model farkı: <strong>${escapeHtml(hedefModeliFarki ?? '-')}</strong></span>
+              </div>
+              ${talepKritikUyari ? `<div style="margin-top:8px; padding:8px; background:#fef2f2; color:#991b1b; border-radius:6px; font-weight:700;">${escapeHtml(String(talepKritikUyari))}</div>` : ''}
+              ${ayarEksikRoller.length ? `<div style="margin-top:8px; padding:8px; background:#fff7ed; color:#9a3412; border-radius:6px; font-weight:700;">Kapasite ayarı eksik görevler: ${escapeHtml(ayarEksikRoller.join(', '))}. Bu görevler fiziksel talebi düşürmez.</div>` : ''}
+              ${gorevTanimUyarisi ? `<div style="margin-top:8px; padding:8px; background:#fff7ed; color:#9a3412; border-radius:6px; font-weight:700;">${escapeHtml(String(gorevTanimUyarisi))}</div>` : ''}
+              ${(eksikGunler.length || fazladanGunler.length || Number(talepRaporu?.tanimsiz_gun_sayisi) > 0) ? `<div style="margin-top:8px; font-size:12px;">Gün tipi kapsamı eksik veya fazla. Eksik günler: <strong>${escapeHtml(eksikGunler.length ? eksikGunler.join(', ') : 'yok')}</strong>. Fazladan günler: <strong>${escapeHtml(fazladanGunler.length ? fazladanGunler.join(', ') : 'yok')}</strong>. Tanımsız kayıt: <strong>${escapeHtml(String(talepRaporu?.tanimsiz_gun_sayisi ?? 0))}</strong>.</div>` : ''}
+              ${talepGorevFarklari.length ? `<div style="margin-top:8px; max-height:180px; overflow:auto;"><strong>Görev bazlı kapasite farkları</strong>${talepGorevFarklari.map(g => `<div class="badge badge-warn" style="display:block; margin:4px 0; white-space:normal;">${escapeHtml(String(g.gorev || g.rol || 'Görev'))}: fiziksel ${escapeHtml(String(g.gercek_talep ?? '-'))}, ayar ${escapeHtml(String(g.ayar_talebi ?? '-'))}, fark ${escapeHtml(String(g.fark))}</div>`).join('')}</div>` : ''}
+            </div>` : ''}
+
+          ${slotNedenSatirlari.length ? `
+            <div class="rule-box" style="background:#fff; margin-top:12px;">
+              <strong>Boş slotların kök neden özeti</strong>
+              <div style="overflow:auto; margin-top:7px;">
+                <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                  <thead><tr style="background:#f8fafc;"><th style="padding:5px; text-align:left;">Neden</th><th style="padding:5px; text-align:right;">Slot</th></tr></thead>
+                  <tbody>${slotNedenSatirlari.map(([kod, adet]) => `<tr><td style="padding:5px;">${escapeHtml(slotNedenEtiketleri[kod] || kod)}</td><td style="padding:5px; text-align:right; font-weight:700;">${escapeHtml(String(adet))}</td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>` : ''}
 
           <div class="help" style="margin-top:8px;">${escapeHtml(kapsamMetni)}</div>
 
@@ -9502,7 +10045,7 @@
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
-      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 5;
+      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
 
       // Saat değerlerini al
       const saatDegerleri = Object.fromEntries(
@@ -9552,10 +10095,14 @@
         id: g.id,
         ad: g.ad,
         baseName: g.baseName || g.ad.replace(/ #\d+$/, ''),
+        gorevAilesi: g.gorevAilesi || g.baseName || g.ad.replace(/ #\d+$/, ''),
         exclusive: kisitlamaExclusive && gorevKisitlamalari.some(k => k.gorevAdi === g.ad || k.gorevAdi === (g.baseName || g.ad)),
         ayriBina: g.ayriBina === true,
         binaId: g.binaId || (g.ayriBina ? `AYRI_BINA:${g.baseName || g.ad}` : 'ANA_BINA'),
         kritik: g.kritik === true,
+        fizikselKapasiteyeDahil: g.fizikselKapasiteyeDahil !== false,
+        adaletHesabinaDahil: g.adaletHesabinaDahil !== false,
+        disGorev: g.disGorev === true,
         istisnaPolitikasi: g.kritik ? 'asla' : (g.istisnaPolitikasi || 'kullanici_onayli')
       }));
 
@@ -9616,6 +10163,7 @@
         // Editör yedek havuzu tutar; backend bunu tam allow-list sanmamalı.
         gorevHavuzlariModu: 'YEDEK',
         gorevKotaOverrides,
+        gorevKapasiteAyar,
         manuelAtamalar: manuelData,
         kisitlamaIstisnalari: (kisitlamaIstisnalari || []).map(ist => ({
           personelId: ist.personelId,
@@ -9721,7 +10269,7 @@
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
-      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 5;
+      const gunluk = parseInt(document.getElementById('inp-gunluk').value) || 8;
       const ozelGorevler = getOzelGorevler();
 
       // Değişim kayıtlarını sıfırla
@@ -9906,9 +10454,13 @@
         id: g.id,
         ad: g.ad,
         baseName: g.baseName || g.ad.replace(/ #\d+$/, ''), // "AMELİYATHANE #1" -> "AMELİYATHANE"
+        gorevAilesi: g.gorevAilesi || g.baseName || g.ad.replace(/ #\d+$/, ''),
         ayriBina: g.ayriBina === true,
         binaId: g.binaId || (g.ayriBina ? `AYRI_BINA:${g.baseName || g.ad}` : 'ANA_BINA'),
         kritik: g.kritik === true,
+        fizikselKapasiteyeDahil: g.fizikselKapasiteyeDahil !== false,
+        adaletHesabinaDahil: g.adaletHesabinaDahil !== false,
+        disGorev: g.disGorev === true,
         istisnaPolitikasi: g.kritik ? 'asla' : (g.istisnaPolitikasi || 'kullanici_onayli')
       }));
 
@@ -10021,6 +10573,7 @@
         gorevHavuzlari: gorevHavuzlari,
         gorevHavuzlariModu: 'YEDEK',
         gorevKotaOverrides,
+        gorevKapasiteAyar,
         kisitlamaIstisnalari: kisitlamaIstisnalariData,
         birlikteIstisnalari: birlikteIstisnalariData,
         araGunIstisnalari: araGunIstisnalariData,
@@ -10362,9 +10915,13 @@
         id: g.id,
         ad: g.ad,
         baseName: g.baseName || g.ad.replace(/ #\d+$/, ''), // "Mavi Kod #1" -> "Mavi Kod"
+        gorevAilesi: g.gorevAilesi || g.baseName || g.ad.replace(/ #\d+$/, ''),
         ayriBina: g.ayriBina === true,
         binaId: g.binaId || (g.ayriBina ? `AYRI_BINA:${g.baseName || g.ad}` : 'ANA_BINA'),
         kritik: g.kritik === true,
+        fizikselKapasiteyeDahil: g.fizikselKapasiteyeDahil !== false,
+        adaletHesabinaDahil: g.adaletHesabinaDahil !== false,
+        disGorev: g.disGorev === true,
         istisnaPolitikasi: g.kritik ? 'asla' : (g.istisnaPolitikasi || 'kullanici_onayli')
       }));
 
@@ -10616,7 +11173,7 @@
         const ortakMusaitlik = ortakMusaitlikHesapla(kisiler, gunSayisi, yil, ay);
 
         // Grubun minimum hedefi
-        const ortalamaNobet = Math.ceil((gunSayisi * parseInt(document.getElementById('inp-gunluk').value || 5)) / personelListesi.length);
+        const ortalamaNobet = Math.ceil((gunSayisi * parseInt(document.getElementById('inp-gunluk').value || 8)) / personelListesi.length);
         const minHedef = Math.min(ortalamaNobet, ortakMusaitlik.toplamOrtakGun);
 
         // WE/WD dengesini koru
@@ -11973,7 +12530,7 @@
       aktifPlanHash = null;
       document.getElementById('inp-yil').value = String(yil);
       document.getElementById('inp-ay').value = String(ay);
-      document.getElementById('inp-gunluk').value = 5;
+      document.getElementById('inp-gunluk').value = 8;
       document.getElementById('inp-aragun').value = 2;
       document.getElementById('inp-kurum-profili').value = 'genel';
       document.getElementById('inp-max-aragun').value = 5;
@@ -12181,7 +12738,7 @@
           if (data.ayarlar) {
             document.getElementById('inp-yil').value = String(yil);
             document.getElementById('inp-ay').value = String(ay);
-            document.getElementById('inp-gunluk').value = data.ayarlar.gunluk || 5;
+            document.getElementById('inp-gunluk').value = data.ayarlar.gunluk || 8;
             document.getElementById('inp-aragun').value = (data.ayarlar.aragun != null) ? data.ayarlar.aragun : 2;
             document.getElementById('inp-kurum-profili').value = data.ayarlar.kurumProfili === '112' ? '112' : 'genel';
             document.getElementById('inp-max-aragun').value = data.ayarlar.maxAraGun ?? 5;
@@ -12430,7 +12987,7 @@
 
         // Genel ayarları çek (saat değerleri vb.) ama yıl/ay değiştirme
         if (data.ayarlar) {
-          document.getElementById('inp-gunluk').value = data.ayarlar.gunluk || 5;
+          document.getElementById('inp-gunluk').value = data.ayarlar.gunluk || 8;
           document.getElementById('inp-aragun').value = (data.ayarlar.aragun != null) ? data.ayarlar.aragun : 2;
           if (data.ayarlar.saatler) {
             document.getElementById('saat-hici').value = data.ayarlar.saatler.hici || 8;

@@ -142,6 +142,21 @@ def birlikte_aile_anahtari(role_name) -> str:
     return canonical
 
 
+def gorev_aile_anahtari(gorev_or_role) -> str:
+    """Açık görev ailesini, yoksa mevcut eşdeğer aile politikasını kullanır."""
+    if hasattr(gorev_or_role, "gorev_ailesi"):
+        explicit = str(getattr(gorev_or_role, "gorev_ailesi", "") or "").strip()
+        base = str(
+            getattr(gorev_or_role, "base_name", "")
+            or getattr(gorev_or_role, "ad", "")
+            or ""
+        ).strip()
+        if explicit and canonicalize_role_name(explicit) != canonicalize_role_name(base):
+            return canonicalize_role_name(explicit)
+        return birlikte_aile_anahtari(base)
+    return birlikte_aile_anahtari(gorev_or_role)
+
+
 # ============================================
 # GENEL YARDIMCILAR
 # ============================================

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from utils import GUN_TIPLERI, canonicalize_role_name, normalize_id
 from solver_models import SolverPersonel, SolverGorev, SolverKural, SolverAtama
+from kapasite import _pencere_kisi_ust_kapasitesi
 
 
 @dataclass
@@ -47,7 +48,7 @@ def _build_kisitlama_istisna_map(kisitlama_istisnalari: List[Dict], personeller:
     ids = {normalize_id(p.id) for p in personeller or []}
     roles = set()
     for g in gorevler or []:
-        roles.add(g.base_name if getattr(g, 'base_name', None) else g.ad)
+        roles.add(canonicalize_role_name(g.base_name if getattr(g, 'base_name', None) else g.ad))
     m: Dict[Tuple[int, int], Set[str]] = {}
     for raw in kisitlama_istisnalari or []:
         try:
@@ -75,21 +76,52 @@ def _person_can_take_role_day(
         return False
     if gun in getattr(p, 'mazeret_gunleri', set()):
         return False
+    # Final solver'daki yetki filtresi hazırlık kapasitesinde de aynen
+    # uygulanmalıdır. Aksi halde hazırlık, görevi yapamayacak kişileri aday
+    # sayıp hedefi yüksek üretir ve eksik slot finalde ortaya çıkar.
+    yetkili_roller = {
+        canonicalize_role_name(raw)
+        for raw in (getattr(p, 'yetkili_gorevler', set()) or set())
+        if str(raw).strip()
+    }
+    if yetkili_roller and canonicalize_role_name(role) not in yetkili_roller:
+        return False
     allowed_exception_roles = kisitlama_istisna_map.get((normalize_id(p.id), gun), set())
     # H7: kisitli_gorev / tasma_gorevi
-    if getattr(p, 'kisitli_gorev', None) and role != p.kisitli_gorev and role not in allowed_exception_roles:
-        if not (getattr(p, 'tasma_gorevi', None) and role == p.tasma_gorevi):
+    kisitli_gorev = canonicalize_role_name(getattr(p, 'kisitli_gorev', None))
+    tasma_gorevi = canonicalize_role_name(getattr(p, 'tasma_gorevi', None))
+    role_key = canonicalize_role_name(role)
+    allowed_exception_roles = {
+        canonicalize_role_name(raw) for raw in allowed_exception_roles
+    }
+    if kisitli_gorev and role_key != kisitli_gorev and role_key not in allowed_exception_roles:
+        if not (tasma_gorevi and role_key == tasma_gorevi):
             return False
     # H8: exclusive + havuz
-    if role in exclusive_roles and getattr(p, 'kisitli_gorev', None) != role and getattr(p, 'tasma_gorevi', None) != role:
+    exclusive_keys = {canonicalize_role_name(raw) for raw in exclusive_roles}
+    if role_key in exclusive_keys and kisitli_gorev != role_key and tasma_gorevi != role_key:
         hav = gorev_havuzlari.get(role)
+        if hav is None:
+            hav = next(
+                (ids for raw_role, ids in gorev_havuzlari.items()
+                 if canonicalize_role_name(raw_role) == role_key),
+                None,
+            )
         if hav is None or normalize_id(p.id) not in hav:
             return False
     # H10: genel havuz
     allowed = gorev_havuzlari.get(role)
+    if allowed is None:
+        allowed = next(
+            (ids for raw_role, ids in gorev_havuzlari.items()
+             if canonicalize_role_name(raw_role) == role_key),
+            None,
+        )
     if allowed is not None and normalize_id(p.id) not in allowed:
-        if not (getattr(p, 'kisitli_gorev', None) == role or getattr(p, 'tasma_gorevi', None) == role or role in allowed_exception_roles):
-            return False
+        # Final solverdaki H10 otoriter havuz kuralı istisna ile aşılmaz.
+        # İstisna yalnız H7 kısıtlı görevi açar. YEDEK havuz modu zaten
+        # kısıtlı personeli parse aşamasında havuza ekler.
+        return False
     return True
 
 
@@ -114,6 +146,88 @@ def _max_assignable_with_ara_gun(days: List[int], ara_gun: int) -> int:
     return sel
 
 
+def _gun_gorev_eslesmesi(
+    personeller: List[SolverPersonel],
+    gorevler: List[SolverGorev],
+    gun: int,
+    exclusive_roles: Set[str],
+    gorev_havuzlari: Dict[str, Set[int]],
+    kisitlama_istisna_map: Dict[Tuple[int, int], Set[str]],
+    manuel_atamalar: List[SolverAtama],
+) -> Dict:
+    """Tek gün için gerçek kişi-görev eşleşme kapasitesini hesaplar.
+
+    Rol bazında aday sayılarını toplamak yeterli değildir. Aynı kişi iki farklı
+    görev için aday olduğunda iki slotu birden dolduramaz. Bu küçük bipartite
+    matching, hazırlıkta final modelin kişi-gün tek görev kuralına yaklaşan
+    güvenli bir alt kapasite raporu üretir.
+    """
+    manual_slots = {
+        int(m.slot_idx) for m in manuel_atamalar or []
+        if int(getattr(m, 'gun', 0) or 0) == gun
+    }
+    manual_people = {
+        normalize_id(m.personel_id) for m in manuel_atamalar or []
+        if int(getattr(m, 'gun', 0) or 0) == gun
+    }
+    slot_roles = []
+    for slot_idx, gorev in enumerate(gorevler or []):
+        if slot_idx in manual_slots:
+            continue
+        slot_roles.append((slot_idx, gorev.base_name if getattr(gorev, 'base_name', None) else gorev.ad))
+
+    pidler = [normalize_id(p.id) for p in personeller or [] if normalize_id(p.id) not in manual_people]
+    adaylar = {}
+    for slot_idx, role in slot_roles:
+        adaylar[slot_idx] = [
+            pid for pid in pidler
+            if _person_can_take_role_day(
+                next((p for p in personeller if normalize_id(p.id) == pid), None),
+                role, gun, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map,
+            )
+        ]
+
+    # Kıt slotları önce eşleştirerek matching aramasını ve sonucu iyileştir.
+    sirali_slotlar = sorted(slot_roles, key=lambda item: len(adaylar[item[0]]))
+    eslesen_kisi = {}
+
+    def eslestir(slot_idx: int, ziyaret: Set[int]) -> bool:
+        for pid in adaylar[slot_idx]:
+            if pid in ziyaret:
+                continue
+            ziyaret.add(pid)
+            onceki_slot = eslesen_kisi.get(pid)
+            if onceki_slot is None or eslestir(onceki_slot, ziyaret):
+                eslesen_kisi[pid] = slot_idx
+                return True
+        return False
+
+    eslesen = 0
+    for slot_idx, _role in sirali_slotlar:
+        if eslestir(slot_idx, set()):
+            eslesen += 1
+
+    eksik_slotlar = [
+        {'slot_idx': slot_idx, 'rol': role, 'aday': len(adaylar[slot_idx])}
+        for slot_idx, role in slot_roles
+        if slot_idx not in set(eslesen_kisi.values())
+    ]
+    rol_aday = {}
+    for slot_idx, role in slot_roles:
+        rol_aday.setdefault(role, []).extend(adaylar[slot_idx])
+    return {
+        'gun': gun,
+        'talep': len(slot_roles),
+        'manuel_dolu': len(manual_slots),
+        'eslesen': eslesen,
+        'eksik': max(0, len(slot_roles) - eslesen),
+        'rol_aday_sayilari': {
+            role: len(set(pids)) for role, pids in rol_aday.items()
+        },
+        'eksik_slotlar': eksik_slotlar,
+    }
+
+
 def analyze_preflight(
     gun_sayisi: int,
     gun_tipleri: Dict[int, str],
@@ -125,12 +239,27 @@ def analyze_preflight(
     ara_gun: int,
     plan_kontrati: Dict,
     kisitlama_istisnalari: Optional[List[Dict]] = None,
+    aragun_istisnalari: Optional[List[Dict]] = None,
     max_preview: int = 30,
 ) -> Dict:
     try:
         role_full_on_day, role_slots = _manual_role_fill_counts(manuel_atamalar, gorevler)
         _, exclusive_roles = _role_slots_and_exclusive(gorevler)
         kisitlama_istisna_map = _build_kisitlama_istisna_map(kisitlama_istisnalari or [], personeller, gorevler)
+        # Ara-gün istisnaları kapasite hesabında da kullanılan aynı DP'ye
+        # aktarılır. Eski hazırlık hesabı istisnaları yok sayıp kapasiteyi
+        # gereğinden düşük gösteriyordu.
+        aragun_istisna_map: Dict[int, Set[Tuple[int, int]]] = {}
+        personel_ids = {normalize_id(p.id) for p in personeller or []}
+        for raw in aragun_istisnalari or []:
+            try:
+                pid = normalize_id(raw.get('personel_id'))
+                gun1 = int(raw.get('gun1', 0) or 0)
+                gun2 = int(raw.get('gun2', 0) or 0)
+                if pid in personel_ids and gun1 > 0 and gun2 > 0 and gun1 != gun2:
+                    aragun_istisna_map.setdefault(pid, set()).add((min(gun1, gun2), max(gun1, gun2)))
+            except Exception:
+                continue
         roles = list(role_slots.keys())
 
         # 1) İskelet günleri → solver aday uygunluğu
@@ -177,12 +306,42 @@ def analyze_preflight(
             upper = 0
             for p in personeller:
                 uygun = [g for g in range(1, gun_sayisi + 1) if normalize_id(p.id) in daily_union[g]]
-                upper += _max_assignable_with_ara_gun(uygun, ara_gun)
+                upper += _pencere_kisi_ust_kapasitesi(
+                    pid=normalize_id(p.id),
+                    uygun_gunler=set(uygun),
+                    baslangic=1,
+                    bitis=gun_sayisi,
+                    ara_gun=ara_gun,
+                    aragun_istisnalari=aragun_istisna_map.get(normalize_id(p.id), set()),
+                )
             eksik = max(0, demand - upper)
             if eksik > 0:
                 toplam_rol_eksigi += eksik
                 role_summaries.append({'rol': role, 'talep': demand, 'ust_kapasite': upper, 'eksik': eksik})
         role_summaries.sort(key=lambda x: x['eksik'], reverse=True)
+
+        # 2b) Aynı kişi bir günde yalnız bir görevi taşıyabilir. Rol bazında
+        # adayları toplamak bu rekabeti göremez, bu nedenle her gün için
+        # bipartite matching ile gerçek ortak günlük kapasiteyi ölç.
+        gun_kapasite: List[Dict] = []
+        toplam_gun_talebi = 0
+        toplam_gun_eslesen = 0
+        gun_kapasite_eksigi = 0
+        for g in range(1, gun_sayisi + 1):
+            gun_sonuc = _gun_gorev_eslesmesi(
+                personeller=personeller,
+                gorevler=gorevler,
+                gun=g,
+                exclusive_roles=exclusive_roles,
+                gorev_havuzlari=gorev_havuzlari,
+                kisitlama_istisna_map=kisitlama_istisna_map,
+                manuel_atamalar=manuel_atamalar,
+            )
+            gun_kapasite.append(gun_sonuc)
+            toplam_gun_talebi += gun_sonuc['talep']
+            toplam_gun_eslesen += gun_sonuc['eslesen']
+            gun_kapasite_eksigi += gun_sonuc['eksik']
+        gun_kapasite_risklileri = [x for x in gun_kapasite if x['eksik'] > 0]
 
         # 3) Tip fallback ihtiyacı (kişi bazında)
         # Hedefler plan kontratından
@@ -271,11 +430,13 @@ def analyze_preflight(
         zero_riski = min(1.0, zero_candidate_count / max(1, toplam_slot_gun))
         fallback_riski = min(1.0, fallback_kisi_sayisi / max(1, len(personeller)))
         iskelet_riski = min(1.0, max(0.0, 1.0 - iskelet_uyum_orani))
+        gun_kapasite_riski = min(1.0, gun_kapasite_eksigi / max(1, toplam_gun_talebi))
         skor = int(100 - (
             70 * kapasite_riski
             + 30 * zero_riski
             + 15 * fallback_riski
             + 5 * iskelet_riski
+            + 45 * gun_kapasite_riski
         ))
         skor = max(0, min(100, skor))
 
@@ -300,6 +461,12 @@ def analyze_preflight(
                 'kod': 'ZERO_CANDIDATE', 'adet': zero_candidate_count,
                 'oneri': 'Aday olmayan slot/günler için havuz/mazeret/kısıtları gözden geçirin.'
             })
+        if gun_kapasite_eksigi > 0:
+            sorunlar.append({
+                'kod': 'GUN_KAPASITE_CEKISMESI',
+                'adet': gun_kapasite_eksigi,
+                'oneri': 'Aynı kişi aynı gün birden fazla görevin adayı görünüyor. Görev havuzlarını veya görevler arası dağılımı genişletin.',
+            })
 
         return {
             'skor': skor,
@@ -307,6 +474,7 @@ def analyze_preflight(
                 'iskelet_gecersiz_gun': gecersiz_count,
                 'rol_kapasite_eksik_rol_sayisi': len(role_summaries),
                 'zero_candidate': zero_candidate_count,
+                'gun_kapasite_eksigi': gun_kapasite_eksigi,
                 'fallback_ihtiyaci_kisi': fallback_kisi_sayisi,
             },
             'sorunlar': sorunlar,
@@ -321,6 +489,13 @@ def analyze_preflight(
                     'toplam_talep': toplam_rol_talebi,
                     'toplam_eksik': toplam_rol_eksigi,
                 },
+                'gun_kapasitesi': {
+                    'toplam_talep': toplam_gun_talebi,
+                    'toplam_eslesen': toplam_gun_eslesen,
+                    'toplam_eksik': gun_kapasite_eksigi,
+                    'riskli_gun_sayisi': len(gun_kapasite_risklileri),
+                    'riskli_gunler': gun_kapasite_risklileri[:max_preview],
+                },
                 'tip_fallback': {
                     'kisi': fallback,
                 },
@@ -330,6 +505,7 @@ def analyze_preflight(
                     'zero_candidate_riski': round(zero_riski, 3),
                     'fallback_riski': round(fallback_riski, 3),
                     'iskelet_riski': round(iskelet_riski, 3),
+                    'gun_kapasite_riski': round(gun_kapasite_riski, 3),
                 },
                 'parametre': {
                     'slot_sayisi': slot_sayisi,

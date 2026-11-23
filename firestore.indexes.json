@@ -1,5 +1,15 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "mazeret_bildirimleri",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "durum", "order": "ASCENDING" },
+        { "fieldPath": "yil", "order": "ASCENDING" },
+        { "fieldPath": "ay", "order": "ASCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": [
     {
       "collectionGroup": "debug_sessions",
@@ -21,6 +31,18 @@
     },
     {
       "collectionGroup": "debug_frontend_logs",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mazeret_bildirimleri",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mazeret_hiz",
       "fieldPath": "expireAt",
       "ttl": true,
       "indexes": []

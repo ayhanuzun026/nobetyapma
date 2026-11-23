@@ -125,12 +125,30 @@ def _parse_gorev_politikasi(g_data: Dict, base_name: str) -> Dict:
     if not isinstance(alternatifler, list):
         alternatifler = []
 
+    raw_ailesi = g_data.get("gorevAilesi")
+    if raw_ailesi is None:
+        raw_ailesi = g_data.get("gorev_ailesi")
+    gorev_ailesi = str(raw_ailesi or base_name).strip() or base_name
+
     return {
         "ayri_bina": ayri_bina,
         "bina_id": bina_id,
         "kritik": kritik,
         "istisna_politikasi": istisna_politikasi,
         "alternatif_gorevler": [dict(item) for item in alternatifler if isinstance(item, dict)],
+        "fiziksel_kapasiteye_dahil": parse_bool(
+            g_data.get("fizikselKapasiteyeDahil", g_data.get("fiziksel_kapasiteye_dahil")),
+            True,
+        ),
+        "adalet_hesabina_dahil": parse_bool(
+            g_data.get("adaletHesabinaDahil", g_data.get("adalet_hesabina_dahil")),
+            True,
+        ),
+        "gorev_ailesi": gorev_ailesi,
+        "dis_gorev": parse_bool(
+            g_data.get("disGorev", g_data.get("dis_gorev")),
+            False,
+        ),
     }
 
 
@@ -246,6 +264,7 @@ def parse_solver_gorevler_nobet_coz(data: Dict, slot_sayisi: int) -> List[Solver
             slot_idx=idx,
             base_name=f"Nöbetçi {idx + 1}",
             **_parse_gorev_politikasi({}, f"Nöbetçi {idx + 1}"),
+            sentetik=True,
         ))
 
     return gorevler
@@ -378,7 +397,13 @@ def parse_kurallar(data: Dict, personeller) -> List[SolverKural]:
                     kisiler.append(pid)
 
         if len(kisiler) >= 2:
-            politika = str(k_data.get("politika") or "kullanici_onayli").strip().lower()
+            # Birlikte çalışma kullanıcının tercihidir. Açıkça hard veya
+            # kullanıcı-onaylı yazılmamış eski kayıtlar, önce birlikte denenen
+            # soft davranışa taşınır. Ayrı kuralların geriye dönük varsayılanı
+            # korunur.
+            politika_raw = k_data.get("politika")
+            varsayilan_politika = "soft" if tur == "birlikte" else "kullanici_onayli"
+            politika = str(politika_raw or varsayilan_politika).strip().lower()
             if politika not in {"hard", "kullanici_onayli", "soft"}:
                 politika = "kullanici_onayli"
             kurallar.append(SolverKural(

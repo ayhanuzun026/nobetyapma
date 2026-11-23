@@ -328,6 +328,66 @@ test('capacity response normalization accepts nested and top-level partial contr
   assert.equal(top.teshis.rol_sorunlari[0].gorev, 'Ambulans');
 });
 
+test('preparation normalization preserves the shared demand contract', () => {
+  const normalize = evaluateFunctions(
+    ['hazirlikKapasiteYanitiNormalizeEt'],
+    'hazirlikKapasiteYanitiNormalizeEt'
+  );
+  const report = {
+    toplam_talep: 240,
+    ayar_toplam: 220,
+    hedef_modeli_talebi: 240,
+    ayar_farki: -20,
+    hedef_modeli_fark: 0,
+    eksik_gunler: [],
+    kritik_uyari: null
+  };
+  const topLevel = normalize({ talepRaporu: report });
+  assert.equal(topLevel.talepRaporu.toplam_talep, 240);
+  assert.equal(topLevel.talepRaporu.ayar_toplam, 220);
+  const nested = normalize({
+    fizibilite: { talep_raporu: { ...report, eksik_gunler: [29, 30], kritik_uyari: 'Gün tipi haritası eksik.' } }
+  });
+  assert.deepEqual(nested.talepRaporu.eksik_gunler, [29, 30]);
+  assert.match(nested.talepRaporu.kritik_uyari, /eksik/);
+});
+
+test('preparation renderer exposes physical, configured and target demand totals', () => {
+  const renderer = functionSource('hazirlikKapasiteSonucuGoster');
+  assert.match(renderer, /talepRaporu/);
+  assert.match(renderer, /toplam_talep/);
+  assert.match(renderer, /gorev_sayisi_gunluk/);
+  assert.match(renderer, /gun_sayisi/);
+  assert.match(renderer, /Günlük görev × gün sayısı/);
+  assert.match(renderer, /kaynak_gorev_sayisi/);
+  assert.match(renderer, /sentetik_gorev_sayisi/);
+  assert.match(renderer, /gorev_tanim_uyarisi/);
+  assert.match(renderer, /Kaynak \+ sentetik görev/);
+  assert.match(renderer, /ayar_toplam/);
+  assert.match(renderer, /ayar_tamamlanmis_toplam/);
+  assert.match(renderer, /ayar_eksik_roller/);
+  assert.match(renderer, /hedef_modeli_talebi/);
+  assert.match(renderer, /kritik_uyari/);
+  assert.match(renderer, /eksik_gunler/);
+  assert.match(renderer, /Görev talep sözleşmesi/);
+});
+
+test('special-task capacity counts repeated base-name slots', () => {
+  const count = evaluateFunctions(
+    ['normalizeGorevAdi', 'gorevSutunSayisi'],
+    'gorevSutunSayisi'
+  );
+  const result = vm.runInNewContext(`(${count.toString()})('Ameliyathane')`, {
+    gorevler: [
+      { ad: 'Ameliyathane #1', baseName: 'Ameliyathane' },
+      { ad: 'Ameliyathane #2', baseName: 'Ameliyathane' },
+      { ad: 'Mavi Kod #1', baseName: 'Mavi Kod' }
+    ],
+    normalizeGorevAdi: value => String(value || '').replace(/ #\\d+$/, '').trim()
+  });
+  assert.equal(result, 2);
+});
+
 test('partial proof labels require both OPTIMAL status and explicit proof flag', () => {
   const proof = evaluateFunctions(
     ['hazirlikKismiOptimumKanitlandi'],

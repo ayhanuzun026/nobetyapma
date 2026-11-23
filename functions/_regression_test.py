@@ -18,6 +18,7 @@ from parsers import (
     parse_gorev_havuzlari,
     parse_kurum_profili,
     parse_manuel_atamalar,
+    parse_kurallar,
     parse_solver_gorevler,
     parse_solver_gorevler_nobet_coz,
     parse_solver_personeller_coz,
@@ -26,6 +27,8 @@ from parsers import (
 from planlayici import (
     frontend_kilitli_hedefleri_topla, plan_kontrati_hash_yenile, plan_girdi_hash,
 )
+from main import _gorev_talep_raporu
+from main import _gun_tipleri_kapsam_hatasi
 from preflight_analyzer import analyze_preflight
 from solve_strategy import solve_with_diagnostics
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel, SolverSonuc
@@ -38,6 +41,231 @@ def _minimal_veri():
     gorevler = [SolverGorev(id=1, ad="Acil", slot_idx=0, base_name="Acil")]
     hedefler = {1: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}}}
     return gun_tipleri, personeller, gorevler, hedefler
+
+
+def test_talep_raporu_ayar_ve_gercek_slot_farkini_aciklar():
+    rapor = _gorev_talep_raporu(
+        gun_sayisi=30,
+        gun_tipleri={g: 'hici' for g in range(1, 31)},
+        gorevler=[
+            SolverGorev(id=1, ad='Mavi Kod #1', slot_idx=0, base_name='Mavi Kod'),
+            SolverGorev(id=2, ad='Mavi Kod #2', slot_idx=1, base_name='Mavi Kod'),
+        ],
+        kapasite_ayarlari={'Mavi Kod': {'toplam': 50, 'hici': 50}},
+    )
+    assert rapor['toplam_talep'] == 60
+    assert rapor['ayar_toplam'] == 50
+    assert rapor['ayar_farki'] == -10
+    assert rapor['gorevler'][0]['gercek_talep'] == 60
+    assert rapor['uyari']
+
+
+def test_ekim_modeli_8_gorev_30_gun_240_fiziksel_slotu_ve_220_ayar_farkini_aciklar():
+    """Gerçek görev dağılımında fiziksel 240 slot sessizce 220'ye düşmemeli.
+
+    Excel'deki görev ailelerini ayrı fiziksel slotlar olarak temsil ediyoruz.
+    Kullanıcının görev kapasite ayarı 220 girilmişse bu yalnızca açıklanan bir
+    ayar farkıdır. Fiziksel ve tam gün tipi hedefi yine 240 kalır.
+    """
+    gorevler = parse_solver_gorevler_nobet_coz({
+        'gorevler': [
+            {'id': 1, 'ad': 'Ameliyathane #1', 'baseName': 'Ameliyathane'},
+            {'id': 2, 'ad': 'Ameliyathane #2', 'baseName': 'Ameliyathane'},
+            {'id': 3, 'ad': 'Ameliyathane #3', 'baseName': 'Ameliyathane'},
+            {'id': 4, 'ad': 'Mavi Kod #1', 'baseName': 'Mavi Kod'},
+            {'id': 5, 'ad': 'Mavi Kod #2', 'baseName': 'Mavi Kod'},
+            {'id': 6, 'ad': 'AMATEM', 'baseName': 'AMATEM', 'ayriBina': True,
+             'binaId': 'AMATEM'},
+            {'id': 7, 'ad': 'KVC', 'baseName': 'KVC', 'ayriBina': True,
+             'binaId': 'KVC'},
+            {'id': 8, 'ad': 'İki Eylül-Hiperbarik',
+             'baseName': 'İki Eylül-Hiperbarik', 'ayriBina': True,
+             'binaId': 'IKI_EYLUL'},
+        ],
+    }, 8)
+    gun_tipleri = {gun: 'hici' for gun in range(1, 31)}
+    rapor = _gorev_talep_raporu(
+        gun_sayisi=30,
+        gun_tipleri=gun_tipleri,
+        gorevler=gorevler,
+        kapasite_ayarlari={
+            'Ameliyathane': {'toplam': 90, 'hici': 90},
+            'Mavi Kod': {'toplam': 60, 'hici': 60},
+            'AMATEM': {'toplam': 30, 'hici': 30},
+            'KVC': {'toplam': 20, 'hici': 20},
+            'İki Eylül-Hiperbarik': {'toplam': 20, 'hici': 20},
+        },
+    )
+
+    assert rapor['gorev_sayisi_gunluk'] == 8
+    assert rapor['toplam_talep'] == 240
+    assert rapor['hedef_modeli_talebi'] == 240
+    assert rapor['hedef_modeli_fark'] == 0
+    assert rapor['ayar_toplam'] == 220
+    assert rapor['ayar_farki'] == -20
+    assert rapor['gun_tipleri_kapsami_tam'] is True
+    assert rapor['sentetik_gorev_sayisi'] == 0
+    assert {g.base_name for g in gorevler if g.base_name in {'KVC', 'İki Eylül-Hiperbarik'}} == {
+        'KVC', 'İki Eylül-Hiperbarik'
+    }
+    assert {g.bina_id for g in gorevler if g.base_name in {'KVC', 'İki Eylül-Hiperbarik'}} == {
+        'KVC', 'IKI_EYLUL'
+    }
+
+
+def test_talep_raporu_gun_tipleri_eksigini_aciklar():
+    rapor = _gorev_talep_raporu(
+        gun_sayisi=30,
+        gun_tipleri={g: 'hici' for g in range(1, 29)},
+        gorevler=[SolverGorev(id=1, ad='Acil', slot_idx=0, base_name='Acil')],
+    )
+    assert rapor['toplam_talep'] == 30
+    assert rapor['hedef_modeli_talebi'] == 28
+    assert rapor['hedef_modeli_fark'] == -2
+    assert rapor['eksik_gunler'] == [29, 30]
+    assert rapor['kritik_uyari']
+
+
+def test_talep_raporu_sentetik_gorevleri_aciklar():
+    gorevler = parse_solver_gorevler_nobet_coz(
+        {'gorevler': [{'id': 1, 'ad': 'Ameliyathane'}]}, 3
+    )
+    rapor = _gorev_talep_raporu(
+        gun_sayisi=30,
+        gun_tipleri={g: 'hici' for g in range(1, 31)},
+        gorevler=gorevler,
+    )
+    assert rapor['toplam_talep'] == 90
+    assert rapor['kaynak_gorev_sayisi'] == 1
+    assert rapor['sentetik_gorev_sayisi'] == 2
+    assert rapor['gorev_tanim_uyarisi']
+
+
+def test_talep_raporu_eksik_kapasite_ayarini_fiziksel_talepten_ayirir():
+    rapor = _gorev_talep_raporu(
+        gun_sayisi=30,
+        gun_tipleri={g: 'hici' for g in range(1, 31)},
+        gorevler=[
+            SolverGorev(id=1, ad='Ameliyathane #1', slot_idx=0, base_name='Ameliyathane'),
+            SolverGorev(id=2, ad='Mavi Kod #1', slot_idx=1, base_name='Mavi Kod'),
+        ],
+        kapasite_ayarlari={'Mavi Kod': {'toplam': 30, 'hici': 30}},
+    )
+    assert rapor['toplam_talep'] == 60
+    assert rapor['ayar_toplam'] == 30
+    assert rapor['ayar_tamamlanmis_toplam'] == 60
+    assert rapor['ayar_eksik_roller'] == ['AMELIYATHANE']
+    assert rapor['ayar_kapsami_tam'] is False
+    assert rapor['ayar_farki'] == -30
+
+
+def test_gun_tipi_kapsam_hatasi_plan_oncesi_aciklanir():
+    yanit = _gun_tipleri_kapsam_hatasi(
+        30, {g: 'hici' for g in range(1, 29)}
+    )
+    assert yanit is not None
+    assert yanit.status_code == 400
+    payload = yanit.get_json()
+    assert payload['error_type'] == 'GunTipiKapsamHatasi'
+    assert payload['gunTipiKapsam']['eksik_gunler'] == [29, 30]
+
+
+def test_target_endpoint_rejects_incomplete_day_map_before_planning():
+    import main
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    payload = {
+        "yil": 2026,
+        "ay": 2,
+        "gunSayisi": 28,
+        "slotSayisi": 1,
+        "gunTipleri": {g: "hici" for g in range(1, 28)},
+        "personeller": [{"id": 1, "ad": "A"}],
+        "gorevler": [{"id": 1, "ad": "Acil", "baseName": "Acil"}],
+    }
+    with patch.object(main, '_authorized', return_value=True), patch.object(main, 'log_session'):
+        with app.test_request_context('/', method='POST', json=payload):
+            yanit = main.nobet_hedef_hesapla.__wrapped__(request)
+    assert yanit.status_code == 400
+    assert yanit.get_json()['error_type'] == 'GunTipiKapsamHatasi'
+
+
+def test_target_endpoint_uses_calendar_days_when_day_count_is_omitted():
+    import main
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    payload = {
+        "yil": 2026,
+        "ay": 2,
+        "slotSayisi": 1,
+        "araGun": 0,
+        "personeller": [{"id": 1, "ad": "A"}],
+        "gorevler": [{"id": 1, "ad": "Acil", "baseName": "Acil"}],
+    }
+    with patch.object(main, '_authorized', return_value=True), patch.object(main, 'log_session'):
+        with app.test_request_context('/', method='POST', json=payload):
+            yanit = main.nobet_hedef_hesapla.__wrapped__(request)
+    assert yanit.status_code == 200, yanit.get_data(as_text=True)
+    sonuc = yanit.get_json()
+    assert sonuc['istatistikler']['toplam_slot'] == 28
+    assert sonuc['talepRaporu']['toplam_talep'] == 28
+
+
+def test_target_endpoint_rejects_calendar_day_count_mismatch():
+    import main
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    payload = {
+        "yil": 2026,
+        "ay": 2,
+        "gunSayisi": 30,
+        "slotSayisi": 1,
+        "gunTipleri": {g: "hici" for g in range(1, 31)},
+        "personeller": [{"id": 1, "ad": "A"}],
+        "gorevler": [{"id": 1, "ad": "Acil", "baseName": "Acil"}],
+    }
+    with patch.object(main, '_authorized', return_value=True), patch.object(main, 'log_session'):
+        with app.test_request_context('/', method='POST', json=payload):
+            yanit = main.nobet_hedef_hesapla.__wrapped__(request)
+    assert yanit.status_code == 400
+    assert yanit.get_json()['error_type'] == 'GunSayisiTakvimHatasi'
+
+
+def test_ortak_plan_kontrati_talep_raporunu_tasir_fiziksel_talep_degismez():
+    """Kapasite görünümü plan kontratına girer, fiziksel slot talebi korunur."""
+    from planlayici import ortak_plan_uret
+
+    gun_tipleri = {1: 'hici', 2: 'hici'}
+    plan = ortak_plan_uret(
+        gun_sayisi=2,
+        gun_tipleri=gun_tipleri,
+        personeller=[SolverPersonel(id=1, ad='A')],
+        gorevler=[SolverGorev(id=1, ad='Acil', slot_idx=0, base_name='Acil')],
+        ara_gun=0,
+        gorev_kapasite_ayarlari={'Acil': {'toplam': 1, 'hici': 1}},
+    )
+    assert plan['basarili']
+    rapor = plan['talep_raporu']
+    assert rapor['toplam_talep'] == 2
+    assert rapor['ayar_toplam'] == 1
+    assert rapor['ayar_farki'] == -1
+    assert plan['plan_kontrati'].meta['talep_raporu']['toplam_talep'] == 2
+    assert plan['hedef_sonuc'].istatistikler['toplam_slot'] == 2
+
+
+def test_birlikte_kuralinin_frontend_olmayan_varsayilani_soft():
+    personeller = [
+        SolverPersonel(id=1, ad='A'),
+        SolverPersonel(id=2, ad='B'),
+    ]
+    kurallar = parse_kurallar({
+        'kurallar': [{'tur': 'birlikte', 'kisiler': [1, 2]}]
+    }, personeller)
+    assert len(kurallar) == 1
+    assert kurallar[0].politika == 'soft'
 
 
 def test_feasibility_diagnostics_explain_zero_candidate_person():
@@ -205,6 +433,10 @@ def test_contract_v2_fields_and_explicit_target_locks():
             "baseName": "AMATEM",
             "ayriBina": True,
             "kritik": True,
+            "gorevAilesi": "AMATEM_AILE",
+            "fizikselKapasiteyeDahil": True,
+            "adaletHesabinaDahil": False,
+            "disGorev": False,
         }]
     })[0]
 
@@ -217,6 +449,9 @@ def test_contract_v2_fields_and_explicit_target_locks():
     assert gorev.bina_id == "AYRI_BINA:AMATEM"
     assert gorev.kritik is True and gorev.exclusive is True
     assert gorev.istisna_politikasi == "asla"
+    assert gorev.gorev_ailesi == "AMATEM_AILE"
+    assert gorev.fiziksel_kapasiteye_dahil is True
+    assert gorev.adalet_hesabina_dahil is False
 
     coz_gorev = parse_solver_gorevler_nobet_coz({
         "gorevler": [{
@@ -225,10 +460,21 @@ def test_contract_v2_fields_and_explicit_target_locks():
             "baseName": "AMATEM",
             "ayriBina": True,
             "binaId": "BINA-B",
+            "gorevAilesi": "AMATEM_AILE",
+            "fizikselKapasiteyeDahil": True,
+            "adaletHesabinaDahil": False,
         }]
     }, 1)[0]
     assert coz_gorev.ayri_bina is True
     assert coz_gorev.bina_id == "BINA-B"
+    assert coz_gorev.gorev_ailesi == "AMATEM_AILE"
+    assert coz_gorev.adalet_hesabina_dahil is False
+
+    from utils import gorev_aile_anahtari
+    assert gorev_aile_anahtari(gorev) == "AMATEM_AILE"
+    assert gorev_aile_anahtari(SolverGorev(
+        id=3, ad="KVC", slot_idx=2, base_name="KVC", gorev_ailesi="KVC_AILE"
+    )) == "KVC_AILE"
 
     personel.hedef_tipler = {"hici": 4}
     assert frontend_kilitli_hedefleri_topla([personel]) == {}
@@ -733,6 +979,29 @@ def test_bos_slot_aciklamasi_aragun_istisnasini_engel_saymaz():
     assert gun2["sebep_sayilari"].get("serbest") == 1, gun2
 
 
+def test_bos_slot_neden_ozeti_sayfaya_sigmayan_tum_slotlari_sayar():
+    """240->220 gibi sonuçlarda neden özeti ilk 40 slotla sınırlı kalmamalı."""
+    solver = NobetSolver(
+        gun_sayisi=3,
+        gun_tipleri={1: "hici", 2: "hici", 3: "hici"},
+        personeller=[SolverPersonel(id=1, ad="A")],
+        gorevler=[SolverGorev(id=1, ad="R", slot_idx=0, base_name="R")],
+        hedefler={1: {"hedef_toplam": 1}},
+        ara_gun=0,
+        max_sure_saniye=1,
+    )
+    ozet = {}
+    aciklamalar = solver._bos_slot_aciklamalari(
+        [{"gun": 1, "slot_idx": 0, "personel_id": 1}],
+        ozet=ozet,
+    )
+
+    assert len(aciklamalar) == 2
+    assert ozet["bos_slot_sayisi"] == 2
+    assert sum(ozet["neden_sayilari"].values()) == 2
+    assert ozet["rol_bazli"]["R"]["bos_slot"] == 2
+
+
 def test_takas_danismani_aragun_istisnali_cifti_uygun_kabul_eder():
     solver = _aragun_istisnali_danisman_solver()
     oneriler = solver._bos_slot_takas_onerileri([
@@ -1196,6 +1465,25 @@ def test_gun_iskeleti_soft_ve_hard_semantigi():
     assert hard.istatistikler["status"] == "INFEASIBLE"
 
 
+def test_preflight_yetkisiz_personeli_aday_saymaz():
+    """Yetki listesi, hazirlik kapasitesinde final solver ile ayni filtreyi kullanir."""
+    sonuc = analyze_preflight(
+        gun_sayisi=1,
+        gun_tipleri={1: "hici"},
+        personeller=[SolverPersonel(id=1, ad="A", yetkili_gorevler={"Baska"})],
+        gorevler=[SolverGorev(id=1, ad="AMATEM", slot_idx=0, base_name="AMATEM")],
+        kurallar=[],
+        gorev_havuzlari={},
+        manuel_atamalar=[],
+        ara_gun=0,
+        plan_kontrati={"hedefler": {}},
+        kisitlama_istisnalari=[],
+    )
+    assert sonuc["ozet"]["zero_candidate"] == 1, sonuc
+    assert sonuc["metrikler"]["zero_candidate_preview"][0]["rol"] == "AMATEM"
+    assert any(s["kod"] == "ZERO_CANDIDATE" for s in sonuc["sorunlar"]), sonuc
+
+
 def test_preflight_skoru_kapasiteyi_maskelemez():
     personeller = [SolverPersonel(id=1, ad="A", mazeret_gunleri=set())]
     gorevler = [SolverGorev(id=1, ad="Acil", slot_idx=0, base_name="Acil")]
@@ -1214,6 +1502,30 @@ def test_preflight_skoru_kapasiteyi_maskelemez():
     assert sonuc["skor"] < 80, sonuc
     assert sonuc["ozet"]["rol_kapasite_eksik_rol_sayisi"] == 1
     assert sonuc["metrikler"]["kapasite"]["roller"][0]["eksik"] == 20
+
+
+def test_preflight_ara_gun_istisnasi_kapasite_dp_ile_eslesir():
+    """Ön hazırlık, kapasite endpoint'inin ara-gün istisnası hesabını kullanır."""
+    personeller = [SolverPersonel(id=1, ad="A")]
+    gorevler = [SolverGorev(id=1, ad="G", slot_idx=0, base_name="G")]
+    # 1 ve 2. gün arasındaki istisna, ara_gün=2 kuralını bu çiftte açar.
+    sonuc = analyze_preflight(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "hici"},
+        personeller=personeller,
+        gorevler=gorevler,
+        kurallar=[],
+        gorev_havuzlari={},
+        manuel_atamalar=[],
+        ara_gun=2,
+        plan_kontrati={"hedefler": {}},
+        kisitlama_istisnalari=[],
+        aragun_istisnalari=[{"personel_id": 1, "gun1": 1, "gun2": 2}],
+    )
+    roller = sonuc["metrikler"]["kapasite"]["roller"]
+    assert sonuc["metrikler"]["kapasite"]["toplam_talep"] == 2, sonuc
+    assert sonuc["metrikler"]["kapasite"]["toplam_eksik"] == 0, sonuc
+    assert not roller, sonuc
 
 
 def test_ortak_plan_ayri_kural_hedeflerini_final_modelle_uyumlar():

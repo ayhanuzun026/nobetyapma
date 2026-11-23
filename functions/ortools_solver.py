@@ -14,6 +14,7 @@ from utils import (
     ESDEGER_TIP_GRUPLARI,
     find_matching_id,
     birlikte_aile_anahtari,
+    gorev_aile_anahtari,
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
 )
 from solver_models import (
@@ -199,7 +200,7 @@ class NobetSolver:
         self.birlikte_family_slots = {}
         for s, gorev in enumerate(gorevler):
             role_name = gorev.base_name if gorev.base_name else gorev.ad
-            family_key = birlikte_aile_anahtari(role_name)
+            family_key = gorev_aile_anahtari(gorev)
             if family_key not in self.birlikte_family_slots:
                 self.birlikte_family_slots[family_key] = []
             self.birlikte_family_slots[family_key].append(s)
@@ -553,11 +554,18 @@ class NobetSolver:
             gun = atama.get('gun')
             pid = atama.get('personel_id')
             role = atama.get('gorev_base') or atama.get('gorev_ad') or ''
+            slot_idx = atama.get('slot_idx')
+            gorev = (
+                self.gorevler[int(slot_idx)]
+                if slot_idx is not None and str(slot_idx).lstrip('-').isdigit()
+                and 0 <= int(slot_idx) < len(self.gorevler)
+                else None
+            )
             if gun is None or pid is None:
                 continue
             daily_assignments.setdefault(gun, {})[pid] = {
                 'role': role,
-                'family': birlikte_aile_anahtari(role),
+                'family': gorev_aile_anahtari(gorev or role),
             }
 
         birlikte_gruplar = []
@@ -1396,7 +1404,12 @@ class NobetSolver:
                     harita.setdefault(b, set()).add(a)
         return harita
 
-    def _bos_slot_aciklamalari(self, atamalar: List[Dict], limit: int = 40) -> List[Dict]:
+    def _bos_slot_aciklamalari(
+        self,
+        atamalar: List[Dict],
+        limit: int = 40,
+        ozet: Dict | None = None,
+    ) -> List[Dict]:
         """Her boş (gün, slot) için 'neden boş kaldı'yı insan diline çevirir.
 
         Bir slotu dolduramayan her aday için TEK birincil engel sınıflandırılır:
@@ -1467,6 +1480,20 @@ class NobetSolver:
             # 5) Uygun ve boştu ama solver atamadı (denge/soft birlikte)
             return ('serbest', f"{ad} (uygun ve boştu; denge/kota nedeniyle atanmadı)")
 
+        # ``limit`` is only a payload/display limit.  When ``ozet`` is passed,
+        # every empty slot contributes to the aggregate so a result such as
+        # 220/240 can explain all 20 empty slots instead of only the first 40.
+        if ozet is not None:
+            ozet.clear()
+            ozet.update({
+                'bos_slot_sayisi': 0,
+                'neden_sayilari': {},
+                'rol_bazli': {},
+                'gun_tipi_bazli': {},
+                'rol_gun_tipi_bazli': {},
+                'aday_sayisi_dagilimi': {},
+            })
+
         aciklamalar: List[Dict] = []
         for g in range(1, self.gun_sayisi + 1):
             gun_tipi = self.gun_tipleri.get(g, 'hici')
@@ -1492,7 +1519,7 @@ class NobetSolver:
                 aciklama = self._bos_slot_cumle(
                     g, tip_etiket, gorev, aday_sayisi, sebep_metinleri
                 )
-                aciklamalar.append({
+                detay = {
                     'gun': g,
                     'gun_tipi': gun_tipi,
                     'slot_idx': s,
@@ -1500,10 +1527,81 @@ class NobetSolver:
                     'aday_sayisi': aday_sayisi,
                     'sebep_sayilari': sebep_sayilari,
                     'aciklama': aciklama,
-                })
-                if len(aciklamalar) >= limit:
+                }
+                if ozet is not None:
+                    baskin = self._bos_slot_baskin_nedeni(
+                        aday_sayisi, sebep_sayilari
+                    )
+                    ozet['bos_slot_sayisi'] += 1
+                    nedenler = ozet['neden_sayilari']
+                    nedenler[baskin] = nedenler.get(baskin, 0) + 1
+                    rol = ozet['rol_bazli'].setdefault(gorev, {
+                        'bos_slot': 0,
+                        'neden_sayilari': {},
+                        'aday_toplam': 0,
+                        'aday_min': None,
+                        'aday_max': None,
+                    })
+                    rol['bos_slot'] += 1
+                    rol['aday_toplam'] += aday_sayisi
+                    rol['aday_min'] = aday_sayisi if rol['aday_min'] is None else min(rol['aday_min'], aday_sayisi)
+                    rol['aday_max'] = aday_sayisi if rol['aday_max'] is None else max(rol['aday_max'], aday_sayisi)
+                    rol_nedenler = rol['neden_sayilari']
+                    rol_nedenler[baskin] = rol_nedenler.get(baskin, 0) + 1
+
+                    tip = ozet['gun_tipi_bazli'].setdefault(gun_tipi, {
+                        'bos_slot': 0,
+                        'neden_sayilari': {},
+                    })
+                    tip['bos_slot'] += 1
+                    tip_nedenler = tip['neden_sayilari']
+                    tip_nedenler[baskin] = tip_nedenler.get(baskin, 0) + 1
+
+                    rol_tip_key = f'{gorev}|{gun_tipi}'
+                    rol_tip = ozet['rol_gun_tipi_bazli'].setdefault(rol_tip_key, {
+                        'gorev': gorev,
+                        'gun_tipi': gun_tipi,
+                        'bos_slot': 0,
+                        'neden_sayilari': {},
+                    })
+                    rol_tip['bos_slot'] += 1
+                    rol_tip_nedenler = rol_tip['neden_sayilari']
+                    rol_tip_nedenler[baskin] = rol_tip_nedenler.get(baskin, 0) + 1
+
+                    aday_key = str(aday_sayisi)
+                    dagilim = ozet['aday_sayisi_dagilimi']
+                    dagilim[aday_key] = dagilim.get(aday_key, 0) + 1
+
+                if limit is None or len(aciklamalar) < limit:
+                    aciklamalar.append(detay)
+                if (
+                    limit is not None
+                    and len(aciklamalar) >= limit
+                    and ozet is None
+                ):
                     return aciklamalar
         return aciklamalar
+
+    @staticmethod
+    def _bos_slot_baskin_nedeni(aday_sayisi: int, sebep_sayilari: Dict[str, int]) -> str:
+        """Her boş slot için tek, sayılabilir kök neden seç.
+
+        ``sebep_sayilari`` kişi bazlıdır ve birden fazla nedeni aynı anda
+        içerebilir.  Bu yardımcı slot başına tek etiket üreterek 220/240 gibi
+        toplamların neden dağılımını hesaplanabilir hale getirir.
+        """
+        if aday_sayisi <= 0:
+            if sebep_sayilari.get('mazeret', 0):
+                return 'mazeret'
+            if sebep_sayilari.get('gorev_uygun_degil', 0):
+                return 'gorev_uygun_degil'
+            return 'aday_yok'
+
+        # Aynı öncelik sırası _kisi_engeli ve _bos_slot_cumle ile uyumludur.
+        for kod in ('zaten_atandi', 'hedef_dolu', 'ara_gun', 'ayri', 'serbest'):
+            if sebep_sayilari.get(kod, 0):
+                return kod
+        return 'bilinmeyen'
 
     @staticmethod
     def _bos_slot_cumle(gun: int, tip_etiket: str, gorev: str,
@@ -3344,6 +3442,15 @@ class NobetSolver:
                     'gerceklesen_gorevler': kisi_sayac[p.id]['gorevler']
                 })
             
+        bos_slot_neden_ozeti = {}
+        bos_slot_aciklamalari = (
+            self._bos_slot_aciklamalari(
+                atamalar,
+                ozet=bos_slot_neden_ozeti,
+            )
+            if bos_slot_sayisi > 0 else []
+        )
+
         istatistikler = {
             'status': overall_status,
             'objective': solver.ObjectiveValue() if context.penalties else 0,
@@ -3382,7 +3489,8 @@ class NobetSolver:
             'kisitli_debug': kisitli_debug,
             'kisitlama_istisna_debug': self.kisitlama_istisna_debug,
             'feasibility_debug': self._build_feasibility_diagnostics(limit_preview=30) if bos_slot_sayisi > 0 else {},
-            'bos_slot_aciklamalari': self._bos_slot_aciklamalari(atamalar) if bos_slot_sayisi > 0 else [],
+            'bos_slot_aciklamalari': bos_slot_aciklamalari,
+            'bos_slot_neden_ozeti': bos_slot_neden_ozeti,
             'takas_onerileri': self._bos_slot_takas_onerileri(atamalar) if bos_slot_sayisi > 0 else [],
             'gorev_listesi': [{'idx': i, 'ad': g.ad, 'base_name': g.base_name} for i, g in enumerate(self.gorevler)]
         }

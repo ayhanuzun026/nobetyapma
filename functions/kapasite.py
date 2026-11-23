@@ -225,6 +225,7 @@ def _kismi_cozum_payload(sonuc: Any, toplam_slot: int) -> Dict:
         'objective_bound': istatistikler.get('objective_bound'),
         'atamalar': atamalar,
         'bos_slot_detaylari': list(istatistikler.get('bos_slot_aciklamalari') or []),
+        'bos_slot_neden_ozeti': dict(istatistikler.get('bos_slot_neden_ozeti') or {}),
         'takas_onerileri': list(istatistikler.get('takas_onerileri') or []),
         'sure_ms': int(getattr(sonuc, 'sure_ms', 0) or 0) if sonuc is not None else 0,
         'mesaj': str(getattr(sonuc, 'mesaj', '') or '') if sonuc is not None else '',

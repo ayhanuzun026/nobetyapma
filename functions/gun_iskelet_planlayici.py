@@ -19,6 +19,7 @@ from utils import (
     GUN_TIPLERI,
     SAAT_DEGERLERI,
     birlikte_aile_anahtari,
+    gorev_aile_anahtari,
     find_matching_id,
     normalize_id,
 )
@@ -115,7 +116,10 @@ class GunIskeletPlanlayici:
             base = gorev.base_name if gorev.base_name else gorev.ad
             self.role_slots.setdefault(base, []).append(idx)
         self.role_families: Dict[str, str] = {
-            role: birlikte_aile_anahtari(role)
+            role: gorev_aile_anahtari(next(
+                (g for g in gorevler if (g.base_name if g.base_name else g.ad) == role),
+                role,
+            ))
             for role in self.role_slots.keys()
         }
         self.personel_rol_gunleri: Dict[int, Dict[int, str]] = {

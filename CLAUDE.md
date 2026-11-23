@@ -29,7 +29,20 @@ Arada `gun_iskelet_planlayici.py` (sezgisel, OR-Tools kullanmaz) hedefleri günl
 
 ### Cloud Function Endpoint'leri (main.py)
 
-5 endpoint vardır: `nobet_dagit`, `nobet_kapasite`, `nobet_hedef_hesapla`, `nobet_coz`, `debug_event_log` (bellek/zaman aşımı ayarları `main.py` dekoratörlerinde). Not: Frontend şu an yalnızca `nobet_coz` ve `nobet_hedef_hesapla`'yı çağırır; `nobet_dagit` ve `nobet_kapasite` deploy edilir ama frontend'den kullanılmaz. Girdi boyut üst sınırları (`main.py`): `MAX_SLOT_SAYISI=50`, `MAX_PERSONEL=1000`, `MAX_GOREV=300` (OOM/DoS koruması).
+8 endpoint vardır: `nobet_dagit`, `nobet_kapasite`, `nobet_hedef_hesapla`, `nobet_coz`, `debug_event_log` (bellek/zaman aşımı ayarları `main.py` dekoratörlerinde) + mazeret portalı: `kadro_dogrula`, `mazeret_bildir`, `kadro_yukle`. Not: Frontend şu an yalnızca `nobet_coz`, `nobet_hedef_hesapla` ve portal endpoint'lerini çağırır; `nobet_dagit` ve `nobet_kapasite` deploy edilir ama frontend'den kullanılmaz. Girdi boyut üst sınırları (`main.py`): `MAX_SLOT_SAYISI=50`, `MAX_PERSONEL=1000`, `MAX_GOREV=300` (OOM/DoS koruması).
+
+### Mazeret Portalı (personel self-servis)
+
+Personel, `public/mazeret.html` üzerinden (telefon + TC son 6) kendi mazeret/izin bildirimini girer; yönetici adım 4'teki "Portal Bildirimleri" ile onaylayıp çizelgeye işler. Mantık `functions/kadro_portal.py`'de, endpoint'ler `main.py`'de.
+
+- **Kimlik = telefon + TC son 6.** `kadro/{telHash}` belgesinde `tcSon6Hash` tutulur; hash'ler `sha256(KADRO_TUZ + telefon[|tc6])` ile üretilir. `KADRO_TUZ` tanımlı değilse endpoint **fail-closed** 503 döner — tuzsuz TC son 6 (10⁶ olasılık) saniyeler içinde geri çevrilebilir.
+- **Ham TC/telefon hiçbir yere gitmez.** Kadro dosyası `scripts/kadro_hazirla.py` ile **yerelde** üretilir (`kadro.json` = yalnız hash'ler); yönetici panelinden `kadro_yukle`'ye gönderilir. Bu script `kadro_portal`'ı import eder, yani hash fonksiyonları sunucuyla tek kaynaktan gelir — kopyalanmış hash kodu zamanla ayrışır.
+- **Endpoint yetkileri:** `kadro_dogrula` ve `mazeret_bildir` kimliksizdir (personelin Google hesabı yok) ama telefon/IP bazlı hız sınırı + tek tip hata yanıtı (telefon kayıtlı mı, TC yanlış mı ayırt edilmez) uygular. `kadro_yukle` Firebase ID token + `ADMIN_UIDLER` allowlist ister; bu liste `firestore.rules` içindeki `isAdmin()` ile **aynı tutulmalıdır**.
+- **Doğrulama → token → gönderim:** `kadro_dogrula` 30 dk ömürlü HMAC token üretir; `mazeret_bildir` TC'yi tekrar istemez. Aynı bildirim (aynı kişi/ay/günler/tür) deterministik doc ID ile **idempotenttir** — tekrar gönderim yeni kayıt açmaz.
+- **Ay penceresi:** yalnız bu ay + önümüzdeki 2 ay (TR saatiyle). Portal türleri `mazeret`/`yillik`/`rapor`; eğitim ve nöbet izni yöneticide kalır.
+- **Onay zorunlu:** hiçbir bildirim yönetici onayı olmadan çizelgeye girmez. Onay, `mazeretUygula()` ile aynı semantiği kullanır (gün önce tüm listelerden çıkarılır, sonra hedef listeye eklenir) — çözücü açısından elle girilmiş mazeretten farkı yoktur, `nobet_coz`'da değişiklik gerekmez.
+- **Eşleştirme:** önce `sicil` (personel tablosunda ayrı sütun), sonra normalleştirilmiş ad; ikisi de tutmazsa yönetici listeden seçer.
+- **Firestore:** `kadro` ve `mazeret_hiz` istemciye tamamen kapalı (yalnız admin SDK). `mazeret_bildirimleri` yalnız `isAdmin()` okur; admin istemciden yalnız `durum`/`islemZamani`/`islemYapan` güncelleyebilir. İki koleksiyonda `expireAt` TTL'i, `mazeret_bildirimleri` için `(durum, yil, ay)` bileşik indeksi vardır.
 
 ### Frontend (public/index.html)
 

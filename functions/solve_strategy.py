@@ -24,6 +24,7 @@ def _doluluk_raporu_uret(sonuc, bos_slot, gevsetme_denendi):
     doluluk_yuzde = ist.get('doluluk_yuzde', 100 if bos_slot == 0 else 0)
     feasibility_debug = ist.get('feasibility_debug') or {}
     slot_aciklamalari = ist.get('bos_slot_aciklamalari') or []
+    slot_neden_ozeti = ist.get('bos_slot_neden_ozeti') or {}
 
     if bos_slot <= 0:
         oneri = "Takvim tam dolu."
@@ -61,6 +62,7 @@ def _doluluk_raporu_uret(sonuc, bos_slot, gevsetme_denendi):
         'gevsetme_denendi': gevsetme_denendi,
         'feasibility_debug': feasibility_debug,
         'slot_detaylari': slot_aciklamalari,
+        'slot_neden_ozeti': slot_neden_ozeti,
         'oneri': oneri,
     }
 

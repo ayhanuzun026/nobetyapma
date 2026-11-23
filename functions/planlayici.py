@@ -26,7 +26,191 @@ from solver_models import (
     SolverKural,
     SolverPersonel,
 )
-from utils import GUN_TIPLERI, normalize_id
+from utils import GUN_TIPLERI, canonicalize_role_name, normalize_id
+
+
+def _safe_capacity_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def gorev_talep_raporu(
+    *,
+    gun_sayisi: int,
+    gun_tipleri: Dict[int, str],
+    gorevler: List[SolverGorev],
+    kapasite_ayarlari: Optional[Dict] = None,
+) -> Dict:
+    """Fiziksel gün×görev talebini kapasite görünümüyle karşılaştırır.
+
+    ``gorevKapasiteAyar`` planın fiziksel slot sayısını değiştirmez. Bu rapor,
+    kullanıcı arayüzündeki 220 gibi bir ayarın gerçek 240 slot talebinden
+    neden ayrıldığını ortak plan kontratına taşır.
+    """
+    tip_sayilari = {tip: 0 for tip in GUN_TIPLERI}
+    gun_tipleri = gun_tipleri or {}
+    tanimsiz_gun_sayisi = 0
+    for tip in gun_tipleri.values():
+        if tip in tip_sayilari:
+            tip_sayilari[tip] += 1
+        else:
+            tanimsiz_gun_sayisi += 1
+    beklenen_gunler = set(range(1, int(gun_sayisi) + 1))
+    verilen_gunler = set()
+    for raw_gun in gun_tipleri.keys():
+        try:
+            verilen_gunler.add(int(raw_gun))
+        except (TypeError, ValueError):
+            tanimsiz_gun_sayisi += 1
+    eksik_gunler = sorted(beklenen_gunler - verilen_gunler)
+    fazladan_gunler = sorted(verilen_gunler - beklenen_gunler)
+    gun_tipleri_kapsami_tam = not eksik_gunler and not fazladan_gunler and not tanimsiz_gun_sayisi
+
+    roller = {}
+    fiziksel_slot_sayisi = 0
+    adalet_slot_sayisi = 0
+    kapsam_disi_gorevler = []
+    for gorev in gorevler or []:
+        rol = getattr(gorev, "base_name", None) or getattr(gorev, "ad", "")
+        anahtar = canonicalize_role_name(rol) or str(rol).strip()
+        bilgi = roller.setdefault(anahtar, {
+            "gorev": rol,
+            "slot_sayisi": 0,
+            "sentetik_slot_sayisi": 0,
+            "fiziksel_slot_sayisi": 0,
+            "adalet_slot_sayisi": 0,
+            "gorev_ailesi": getattr(gorev, "gorev_ailesi", "") or rol,
+        })
+        bilgi["slot_sayisi"] += 1
+        if getattr(gorev, "sentetik", False):
+            bilgi["sentetik_slot_sayisi"] += 1
+        if getattr(gorev, "fiziksel_kapasiteye_dahil", True):
+            fiziksel_slot_sayisi += 1
+            bilgi["fiziksel_slot_sayisi"] += 1
+        if getattr(gorev, "adalet_hesabina_dahil", True):
+            adalet_slot_sayisi += 1
+            bilgi["adalet_slot_sayisi"] += 1
+        if not getattr(gorev, "fiziksel_kapasiteye_dahil", True) or not getattr(gorev, "adalet_hesabina_dahil", True):
+            kapsam_disi_gorevler.append({
+                "gorev": getattr(gorev, "ad", rol),
+                "rol": rol,
+                "gorev_ailesi": getattr(gorev, "gorev_ailesi", "") or rol,
+                "fiziksel_kapasiteye_dahil": bool(getattr(gorev, "fiziksel_kapasiteye_dahil", True)),
+                "adalet_hesabina_dahil": bool(getattr(gorev, "adalet_hesabina_dahil", True)),
+                "dis_gorev": bool(getattr(gorev, "dis_gorev", False)),
+            })
+
+    ayarlar = kapasite_ayarlari if isinstance(kapasite_ayarlari, dict) else {}
+    ayar_rolleri = {}
+    for raw_role, raw_ayar in ayarlar.items():
+        if isinstance(raw_ayar, dict):
+            anahtar = canonicalize_role_name(raw_role) or str(raw_role).strip()
+            ayar_rolleri[anahtar] = raw_ayar
+
+    gorev_detaylari = []
+    ayar_toplam = 0
+    ayarli_gorev_sayisi = 0
+    ayar_eksik_roller = []
+    for anahtar, bilgi in sorted(roller.items()):
+        gercek_tip_talebi = {
+            tip: bilgi["slot_sayisi"] * tip_sayilari[tip]
+            for tip in GUN_TIPLERI
+        }
+        gercek_toplam = int(gun_sayisi) * bilgi["slot_sayisi"]
+        ayar = ayar_rolleri.get(anahtar)
+        ayar_tip_talebi = None
+        ayar_degeri = None
+        if ayar is not None:
+            ayar_tip_talebi = {
+                tip: _safe_capacity_int(ayar.get(tip), 0)
+                for tip in GUN_TIPLERI
+            }
+            if ayar.get("toplam") is not None:
+                ayar_degeri = _safe_capacity_int(ayar.get("toplam"), 0)
+            else:
+                ayar_degeri = sum(ayar_tip_talebi.values())
+            ayar_toplam += ayar_degeri
+            ayarli_gorev_sayisi += 1
+        elif ayarlar:
+            # Arayüz yalnızca bazı rolleri kaydetmiş olabilir. Eksik ayarı
+            # girilen toplamın içine katmayız, gerçek karşılığını ayrıca
+            # ``ayar_tamamlanmis_toplam`` alanında raporlarız.
+            ayar_eksik_roller.append(anahtar)
+        gorev_detaylari.append({
+            "gorev": bilgi["gorev"],
+            "rol": anahtar,
+            "slot_sayisi_gunluk": bilgi["slot_sayisi"],
+            "fiziksel_slot_sayisi_gunluk": bilgi["fiziksel_slot_sayisi"],
+            "adalet_slot_sayisi_gunluk": bilgi["adalet_slot_sayisi"],
+            "sentetik_slot_sayisi_gunluk": bilgi["sentetik_slot_sayisi"],
+            "gercek_talep": gercek_toplam,
+            "gercek_tip_talebi": gercek_tip_talebi,
+            "ayar_talebi": ayar_degeri,
+            "ayar_tip_talebi": ayar_tip_talebi,
+            "fark": None if ayar_degeri is None else ayar_degeri - gercek_toplam,
+            "fiziksel_talep": int(gun_sayisi) * bilgi["fiziksel_slot_sayisi"],
+            "adalet_talebi": int(gun_sayisi) * bilgi["adalet_slot_sayisi"],
+            "gorev_ailesi": bilgi["gorev_ailesi"],
+        })
+
+    sentetik_gorev_sayisi = sum(
+        1 for gorev in (gorevler or []) if getattr(gorev, "sentetik", False)
+    )
+    kaynak_gorev_sayisi = max(0, len(gorevler or []) - sentetik_gorev_sayisi)
+    toplam_talep = int(gun_sayisi) * len(gorevler or [])
+    hedef_modeli_talebi = sum(tip_sayilari.values()) * len(gorevler or [])
+    return {
+        "toplam_talep": toplam_talep,
+        "gun_sayisi": int(gun_sayisi),
+        "gorev_sayisi_gunluk": len(gorevler or []),
+        "fiziksel_slot_sayisi_gunluk": fiziksel_slot_sayisi,
+        "fiziksel_toplam_talep": int(gun_sayisi) * fiziksel_slot_sayisi,
+        "adalet_slot_sayisi_gunluk": adalet_slot_sayisi,
+        "adalet_toplam_talep": int(gun_sayisi) * adalet_slot_sayisi,
+        "kapsam_disi_gorevler": kapsam_disi_gorevler,
+        "kaynak_gorev_sayisi": kaynak_gorev_sayisi,
+        "sentetik_gorev_sayisi": sentetik_gorev_sayisi,
+        "gorev_tanim_uyarisi": (
+            f"Girdi görev listesi {sentetik_gorev_sayisi} eksik slot için otomatik yer tutucu içeriyor. "
+            "Bu slotlar için gerçek görev adı, bina ve görev yetkilerini tanımlayın."
+            if sentetik_gorev_sayisi else None
+        ),
+        "gun_tipi_sayilari": tip_sayilari,
+        "tanimsiz_gun_sayisi": tanimsiz_gun_sayisi,
+        "eksik_gunler": eksik_gunler,
+        "fazladan_gunler": fazladan_gunler,
+        "gun_tipleri_kapsami_tam": gun_tipleri_kapsami_tam,
+        "hedef_modeli_talebi": hedef_modeli_talebi,
+        "hedef_modeli_fark": hedef_modeli_talebi - toplam_talep,
+        "gorevler": gorev_detaylari,
+        "ayar_toplam": ayar_toplam if ayarlar else None,
+        "ayarli_gorev_sayisi": ayarli_gorev_sayisi,
+        "ayar_eksik_roller": ayar_eksik_roller,
+        "ayar_tamamlanmis_toplam": (
+            ayar_toplam + sum(
+                int(gun_sayisi) * bilgi["slot_sayisi"]
+                for anahtar, bilgi in roller.items()
+                if anahtar in ayar_eksik_roller
+            )
+            if ayarlar else None
+        ),
+        "ayar_kapsami_tam": bool(ayarlar) and not ayar_eksik_roller,
+        "ayar_farki": (ayar_toplam - toplam_talep) if ayarlar else None,
+        "ayar_var": bool(ayarlar),
+        "uyari": (
+            "Arayüz görev kapasitesi ile gerçek gün×görev talebi farklı. "
+            "Gerçek görev listesi solver talebinin temelidir."
+            if ayarlar and (ayar_toplam != toplam_talep or ayar_eksik_roller) else None
+        ),
+        "kritik_uyari": (
+            "Gün tipi haritası ayın tüm günlerini kapsamıyor. "
+            f"Eksik günler: {eksik_gunler or 'yok'}, tanımsız kayıt: {tanimsiz_gun_sayisi}. "
+            "Hedef modeli fiziksel talepten düşük kalabilir."
+            if not gun_tipleri_kapsami_tam else None
+        ),
+    }
 
 
 def plan_girdi_hash(data: Dict) -> str:
@@ -47,7 +231,7 @@ def plan_girdi_hash(data: Dict) -> str:
     gun_sayisi = int(data.get('gunSayisi') or get_days_in_month(yil, ay))
     gun_tipleri = data.get('gunTipleri') or build_gun_tipleri(
         yil, ay, gun_sayisi, data.get('resmiTatiller', []))
-    gorevler = parse_solver_gorevler_nobet_coz(data, int(data.get('slotSayisi', 5)))
+    gorevler = parse_solver_gorevler_nobet_coz(data, int(data.get('slotSayisi', 8)))
     personeller = parse_solver_personeller_coz(data, gorevler)
     personel_girdileri = []
     for p in sorted(personeller, key=lambda p: p.id):
@@ -77,6 +261,10 @@ def plan_girdi_hash(data: Dict) -> str:
         # Otomatik personel kotaları hash'e girmez; yalnız explicit override'lar
         # önizleme/final planın girdisi sayılır.
         'gorev_kota_overrides': data.get('gorevKotaOverrides') or {},
+        # Görev kapasite ayarları kullanıcı girdisidir. Plan hash'ine dahil
+        # edilmezse kullanıcı 240 yerine 220 talep ettiğinde eski hedef planı
+        # sessizce kullanılmaya devam eder.
+        'gorev_kapasite_ayarlari': data.get('gorevKapasiteAyar') or {},
         'tamir_politikasi': data.get('tamirPolitikasi') or {},
         'resmi_tatiller': data.get('resmiTatiller') or [],
         'gecmis_politikasi': data.get('gecmisDonemPolitikasi'),
@@ -408,6 +596,7 @@ def plan_kontrati_olustur(
     manuel_atamalar: Optional[List[SolverAtama]] = None,
     gun_iskeleti: Optional[Dict] = None,
     uygulama_override: Optional[Dict] = None,
+    talep_raporu: Optional[Dict] = None,
 ) -> PlanKontrati:
     kilitli_hedefler = kilitli_hedefler or {}
     gorev_kota_overrides = gorev_kota_overrides or {}
@@ -482,6 +671,10 @@ def plan_kontrati_olustur(
         "manuel_gun_kilidi_sayisi": sum(len(v) for v in manual_gun_map.values()),
         "gun_iskeleti_uygulanabilir_sayisi": len(gun_iskeleti.get("uygulanabilir_personeller", [])),
     }
+    if talep_raporu:
+        # Fiziksel talep kontratın parçasıdır. Ayar farkı yalnızca açıklama
+        # amaçlıdır ve solver'ın slot sayısını değiştirmez.
+        meta["talep_raporu"] = talep_raporu
     uygulama = {
         **DEFAULT_PLAN_UYGULAMA,
         **({
@@ -494,6 +687,10 @@ def plan_kontrati_olustur(
     }
     plan_hash = _plan_hash_payload(hedefler_map, gun_iskeleti, kaynak, ara_gun, uygulama, meta)
 
+    plan_istatistikleri = dict(hedef_sonuc.istatistikler or {})
+    if talep_raporu:
+        plan_istatistikleri["talep_raporu"] = talep_raporu
+
     return PlanKontrati(
         plan_hash=plan_hash,
         kaynak=kaynak,
@@ -502,7 +699,7 @@ def plan_kontrati_olustur(
         personeller=personel_planlari,
         meta=meta,
         uygulama=uygulama,
-        istatistikler=dict(hedef_sonuc.istatistikler or {}),
+        istatistikler=plan_istatistikleri,
         gun_iskeleti=gun_iskeleti,
     )
 
@@ -528,6 +725,7 @@ def ortak_plan_uret(
     aragun_istisnalari: Optional[List[Dict]] = None,
     kurum_profili: str = "genel",
     resmi_tatil_gunleri: Optional[set] = None,
+    gorev_kapasite_ayarlari: Optional[Dict] = None,
 ) -> Dict:
     kilitli_hedefler = dict(kilitli_hedefler or {})
     gorev_kota_overrides = dict(gorev_kota_overrides or {})
@@ -573,6 +771,12 @@ def ortak_plan_uret(
         kurum_profili=kurum_profili,
         resmi_tatil_gunleri=resmi_tatil_gunleri,
     )
+    talep_raporu = gorev_talep_raporu(
+        gun_sayisi=gun_sayisi,
+        gun_tipleri=gun_tipleri,
+        gorevler=gorevler,
+        kapasite_ayarlari=gorev_kapasite_ayarlari,
+    )
     hedef_sonuc = hesaplayici.hesapla()
     if not hedef_sonuc or not hedef_sonuc.basarili:
         return {
@@ -581,6 +785,7 @@ def ortak_plan_uret(
             "hedef_sonuc": hedef_sonuc,
             "plan_kontrati": None,
             "hedefler_map": {},
+            "talep_raporu": talep_raporu,
         }
 
     hedefler_map = _hedef_listesini_dict_yap(hedef_sonuc.hedefler)
@@ -610,6 +815,7 @@ def ortak_plan_uret(
         manuel_atamalar=manuel_atamalar,
         gun_iskeleti=gun_iskeleti,
         uygulama_override=uygulama_override,
+        talep_raporu=talep_raporu,
     )
 
     return {
@@ -618,4 +824,5 @@ def ortak_plan_uret(
         "hedef_sonuc": hedef_sonuc,
         "plan_kontrati": plan_kontrati,
         "hedefler_map": plan_kontrati.hedefler,
+        "talep_raporu": talep_raporu,
     }

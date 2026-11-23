@@ -65,6 +65,17 @@ class SolverGorev:
     kritik: bool = False
     istisna_politikasi: str = "kullanici_onayli"
     alternatif_gorevler: List[Dict[str, Any]] = field(default_factory=list)
+    # Parser tarafından eksik görev listesi için eklenen yer tutucu slot.
+    sentetik: bool = False
+    # Fiziksel kapasite ve adalet kapsamÄ± ayrÄ± tutulur. Eski kayÄ±tlarda
+    # alanlar bulunmadÄ±ÄŸÄ±nda her iki kapsam da aÃ§Ä±k kabul edilir.
+    fiziksel_kapasiteye_dahil: bool = True
+    adalet_hesabina_dahil: bool = True
+    # AynÄ± aile iÃ§indeki fiziksel slotlarÄ±n ortak rol anahtarÄ±.
+    gorev_ailesi: str = ""
+    # EÄŸitim, koordinasyon veya kurum dÄ±ÅŸÄ± gibi slotlar iÃ§in kullanÄ±cÄ±ya
+    # aÃ§Ä±k bir iÅŸaret. Tek baÅŸÄ±na kapasite davranÄ±ÅŸÄ±nÄ± deÄŸiÅŸtirmez.
+    dis_gorev: bool = False
 
 @dataclass
 class SolverKural:

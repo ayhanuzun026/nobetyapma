@@ -18,9 +18,10 @@
       ],
       "runtime": "python311",
       "predeploy": [
-        "python -m py_compile functions/utils.py functions/solve_strategy.py functions/solver_models.py functions/preflight_analyzer.py functions/planlayici.py functions/parsers.py functions/ortools_solver.py functions/main.py functions/kapasite.py functions/http_helpers.py functions/hedef_hesaplayici.py functions/gun_iskelet_planlayici.py functions/firestore_logger.py functions/excel_export.py functions/hedef_teshis.py functions/_smoke_test.py functions/_regression_test.py",
+        "python -m py_compile functions/utils.py functions/solve_strategy.py functions/solver_models.py functions/preflight_analyzer.py functions/planlayici.py functions/parsers.py functions/ortools_solver.py functions/main.py functions/kapasite.py functions/http_helpers.py functions/hedef_hesaplayici.py functions/gun_iskelet_planlayici.py functions/firestore_logger.py functions/excel_export.py functions/hedef_teshis.py functions/kadro_portal.py functions/_smoke_test.py functions/_regression_test.py",
         "python functions/_smoke_test.py",
-        "python functions/_regression_test.py"
+        "python functions/_regression_test.py",
+        "python functions/_portal_test.py"
       ]
     }
   ],
@@ -66,6 +67,18 @@
       {
         "source": "/debug_event_log",
         "function": "debug_event_log"
+      },
+      {
+        "source": "/kadro_dogrula",
+        "function": "kadro_dogrula"
+      },
+      {
+        "source": "/mazeret_bildir",
+        "function": "mazeret_bildir"
+      },
+      {
+        "source": "/kadro_yukle",
+        "function": "kadro_yukle"
       },
       {
         "source": "**",

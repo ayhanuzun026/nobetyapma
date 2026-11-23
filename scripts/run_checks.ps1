@@ -25,8 +25,10 @@ $pythonFiles = @(
     "functions\firestore_logger.py",
     "functions\excel_export.py",
     "functions\hedef_teshis.py",
+    "functions\kadro_portal.py",
     "functions\_smoke_test.py",
-    "functions\_regression_test.py"
+    "functions\_regression_test.py",
+    "functions\_portal_test.py"
 )
 
 Write-Host "[1/5] Python derleme kontrolu"
@@ -37,15 +39,19 @@ Write-Host "[2/5] Solver smoke test"
 python functions\_smoke_test.py
 Assert-LastExitCode "Solver smoke test"
 
-Write-Host "[3/5] Regression test"
+Write-Host "[3/6] Regression test"
 python functions\_regression_test.py
 Assert-LastExitCode "Regression test"
 
-Write-Host "[4/5] Frontend ve config testleri"
+Write-Host "[4/6] Mazeret portali testi"
+python functions\_portal_test.py
+Assert-LastExitCode "Mazeret portali testi"
+
+Write-Host "[5/6] Frontend ve config testleri"
 npm test
 Assert-LastExitCode "Frontend ve config testleri"
 
-Write-Host "[5/5] Git diff whitespace kontrolu"
+Write-Host "[6/6] Git diff whitespace kontrolu"
 git diff --check
 Assert-LastExitCode "Git diff whitespace kontrolu"
 

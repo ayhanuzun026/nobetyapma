@@ -48,7 +48,7 @@ function cloud(initial = {}) {
 
 function browser(store, local = {}) {
   const values = new Map(Object.entries(local)); const elements = new Map(); const timers = new Map(); const alerts = []; const statuses = [];
-  const defaults = { 'inp-yil': '2025', 'inp-ay': '12', 'inp-gunluk': '5', 'inp-aragun': '2', 'inp-max-aragun': '5', 'inp-kurum-profili': 'genel' };
+  const defaults = { 'inp-yil': '2025', 'inp-ay': '12', 'inp-gunluk': '8', 'inp-aragun': '2', 'inp-max-aragun': '5', 'inp-kurum-profili': 'genel' };
   function element(id) { if (!elements.has(id)) elements.set(id, { value: defaults[id] ?? '', style: {}, textContent: '', innerHTML: '', checked: false, classList: { add() {}, remove() {} }, addEventListener() {}, remove() {}, querySelector: selector => element(`${id} ${selector}`), querySelectorAll: () => [], appendChild() {}, insertBefore() {}, setAttribute() {}, click() {} }); return elements.get(id); }
   const auth = { currentUser: { uid: UID, isAnonymous: false }, getRedirectResult: async () => null, onAuthStateChanged() {}, signOut: async () => {} };
   const firestore = Object.assign(() => store.db, { FieldValue: { serverTimestamp: () => 200 } });
