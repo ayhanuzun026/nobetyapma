@@ -92,7 +92,7 @@ def normalize_id(pid) -> Optional[int]:
         if math.isfinite(numeric):
             token = f"float:{numeric:.15g}"
             return _safe_hashed_id(token)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         pass
 
     token = f"text:{raw}"
@@ -164,10 +164,10 @@ def gorev_aile_anahtari(gorev_or_role) -> str:
 def _safe_int(value, default=0):
     try:
         return int(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         try:
             return int(float(value))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return default
 
 

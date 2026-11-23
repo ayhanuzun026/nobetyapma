@@ -1,6 +1,22 @@
 {
   "indexes": [
     {
+      "collectionGroup": "debug_sessions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "endpoint", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "debug_sessions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "durum", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "mazeret_bildirimleri",
       "queryScope": "COLLECTION",
       "fields": [

@@ -330,19 +330,65 @@ def hiz_sayac(anahtar: str, pencere: str) -> int:
 
 
 def hiz_artir(anahtar: str, pencere: str) -> int:
+    # Firestore transaction prevents concurrent requests from losing counter
+    # updates when several portal submissions arrive at the same time.
+    from firebase_admin import firestore as fs
+
+    db = _db()
     ref = _hiz_ref(anahtar, pencere)
-    yeni = hiz_sayac(anahtar, pencere) + 1
-    ref.set(
-        {
+    transaction = db.transaction()
+
+    @fs.transactional
+    def _artir(tx):
+        snapshot = tx.get(ref)
+        mevcut = 0
+        if snapshot.exists:
+            try:
+                mevcut = int((snapshot.to_dict() or {}).get("sayac", 0))
+            except (TypeError, ValueError, OverflowError):
+                mevcut = 0
+        yeni = mevcut + 1
+        simdi = datetime.now(timezone.utc)
+        tx.set(ref, {
             "sayac": yeni,
             "pencere": pencere,
-            "guncelleme": datetime.now(timezone.utc),
-            # TTL: sayaç kayıtları 8 gün sonra silinir (pencere zaten günlük/saatlik)
-            "expireAt": datetime.now(timezone.utc) + timedelta(days=8),
-        },
-        merge=True,
-    )
-    return yeni
+            "guncelleme": simdi,
+            "expireAt": simdi + timedelta(days=8),
+        }, merge=True)
+        return yeni
+
+    return _artir(transaction)
+
+
+def hiz_artir_esik_altinda(anahtar: str, pencere: str, limit: int) -> bool:
+    """Atomically consume one quota unit when the counter is below ``limit``."""
+    from firebase_admin import firestore as fs
+
+    db = _db()
+    ref = _hiz_ref(anahtar, pencere)
+    transaction = db.transaction()
+
+    @fs.transactional
+    def _dene(tx):
+        snapshot = tx.get(ref)
+        mevcut = 0
+        if snapshot.exists:
+            try:
+                mevcut = int((snapshot.to_dict() or {}).get("sayac", 0))
+            except (TypeError, ValueError, OverflowError):
+                mevcut = 0
+        if mevcut >= int(limit):
+            return False
+        simdi = datetime.now(timezone.utc)
+        tx.set(ref, {
+            "sayac": mevcut + 1,
+            "pencere": pencere,
+            "guncelleme": simdi,
+            "expireAt": simdi + timedelta(days=8),
+        }, merge=True)
+        return True
+
+    return bool(_dene(transaction))
 
 
 def hiz_sifirla(anahtar: str, pencere: str) -> None:

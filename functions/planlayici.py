@@ -453,7 +453,7 @@ def plan_girdi_hash(data: Dict) -> str:
         ),
         'resmi_tatiller': data.get('resmiTatiller') or [],
         'gecmis_politikasi': data.get('gecmisDonemPolitikasi'),
-        'yeniden_cozum_kilitleri': data.get('kilitler') or [],
+        'yeniden_cozum_kilitleri': data.get('kilitler') or data.get('kilitliHucreler') or [],
     }
 
     def canonical(value):

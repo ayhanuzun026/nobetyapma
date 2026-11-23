@@ -57,6 +57,38 @@ MAX_COZUM_SURESI = 480
 DEBUG_RETENTION_DAYS = 30
 
 
+def _validate_request_shape(data: dict) -> None:
+    """Reject malformed JSON containers before parser code dereferences them."""
+    if not isinstance(data, dict):
+        raise ValueError("İstek gövdesi JSON nesnesi olmalıdır.")
+    for alan in ("personeller", "gorevler", "resmiTatiller"):
+        if alan in data and data[alan] is not None and not isinstance(data[alan], list):
+            raise ValueError(f"{alan} liste biçiminde olmalıdır.")
+    for alan in ("personeller", "resmiTatiller"):
+        for sira, kayit in enumerate(data.get(alan) or [], start=1):
+            if not isinstance(kayit, dict):
+                raise ValueError(f"{alan}[{sira}] nesne biçiminde olmalıdır.")
+    for sira, kayit in enumerate(data.get("gorevler") or [], start=1):
+        if not isinstance(kayit, (dict, str)):
+            raise ValueError(f"gorevler[{sira}] nesne veya metin olmalıdır.")
+
+
+def _debug_detay_sinirla(value):
+    """Debug endpoint'inde yalnız izinli tanı alanlarını sakla, ham PII alma."""
+    if not isinstance(value, dict):
+        return {}
+    izinli = {"tur", "sayac", "gun_sayisi", "gun", "durum", "asama", "kod", "kaynak"}
+    temiz = {}
+    for key, val in value.items():
+        if str(key) not in izinli:
+            continue
+        if isinstance(val, (bool, int, float)) or val is None:
+            temiz[str(key)] = val
+        elif isinstance(val, str):
+            temiz[str(key)] = val[:80]
+    return temiz
+
+
 def _gun_tipleri_kapsam_raporu(gun_sayisi: int, gun_tipleri) -> dict:
     """Gün tipi haritasının fiziksel ay kapsamını doğrular.
 
@@ -264,12 +296,20 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         data = req.get_json(silent=True)
         if not data:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
+        try:
+            _validate_request_shape(data)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         try:
             yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(
                 data,
                 slot_default=8,
-                slot_raw=data.get("gunlukSayi") or data.get("slotSayisi", 8),
+                slot_raw=(
+                    data.get("gunlukSayi")
+                    if "gunlukSayi" in data
+                    else data.get("slotSayisi", 8)
+                ),
             )
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -278,6 +318,8 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             return _json_response({"error": f"Geçersiz ay değeri: {ay}"}, status=400)
         if not (2000 <= yil <= 2100):
             return _json_response({"error": f"Geçersiz yıl değeri: {yil}"}, status=400)
+        if slot_sayisi < 1:
+            return _json_response({"error": f"Geçersiz slot sayısı: {slot_sayisi}"}, status=400)
 
         try:
             _validate_input_sizes(data, slot_sayisi)
@@ -296,6 +338,11 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         if gun_tipleri_hatasi is not None:
             return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
+        if len(gorevler) > MAX_SLOT_SAYISI:
+            return _json_response({
+                "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
+                "error_type": "GirdiCokBuyuk",
+            }, status=400)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
         if not personeller:
@@ -408,30 +455,41 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
                     }
                 })
 
-        from excel_export import create_excel
-        from firebase_admin import storage
+        excel_url = None
+        excel_uyarisi = None
+        try:
+            from excel_export import create_excel
+            from firebase_admin import storage
 
-        excel_file = create_excel(
-            yil, ay, cizelge, gorevler, personeller, aktif_hedefler, gun_sayisi,
-            resmi_tatiller=resmi_tatiller,
-        )
-        bucket = storage.bucket()
-        dosya_adi = f"sonuclar/{yil}_{ay}/nobet_{uuid.uuid4().hex}.xlsx"
-        blob = bucket.blob(dosya_adi)
-        blob.upload_from_file(
-            excel_file,
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-        signed_url = blob.generate_signed_url(version="v4", expiration=timedelta(hours=1), method="GET")
+            excel_file = create_excel(
+                yil, ay, cizelge, gorevler, personeller, aktif_hedefler, gun_sayisi,
+                resmi_tatiller=resmi_tatiller,
+            )
+            bucket = storage.bucket()
+            dosya_adi = f"sonuclar/{yil}_{ay}/nobet_{uuid.uuid4().hex}.xlsx"
+            blob = bucket.blob(dosya_adi)
+            blob.upload_from_file(
+                excel_file,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+            excel_url = blob.generate_signed_url(
+                version="v4", expiration=timedelta(hours=1), method="GET"
+            )
+        except Exception as excel_err:
+            # Çizelge hesabı başarılıysa Storage/export arızası sonucu kaybetmemeli.
+            logger.exception("Excel sonucu üretilemedi veya yüklenemedi")
+            excel_uyarisi = "Excel dosyası oluşturulamadı. Çizelgeyi yine de kullanabilirsiniz."
 
         cikti = {
-            "basari": sonuc.basarili, "excelUrl": signed_url, "cizelge": cizelge,
+            "basari": sonuc.basarili, "excelUrl": excel_url, "cizelge": cizelge,
             "kisiOzet": kisi_ozet, "eksikAtamalar": eksik_atamalar,
             "gorevler": [g.ad for g in gorevler],
             "istatistikler": sonuc.istatistikler,
             "planKontrati": son_plan_kontrati or (plan_kontrati.to_dict() if plan_kontrati else None),
             "mesaj": sonuc.mesaj, "sureMs": sonuc.sure_ms,
         }
+        if excel_uyarisi:
+            cikti["uyarilar"] = [excel_uyarisi]
         sure_ms = int((time.time() - t0) * 1000)
         log_session("nobet_dagit", data, cikti, sure_ms,
                     frontend_loglar=data.get("frontendLoglar"))
@@ -472,6 +530,10 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
         data = req.get_json(silent=True)
         if not data:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
+        try:
+            _validate_request_shape(data)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         try:
             yil = _safe_int(data.get("yil", 2025), 2025)
@@ -487,6 +549,8 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
 
         if not (1 <= ay <= 12):
             return _json_response({"error": f"Geçersiz ay değeri: {ay}"}, status=400)
+        if not (2000 <= yil <= 2100):
+            return _json_response({"error": f"Geçersiz yıl değeri: {yil}"}, status=400)
         if slot_sayisi < 1:
             return _json_response({"error": f"Geçersiz slot sayısı: {slot_sayisi}"}, status=400)
         if ara_gun < 0:
@@ -508,6 +572,11 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
         if gun_tipleri_hatasi is not None:
             return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
+        if len(gorevler) > MAX_SLOT_SAYISI:
+            return _json_response({
+                "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
+                "error_type": "GirdiCokBuyuk",
+            }, status=400)
         slot_sayisi = len(gorevler)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
@@ -736,6 +805,10 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
         data = req.get_json(silent=True)
         if not data:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
+        try:
+            _validate_request_shape(data)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         try:
             yil = _safe_int(data.get("yil", 2025), 2025)
@@ -769,6 +842,8 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             return _json_response({"error": f"Geçersiz ay değeri: {ay}"}, status=400)
         if not (2000 <= yil <= 2100):
             return _json_response({"error": f"Geçersiz yıl değeri: {yil}"}, status=400)
+        if slot_sayisi < 1:
+            return _json_response({"error": f"Geçersiz slot sayısı: {slot_sayisi}"}, status=400)
         if gun_sayisi < 1 or gun_sayisi > 31:
             return _json_response({"error": f"Geçersiz gün sayısı: {gun_sayisi}"}, status=400)
         if gun_sayisi != get_days_in_month(yil, ay):
@@ -802,6 +877,11 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             return gun_tipleri_hatasi
 
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
+        if len(gorevler) > MAX_SLOT_SAYISI:
+            return _json_response({
+                "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
+                "error_type": "GirdiCokBuyuk",
+            }, status=400)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
         duplicate_ids = _find_duplicate_personel_ids(personeller)
@@ -911,6 +991,10 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
         data = req.get_json(silent=True)
         if not data:
             return _json_response({"error": "Veri gönderilmedi"}, status=400)
+        try:
+            _validate_request_shape(data)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         try:
             yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(data, slot_default=8)
@@ -944,6 +1028,11 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
         if gun_tipleri_hatasi is not None:
             return gun_tipleri_hatasi
         gorevler = parse_solver_gorevler_nobet_coz(data, slot_sayisi)
+        if len(gorevler) > MAX_SLOT_SAYISI:
+            return _json_response({
+                "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
+                "error_type": "GirdiCokBuyuk",
+            }, status=400)
         personeller = parse_solver_personeller_coz(data, gorevler)
 
         logger.info("nobet_coz baslatildi: yil=%d, ay=%d, slot=%d, ara_gun=%d, personel=%d, gorev=%d",
@@ -1260,6 +1349,10 @@ def debug_event_log(req: https_fn.Request) -> https_fn.Response:
         data = req.get_json(silent=True)
         if not data:
             return _json_response({"ok": False, "error": "Veri yok"}, status=400)
+        try:
+            _validate_request_shape(data)
+        except ValueError as ve:
+            return _json_response({"ok": False, "error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         from firebase_admin import firestore as fs
         db = fs.client()
@@ -1268,9 +1361,9 @@ def debug_event_log(req: https_fn.Request) -> https_fn.Response:
         db.collection("debug_events").add({
             "timestamp": ts,
             "tip": str(data.get("tip", "bilinmiyor"))[:100],
-            "personelId": data.get("personelId"),
+            "personelId": None,
             "gun": data.get("gun"),
-            "detay": _debug_deger_sinirla(data.get("detay")),
+            "detay": _debug_detay_sinirla(data.get("detay")),
             "expireAt": ts + timedelta(days=DEBUG_RETENTION_DAYS),
         })
 
@@ -1372,9 +1465,9 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
 
     kadro = kp.kadro_bul(telefon, tc6)
     if not kadro:
-        kp.hiz_artir(telefon, saatlik)
+        kp.hiz_artir_esik_altinda(telefon, saatlik, kp.DOGRULA_HATA_LIMIT)
         if ip_h:
-            kp.hiz_artir("ip:" + ip_h, saatlik)
+            kp.hiz_artir_esik_altinda("ip:" + ip_h, saatlik, kp.DOGRULA_IP_HATA_LIMIT)
         # Tek tip yanıt — telefon kayıtlı mı, TC yanlış mı ayırt edilmez
         return _json_response({
             "ok": False,
@@ -1443,10 +1536,16 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
             "error": "Kaydınız bulunamadı. Yöneticiye başvurun."
         }, status=403)
 
+    if not kp.hiz_artir_esik_altinda(kadro_doc_id, gun_pencere, kp.BILDIR_TELEFON_LIMIT):
+        return _json_response({
+            "error": "Bugün için bildirim sınırına ulaştınız. Yarın tekrar deneyebilir veya yöneticiye başvurabilirsiniz."
+        }, status=429)
+    if ip_h and not kp.hiz_artir_esik_altinda("ip:" + ip_h, saatlik, kp.BILDIR_IP_LIMIT):
+        return _json_response({
+            "error": "Çok fazla bildirim gönderildi. Lütfen daha sonra tekrar deneyin."
+        }, status=429)
+
     sonuc = kp.bildirim_yaz(kadro, yil, ay, gunler, tur, notu, ip_h)
-    kp.hiz_artir(kadro_doc_id, gun_pencere)
-    if ip_h:
-        kp.hiz_artir("ip:" + ip_h, saatlik)
 
     return _json_response({
         "ok": True,

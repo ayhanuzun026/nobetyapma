@@ -2956,7 +2956,7 @@
       // Personel select
       const personelSelect = document.getElementById('gecmis-personel');
       personelSelect.innerHTML = personelListesi.map(p =>
-        `<option value="${p.id}">${escapeHtml(p.ad || '(isimsiz)')}</option>`
+        `<option value="${escapeHtml(String(p.id))}">${escapeHtml(p.ad || '(isimsiz)')}</option>`
       ).join('');
 
       // Yıl select
@@ -3632,7 +3632,7 @@
     function selectleriGuncelle() {
       const selects = document.querySelectorAll('.p-select');
       const options = '<option value="">Seçiniz...</option>' +
-        personelListesi.map(p => `<option value="${p.id}">${escapeHtml(p.ad || '(isimsiz)')}</option>`).join('');
+        personelListesi.map(p => `<option value="${escapeHtml(String(p.id))}">${escapeHtml(p.ad || '(isimsiz)')}</option>`).join('');
       selects.forEach(sel => sel.innerHTML = options);
 
       // Manuel görev select
@@ -3771,7 +3771,7 @@
       personelSelect.innerHTML = personelListesi
         .map(p => {
           const secili = mevcutHavuz.includes(String(p.id));
-          return `<option value="${p.id}" ${secili ? 'selected' : ''}>${escapeHtml(p.ad || '(isimsiz)')}</option>`;
+          return `<option value="${escapeHtml(String(p.id))}" ${secili ? 'selected' : ''}>${escapeHtml(p.ad || '(isimsiz)')}</option>`;
         })
         .join('');
     }
