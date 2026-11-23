@@ -935,6 +935,11 @@
         <div class="input-group">
           <label>Max Ara Gün (112)</label>
           <input type="number" id="inp-max-aragun" value="5" min="0">
+          <label style="display:flex; gap:8px; align-items:center; margin-top:12px;">
+            <input type="checkbox" id="inp-adil-dagitim" checked>
+            Kesin adil dağıtım
+          </label>
+          <div class="help">Mazeretler korunur, hedef ve görev kotaları tam uygulanır. Fiziksel olarak mümkün değilse kısmi liste başarı sayılmaz.</div>
           <div class="help">İki nöbet arası en fazla gün (yalnız 112 profilinde)</div>
         </div>
       </div>
@@ -2128,6 +2133,7 @@
         kurumProfili: getKurumProfili(),
         gecmisDonemPolitikasi: GECMIS_DONEM_POLITIKASI,
         tamirPolitikasi: { ...VARSAYILAN_TAMIR_POLITIKASI },
+        adilDagitim: document.getElementById('inp-adil-dagitim')?.checked !== false,
         saatler: Object.fromEntries(GUN_TIPLERI.map(tip => [tip, getSaatDeger(tip)])),
         personelListesi,
         resmiTatiller,
@@ -4918,6 +4924,23 @@
         p?.raporlar?.includes(gun));
     }
 
+    // Backend ile ayni kanonik uygunluk modeli. Bir gun birden fazla izin
+    // kaynaginda bulunuyorsa tek bloklu gun sayilir.
+    function personelIzinGunSet(p) {
+      const gunler = [
+        ...(p?.mazeretler || []),
+        ...(p?.yillikIzinler || []),
+        ...(p?.nobetIzinleri || []),
+        ...(p?.egitimler || []),
+        ...(p?.raporlar || [])
+      ];
+      return new Set(gunler.map(Number).filter(Number.isFinite));
+    }
+
+    function personelIzinGunSayisi(p) {
+      return personelIzinGunSet(p).size;
+    }
+
     function mazeretGridOlustur() {
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
@@ -5370,7 +5393,7 @@
       if (!container) return;
       if (personelListesi.length === 0) { container.innerHTML = ''; return; }
 
-      let toplamMZ = 0, toplamYI = 0, toplamNI = 0;
+      let toplamMZ = 0, toplamYI = 0, toplamNI = 0, toplamE = 0, toplamR = 0;
       let mazeretliKisiSayisi = 0;
       const kisiDetaylari = [];
 
@@ -5378,17 +5401,21 @@
         const mz = p.mazeretler?.length || 0;
         const yi = p.yillikIzinler?.length || 0;
         const ni = p.nobetIzinleri?.length || 0;
+        const egitim = p.egitimler?.length || 0;
+        const rapor = p.raporlar?.length || 0;
         toplamMZ += mz;
         toplamYI += yi;
         toplamNI += ni;
-        const toplam = mz + yi + ni;
+        toplamE += egitim;
+        toplamR += rapor;
+        const toplam = personelIzinGunSayisi(p);
         if (toplam > 0) {
           mazeretliKisiSayisi++;
-          kisiDetaylari.push({ ad: p.ad, mz, yi, ni, toplam });
+          kisiDetaylari.push({ ad: p.ad, mz, yi, ni, egitim, rapor, toplam });
         }
       });
 
-      const toplamIzin = toplamMZ + toplamYI + toplamNI;
+      const toplamIzin = personelListesi.reduce((sum, p) => sum + personelIzinGunSayisi(p), 0);
 
       // Manuel atama çakışma kontrolü
       const cakismalar = [];
@@ -5417,6 +5444,8 @@
       <span class="ozet-chip mz">MZ: <strong>${toplamMZ}</strong></span>
       <span class="ozet-chip yi">Yi: <strong>${toplamYI}</strong></span>
       <span class="ozet-chip ni">Ni: <strong>${toplamNI}</strong></span>
+      <span class="ozet-chip">E: <strong>${toplamE}</strong></span>
+      <span class="ozet-chip">R: <strong>${toplamR}</strong></span>
       <span class="ozet-chip">Personel: <strong>${mazeretliKisiSayisi}/${personelListesi.length}</strong> kisinin mazereti var</span>
     </div>`;
 
@@ -6073,11 +6102,11 @@
         // KİŞİLERİN MAZERET SAYISINI HESAPLA (en çok mazeretli = en zor yerleştirmek)
         const kisiMazeretSayisi = {};
         personelListesi.forEach(p => {
-          const mazeretler = (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0);
+          const mazeretler = personelIzinGunSayisi(p);
           const musaitGunSayisi = gunSayisi - mazeretler;
 
           // WE/WD müsaitlik hesapla
-          const mazeretSet = new Set([...(p.mazeretler || []), ...(p.yillikIzinler || []), ...(p.nobetIzinleri || [])]);
+          const mazeretSet = personelIzinGunSet(p);
           const musaitWEGunleri = weGunleri.filter(d => !mazeretSet.has(d));
           const musaitWDGunleri = wdGunleri.filter(d => !mazeretSet.has(d));
 
@@ -6363,7 +6392,7 @@
           Object.entries(kisitlamaMap).forEach(([pid, gorevAdi]) => {
             const p = personelListesi.find(x => String(x.id) === pid);
             if (p) {
-              const mazeretSayisi = (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0);
+              const mazeretSayisi = personelIzinGunSayisi(p);
               const musaitGunler = [];
               for (let d = 1; d <= gunSayisi; d++) {
                 if (!personelIzinliMi(p, d)) {
@@ -7512,7 +7541,9 @@
           // OR-Tools istatistiklerinden ortak kapasite bilgisini bul
           let ortakKapasite = null;
           const istGrup = istBirlikteGruplar.find(g =>
-            g.kisiler && uyeAdlari.every(ad => g.kisiler.includes(ad))
+            Array.isArray(g.personel_ids)
+              ? uyeIds.every(id => g.personel_ids.map(String).includes(String(id)))
+              : g.kisiler && uyeAdlari.every(ad => g.kisiler.includes(ad))
           );
           if (istGrup && istGrup.ortak_kapasite) {
             ortakKapasite = istGrup.ortak_kapasite;
@@ -7529,6 +7560,9 @@
             return GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
           }).filter(h => h > 0);
           const minHedef = uyeHedefleri.length > 0 ? Math.min(...uyeHedefleri) : 0;
+          const birlikteHedefi = Number.isFinite(Number(istGrup?.hedef_gun_sayisi))
+            ? Number(istGrup.hedef_gun_sayisi)
+            : minHedef;
 
           let detayHtml = '';
           if (birlikteGunler.length > 0) {
@@ -7536,10 +7570,10 @@
           } else if (ortakKapasite) {
             const ortakToplam = Object.values(ortakKapasite).reduce((s, v) => s + v, 0);
             detayHtml = `Ortak kapasite: <strong>${ortakToplam}</strong> gun (H.Ici:${ortakKapasite.hici || 0}, Prs:${ortakKapasite.prs || 0}, Cum:${ortakKapasite.cum || 0}, Cmt:${ortakKapasite.cmt || 0}, Pzr:${ortakKapasite.pzr || 0})`;
-            if (minHedef > 0) detayHtml += ` | Hedeflenen birlikte gun sayisi: <strong>${minHedef}</strong>`;
+            detayHtml += ` | Hedeflenen birlikte gun sayisi: <strong>${birlikteHedefi}</strong>`;
             detayHtml += ` | <em>AMELİYATHANE / MAVİ KOD / KVC ayni aile kabul edilir</em>`;
-          } else if (minHedef > 0) {
-            detayHtml = `Hedeflenen birlikte gun sayisi: <strong>${minHedef}</strong> (spesifik gunler cozum sonrasi belirlenir) | <em>AMELİYATHANE / MAVİ KOD / KVC ayni aile kabul edilir</em>`;
+          } else if (birlikteHedefi > 0) {
+            detayHtml = `Hedeflenen birlikte gun sayisi: <strong>${birlikteHedefi}</strong> (spesifik gunler cozum sonrasi belirlenir) | <em>AMELİYATHANE / MAVİ KOD / KVC ayni aile kabul edilir</em>`;
           } else {
             detayHtml = 'Hedef hesaplandiktan sonra birlikte gunler gorunecek | <em>AMELİYATHANE / MAVİ KOD / KVC ayni aile kabul edilir</em>';
           }
@@ -7596,7 +7630,7 @@
         const yillikHtml = `<span class="badge ${yillikClass}" style="font-size:10px; padding:2px 6px;" title="Yıllık toplam nöbet">📊 ${yillikToplam}</span>`;
 
         // Mazeret sayısı
-        const mazeretSayisi = (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0);
+        const mazeretSayisi = personelIzinGunSayisi(p);
         const mazeretClass = mazeretSayisi > 5 ? 'color:#ef4444; font-weight:800;' : mazeretSayisi > 0 ? 'color:#f59e0b; font-weight:700;' : 'color:#94a3b8;';
 
         const tr = document.createElement('tr');
@@ -7616,14 +7650,14 @@
       `).join('')}
       <td><strong>${toplam}</strong></td>
       <td>${saat}s</td>
-      <td style="${mazeretClass} text-align:center; font-size:12px;" title="MZ:${p.mazeretler?.length || 0} Yi:${p.yillikIzinler?.length || 0} Ni:${p.nobetIzinleri?.length || 0}">${mazeretSayisi}</td>
+      <td style="${mazeretClass} text-align:center; font-size:12px;" title="MZ:${p.mazeretler?.length || 0} Yi:${p.yillikIzinler?.length || 0} Ni:${p.nobetIzinleri?.length || 0} E:${p.egitimler?.length || 0} R:${p.raporlar?.length || 0}">${mazeretSayisi}</td>
       <td><span class="badge ${durumClass}">${durum}</span></td>
     `;
         tbody.appendChild(tr);
       });
 
       // Footer
-      const toplamMazeretSayisi = personelListesi.reduce((s, p) => s + (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0), 0);
+      const toplamMazeretSayisi = personelListesi.reduce((s, p) => s + personelIzinGunSayisi(p), 0);
       tfoot.innerHTML = `
     <tr style="background:#f1f5f9; font-weight:700;">
       <td>TOPLAM</td>
@@ -7658,7 +7692,7 @@
       // ── 1. Personel müsaitlik analizi ──
       const personelAnalizleri = personelListesi.map(p => {
         const toplam = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
-        const mazeretSayisi = (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0);
+        const mazeretSayisi = personelIzinGunSayisi(p);
         const musaitlik = kisiMusaitlikHesapla(p, gunSayisi, yil, ay, araGun);
         const weHedef = p.hedef.cum + p.hedef.cmt + p.hedef.pzr;
         const wdHedef = p.hedef.hici + p.hedef.prs;
@@ -7898,6 +7932,8 @@
               <th style="padding:5px; text-align:center; color:#fbbf24;">MZ</th>
               <th style="padding:5px; text-align:center; color:#ef4444;">Yi</th>
               <th style="padding:5px; text-align:center; color:#f97316;">Ni</th>
+              <th style="padding:5px; text-align:center; color:#38bdf8;">E</th>
+              <th style="padding:5px; text-align:center; color:#c084fc;">R</th>
               <th style="padding:5px; text-align:center;">Top</th>
               <th style="padding:5px; text-align:center;">Musait</th>
             </tr>
@@ -7907,6 +7943,8 @@
           const mz = p.mazeretler?.length || 0;
           const yi = p.yillikIzinler?.length || 0;
           const ni = p.nobetIzinleri?.length || 0;
+          const egitim = p.egitimler?.length || 0;
+          const rapor = p.raporlar?.length || 0;
           const musait = gunSayisi - p.mazeretSayisi;
           return `
                 <tr style="border-bottom:1px solid #1e293b55;">
@@ -7914,6 +7952,8 @@
                   <td style="padding:4px 5px; text-align:center; color:#fbbf24;">${mz || '-'}</td>
                   <td style="padding:4px 5px; text-align:center; color:#ef4444;">${yi || '-'}</td>
                   <td style="padding:4px 5px; text-align:center; color:#f97316;">${ni || '-'}</td>
+                  <td style="padding:4px 5px; text-align:center; color:#38bdf8;">${egitim || '-'}</td>
+                  <td style="padding:4px 5px; text-align:center; color:#c084fc;">${rapor || '-'}</td>
                   <td style="padding:4px 5px; text-align:center; color:#e2e8f0; font-weight:700;">${p.mazeretSayisi}</td>
                   <td style="padding:4px 5px; text-align:center; color:#86efac;">${musait}</td>
                 </tr>
@@ -7924,7 +7964,9 @@
               <td style="padding:5px; text-align:center; color:#fbbf24;">${topMZ}</td>
               <td style="padding:5px; text-align:center; color:#ef4444;">${topYI}</td>
               <td style="padding:5px; text-align:center; color:#f97316;">${topNI}</td>
-              <td style="padding:5px; text-align:center; color:#f8fafc;">${topMZ + topYI + topNI}</td>
+              <td style="padding:5px; text-align:center; color:#38bdf8;">${personelAnalizleri.reduce((s, p) => s + (p.egitimler?.length || 0), 0)}</td>
+              <td style="padding:5px; text-align:center; color:#c084fc;">${personelAnalizleri.reduce((s, p) => s + (p.raporlar?.length || 0), 0)}</td>
+              <td style="padding:5px; text-align:center; color:#f8fafc;">${personelAnalizleri.reduce((s, p) => s + p.mazeretSayisi, 0)}</td>
               <td style="padding:5px;"></td>
             </tr>
           </tbody>
@@ -8620,11 +8662,11 @@
       const siraliKurallar = [...birlikteKurallar].sort((a, b) => {
         const aMazeret = birlikteKuralUyeIds(a).reduce((sum, id) => {
           const p = personelListesi.find(x => x.id == id);
-          return sum + (p?.mazeretler?.length || 0);
+          return sum + personelIzinGunSayisi(p);
         }, 0);
         const bMazeret = birlikteKuralUyeIds(b).reduce((sum, id) => {
           const p = personelListesi.find(x => x.id == id);
-          return sum + (p?.mazeretler?.length || 0);
+          return sum + personelIzinGunSayisi(p);
         }, 0);
         return bMazeret - aMazeret; // Çok mazeretli önce
       });
@@ -10508,6 +10550,7 @@
         kurumProfili: getKurumProfili(),
         maxAraGun: parseInt(document.getElementById('inp-max-aragun')?.value) || 0,
         tamirPolitikasi: { ...VARSAYILAN_TAMIR_POLITIKASI },
+        adilDagitim: document.getElementById('inp-adil-dagitim')?.checked !== false,
         kisitlamaExclusive,
         resmiTatiller: resmiTatiller.map(t => ({ gun: t.gun, tip: t.tip }))
       };
@@ -10915,6 +10958,7 @@
         kilitliHedefler: kilitliHedefler,
         gecmisDonemPolitikasi: GECMIS_DONEM_POLITIKASI,
         tamirPolitikasi: { ...VARSAYILAN_TAMIR_POLITIKASI },
+        adilDagitim: document.getElementById('inp-adil-dagitim')?.checked !== false,
         planHash: aktifPlanHash,
         // Hedef/kapasite ön izlemesinin doğrulanmış snapshot'ı final solver'a
         // taşınır; böylece ortak plan ikinci kez CP-SAT ile seçilmez.
@@ -11658,7 +11702,7 @@
       // KİŞİLERİN MAZERET SAYISINI HESAPLA (en çok mazeretli = en zor yerleştirmek)
       const kisiMazeretSayisi = {};
       personelListesi.forEach(p => {
-        const mazeretler = (p.mazeretler?.length || 0) + (p.yillikIzinler?.length || 0) + (p.nobetIzinleri?.length || 0);
+        const mazeretler = personelIzinGunSayisi(p);
         kisiMazeretSayisi[p.id] = mazeretler;
       });
 

@@ -313,21 +313,143 @@ class HedefHesaplayici:
         yoksa tüm roller açık → transport trivial → hiç kurulmaz (davranış
         değişmez, ek değişken üretilmez).
         """
-        if not self.gorev_havuzlari:
-            return
-
         havuz = self._havuz_coz()
         manuel_kenarlar = self._manuel_rol_kenarlari()
         tum_roller = sorted(self.rol_slot_sayilari.keys())
         pids = [p.id for p in self.personel_listesi]
 
-        def _uygun_roller(pid) -> set:
-            roller = {
-                rol for rol in tum_roller
-                if rol not in havuz or pid in havuz[rol]
+        # Person-level role restrictions must be reflected in the target
+        # transport as well as in the final day/slot model. Otherwise a target
+        # can be assigned to a role that the same person can never perform.
+        def _normalize_role(value):
+            raw = str(value or '').strip()
+            if not raw:
+                return ''
+            for gorev in self.gorevler:
+                if raw in (gorev.ad, gorev.base_name, self._rol_adi(gorev)):
+                    return self._rol_adi(gorev)
+            return raw
+
+        kisitli_map = {}
+        for raw_pid, raw_kisit in (self.gorev_kisitlamalari or {}).items():
+            pid = find_matching_id(raw_pid, self.personeller.keys())
+            if pid is None:
+                continue
+            if isinstance(raw_kisit, dict):
+                main_role = raw_kisit.get('gorevAdi')
+                overflow_role = raw_kisit.get('tasmaGorevi')
+            else:
+                main_role = raw_kisit
+                overflow_role = None
+            kisitli_map[pid] = {
+                'main': _normalize_role(main_role),
+                'overflow': _normalize_role(overflow_role),
             }
-            roller |= manuel_kenarlar.get(pid, set())
-            return roller
+
+        exception_roles = {}
+        for raw in self.kisitlama_istisnalari:
+            if not isinstance(raw, dict):
+                continue
+            pid = find_matching_id(
+                raw.get('personel_id', raw.get('personelId')),
+                self.personeller.keys(),
+            )
+            if pid is None:
+                continue
+            try:
+                gun = int(raw.get('gun', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            role = _normalize_role(
+                raw.get('istisna_gorev')
+                or raw.get('istisnaGorev')
+                or raw.get('gorevAdi')
+            )
+            if 1 <= gun <= self.gun_sayisi and role:
+                exception_roles.setdefault((pid, gun), set()).add(role)
+
+        def _manual_role_days(pid):
+            result = {}
+            for atama in self.manuel_atamalar:
+                matched_pid = find_matching_id(atama.personel_id, self.personeller.keys())
+                if matched_pid != pid:
+                    continue
+                role = None
+                for gorev in self.gorevler:
+                    if gorev.slot_idx == getattr(atama, 'slot_idx', None):
+                        role = self._rol_adi(gorev)
+                        break
+                    if getattr(atama, 'gorev_adi', '') in (gorev.ad, gorev.base_name):
+                        role = self._rol_adi(gorev)
+                        break
+                if role:
+                    result.setdefault(int(atama.gun), set()).add(role)
+            return result
+
+        manual_role_days = {pid: _manual_role_days(pid) for pid in pids}
+
+        def _role_allowed(pid, role, gun):
+            p = self.personeller[pid]
+            role = _normalize_role(role)
+            yetkili = {
+                _normalize_role(value)
+                for value in (getattr(p, 'yetkili_gorevler', set()) or set())
+                if _normalize_role(value)
+            }
+            if yetkili and role not in yetkili:
+                return False
+
+            if role in havuz and pid not in havuz[role]:
+                return False
+
+            restriction = kisitli_map.get(pid, {})
+            main_role = _normalize_role(getattr(p, 'kisitli_gorev', '') or restriction.get('main'))
+            overflow_role = _normalize_role(getattr(p, 'tasma_gorevi', '') or restriction.get('overflow'))
+            exceptions = exception_roles.get((pid, gun), set())
+            if main_role and role not in {main_role, overflow_role} and role not in exceptions:
+                return False
+
+            if (
+                role in self.exclusive_roller
+                and not yetkili
+                and role != main_role
+                and role != overflow_role
+                and role not in havuz
+            ):
+                return False
+            return True
+
+        def _eligible_days(pid, role, tip):
+            manual_days = manual_role_days.get(pid, {})
+            eligible = []
+            for gun, gun_tip in self.gun_tipleri.items():
+                if gun_tip != tip:
+                    continue
+                if role in manual_days.get(gun, set()):
+                    eligible.append(gun)
+                    continue
+                p = self.personeller[pid]
+                if gun not in p.musait_gunler:
+                    continue
+                if _role_allowed(pid, role, gun):
+                    eligible.append(gun)
+            return eligible
+
+        restrictions_present = bool(
+            havuz
+            or self.exclusive_roller
+            or manuel_kenarlar
+            or exception_roles
+            or kisitli_map
+            or any(
+                getattr(p, 'yetkili_gorevler', None)
+                or getattr(p, 'kisitli_gorev', None)
+                or getattr(p, 'tasma_gorevi', None)
+                for p in self.personel_listesi
+            )
+        )
+        if not restrictions_present:
+            return
 
         for tip in GUN_TIPLERI:
             tipteki_gun = self.tip_sayilari.get(tip, 0)
@@ -336,9 +458,16 @@ class HedefHesaplayici:
 
             x = {}
             for pid in pids:
-                uygun = _uygun_roller(pid)
+                uygun = {
+                    role for role in tum_roller
+                    if _eligible_days(pid, role, tip)
+                }
+                # A manually placed role is kept as an explicit edge. The
+                # day-level model still decides whether it can be used.
+                uygun |= manuel_kenarlar.get(pid, set()) & set(tum_roller)
                 for rol in uygun:
-                    x[pid, rol] = model.NewIntVar(0, tipteki_gun, f'x_{pid}_{tip}_{rol}')
+                    upper = max(1, min(tipteki_gun, len(_eligible_days(pid, rol, tip))))
+                    x[pid, rol] = model.NewIntVar(0, upper, f'x_{pid}_{tip}_{rol}')
                 # Kişinin bu tipteki yükü yapabildiği rollere dağılmalı.
                 # Uygun rolü yoksa toplam 0 → h[pid,tip] == 0 zorlanır.
                 model.Add(h[pid, tip] == sum(x[pid, rol] for rol in uygun))
@@ -389,23 +518,141 @@ class HedefHesaplayici:
                     p.musait_gunler.add(g)
 
     def _birlikte_ortak_musait_tipler(self, grup_ids: List) -> Dict[str, int]:
-        """Birlikte grubundaki kişilerin ortak müsait gün tiplerini hesapla"""
-        ortak_gunler = None
-        for pid in grup_ids:
-            p = self.personeller.get(pid)
-            if p:
-                personel_gunleri = set(p.musait_gunler)
-                ortak_gunler = (
-                    personel_gunleri
-                    if ortak_gunler is None
-                    else ortak_gunler & personel_gunleri
-                )
+        """Grubun aynı ailede gerçekten eşleşebildiği ortak gün tiplerini hesapla.
 
+        Sadece takvim kesişimini saymak, görev yetkisi veya tek ailedeki fiziksel
+        slot sayısı yetersiz olduğu halde birlikte kapasite varmış gibi görünür.
+        Her gün için grup üyelerini aynı görev ailesindeki farklı slotlara
+        eşleyen küçük bir bipartite matching uygulanır.
+        """
         ortak = {t: 0 for t in GUN_TIPLERI}
-        for gun in ortak_gunler or set():
-            tip = self.gun_tipleri.get(gun)
-            if tip in ortak:
-                ortak[tip] += 1
+        valid_ids = [pid for pid in grup_ids if pid in self.personeller]
+        if len(valid_ids) < 2:
+            return ortak
+
+        havuz = self._havuz_coz()
+        exclusive_roller = set(self.exclusive_roller)
+        manual_override_slots = set()
+        for atama in self.manuel_atamalar:
+            if not getattr(atama, 'mazeret_onayli', False):
+                continue
+            pid = find_matching_id(atama.personel_id, self.personeller.keys())
+            if pid is not None:
+                manual_override_slots.add((pid, int(atama.gun), int(atama.slot_idx)))
+
+        def normalize_role(value):
+            raw = str(value or '').strip()
+            if not raw:
+                return ''
+            for gorev in self.gorevler:
+                if raw in (gorev.ad, gorev.base_name, self._rol_adi(gorev)):
+                    return self._rol_adi(gorev)
+            return raw
+
+        kisitli_map = {}
+        for raw_pid, raw_kisit in (self.gorev_kisitlamalari or {}).items():
+            pid = find_matching_id(raw_pid, self.personeller.keys())
+            if pid is None:
+                continue
+            if isinstance(raw_kisit, dict):
+                ana = raw_kisit.get('gorevAdi')
+                tasma = raw_kisit.get('tasmaGorevi')
+            else:
+                ana, tasma = raw_kisit, None
+            kisitli_map[pid] = (normalize_role(ana), normalize_role(tasma))
+
+        exception_roles = {}
+        for raw in self.kisitlama_istisnalari:
+            if not isinstance(raw, dict):
+                continue
+            pid = find_matching_id(
+                raw.get('personel_id', raw.get('personelId')),
+                self.personeller.keys(),
+            )
+            try:
+                gun = int(raw.get('gun', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            role = normalize_role(
+                raw.get('istisna_gorev')
+                or raw.get('istisnaGorev')
+                or raw.get('gorevAdi')
+            )
+            if pid is not None and role and gun > 0:
+                exception_roles.setdefault((pid, gun), set()).add(role)
+
+        def role_allowed(pid, role, gun):
+            p = self.personeller[pid]
+            role = normalize_role(role)
+            yetkili = {
+                normalize_role(value)
+                for value in (getattr(p, 'yetkili_gorevler', set()) or set())
+                if normalize_role(value)
+            }
+            if yetkili and role not in yetkili:
+                return False
+            allowed_ids = havuz.get(role)
+            if allowed_ids is not None and pid not in allowed_ids:
+                return False
+
+            ana, tasma = kisitli_map.get(pid, ('', ''))
+            ana = normalize_role(getattr(p, 'kisitli_gorev', '') or ana)
+            tasma = normalize_role(getattr(p, 'tasma_gorevi', '') or tasma)
+            if ana and role not in {ana, tasma} and role not in exception_roles.get((pid, gun), set()):
+                return False
+
+            if role in exclusive_roller and not yetkili and role not in {ana, tasma}:
+                if allowed_ids is None or pid not in allowed_ids:
+                    return False
+            return True
+
+        aile_slotlari = {}
+        for slot_idx, gorev in enumerate(self.gorevler):
+            aile_slotlari.setdefault(gorev_aile_anahtari(gorev), []).append(slot_idx)
+
+        for gun, tip in self.gun_tipleri.items():
+            if (
+                tip not in ortak
+                or any(gun not in self.personeller[pid].musait_gunler for pid in valid_ids)
+                or any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids)
+            ):
+                continue
+
+            for slot_list in aile_slotlari.values():
+                if len(slot_list) < len(valid_ids):
+                    continue
+                adaylar = {
+                    pid: [
+                        slot_idx for slot_idx in slot_list
+                        if (
+                            (
+                                gun not in self.personeller[pid].mazeret_gunleri
+                                or (pid, gun, slot_idx) in manual_override_slots
+                            )
+                            and role_allowed(pid, self._rol_adi(self.gorevler[slot_idx]), gun)
+                        )
+                    ]
+                    for pid in valid_ids
+                }
+                if any(not slots for slots in adaylar.values()):
+                    continue
+
+                eslesme = {}
+
+                def eslestir(pid, ziyaret_edilen):
+                    for slot_idx in adaylar[pid]:
+                        if slot_idx in ziyaret_edilen:
+                            continue
+                        ziyaret_edilen.add(slot_idx)
+                        onceki_pid = eslesme.get(slot_idx)
+                        if onceki_pid is None or eslestir(onceki_pid, ziyaret_edilen):
+                            eslesme[slot_idx] = pid
+                            return True
+                    return False
+
+                if all(eslestir(pid, set()) for pid in valid_ids):
+                    ortak[tip] += 1
+                    break
         return ortak
 
     @staticmethod
@@ -1075,6 +1322,44 @@ class HedefHesaplayici:
                     ceza = muaf_fazla * 200_000
                     penalties.append(ceza)
                     oncelikli_penalties.append(ceza)
+
+        # Kişi iki veya daha fazla nöbet alıyorsa ve her iki gün sınıfında
+        # da uygun gün bulunuyorsa WE/WD'nin tamamen tek tarafa yığılmasını
+        # engelle. Bu kural soft'tur. Mazeret, görev havuzu, manuel atama veya
+        # kilitli hedef nedeniyle fiziksel olarak mümkün değilse model yine
+        # çözüm üretir ve istatistikteki diğer adalet cezaları belirleyici
+        # olur. Kilitli hedefler kullanıcı kararı olduğu için bu dengeden
+        # etkilenmez.
+        for p in self.personel_listesi:
+            pid = p.id
+            if pid in kilitli_ids or bool(getattr(p, 'esitlemeden_muaf', False)):
+                continue
+            if personel_sinirlar[pid]['uygulanan_ust_sinir'] < 2:
+                continue
+            we_kapasite = sum(p.musait_tipler.get(tip, 0) for tip in we_tipleri)
+            wd_kapasite = sum(p.musait_tipler.get(tip, 0) for tip in wd_tipleri)
+            if we_kapasite <= 0 or wd_kapasite <= 0:
+                continue
+
+            iki_ve_uzeri = model.NewBoolVar(f'adalet_iki_ve_uzeri_{pid}')
+            model.Add(t[pid] >= 2).OnlyEnforceIf(iki_ve_uzeri)
+            model.Add(t[pid] <= 1).OnlyEnforceIf(iki_ve_uzeri.Not())
+
+            we_var = model.NewBoolVar(f'adalet_we_var_{pid}')
+            wd_var = model.NewBoolVar(f'adalet_wd_var_{pid}')
+            model.Add(total_h_we[pid] >= 1).OnlyEnforceIf(we_var)
+            model.Add(total_h_we[pid] == 0).OnlyEnforceIf(we_var.Not())
+            model.Add(total_h_wd[pid] >= 1).OnlyEnforceIf(wd_var)
+            model.Add(total_h_wd[pid] == 0).OnlyEnforceIf(wd_var.Not())
+
+            we_eksik = model.NewBoolVar(f'adalet_we_eksik_{pid}')
+            wd_eksik = model.NewBoolVar(f'adalet_wd_eksik_{pid}')
+            model.AddBoolAnd([iki_ve_uzeri, we_var.Not()]).OnlyEnforceIf(we_eksik)
+            model.AddBoolOr([iki_ve_uzeri.Not(), we_var]).OnlyEnforceIf(we_eksik.Not())
+            model.AddBoolAnd([iki_ve_uzeri, wd_var.Not()]).OnlyEnforceIf(wd_eksik)
+            model.AddBoolOr([iki_ve_uzeri.Not(), wd_var]).OnlyEnforceIf(wd_eksik.Not())
+            penalties.append(we_eksik * 1500)
+            penalties.append(wd_eksik * 1500)
 
         for grup_idx, (grup, grup_ids) in enumerate(sorted(tarihsel_gruplar.items())):
             if len(grup_ids) < 2:

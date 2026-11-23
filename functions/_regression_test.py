@@ -26,7 +26,7 @@ from parsers import (
 )
 from planlayici import (
     frontend_kilitli_hedefleri_topla, plan_kontrati_hash_yenile, plan_girdi_hash,
-    _hedef_hizli_on_kontrolu,
+    _hedef_hizli_on_kontrolu, plan_uygulama_override_from_data,
 )
 from main import _gorev_talep_raporu
 from main import _gun_tipleri_kapsam_hatasi
@@ -348,6 +348,23 @@ def test_preview_and_final_plan_input_hash_ignores_generated_targets():
     assert plan_girdi_hash(payload) == plan_girdi_hash(degisen)
     degisen["manuelAtamalar"] = [{"personelId": 1, "gun": 1, "slotIdx": 0}]
     assert plan_girdi_hash(payload) != plan_girdi_hash(degisen)
+    # Kesin adil dagitim modu plan girdisinin parcasidir. Mod degisince eski
+    # hedef/plani sessizce yeniden kullanmak bayatlik kontrolunu deler.
+    adil = deepcopy(payload)
+    adil["adilDagitim"] = True
+    assert plan_girdi_hash(payload) != plan_girdi_hash(adil)
+
+
+def test_adil_dagitim_strict_override_is_explicit():
+    strict = plan_uygulama_override_from_data({"adilDagitim": True})
+    assert strict["toplam_hard"] is True
+    assert strict["gun_tipi_toleransi"] == 0
+    assert strict["gorev_kota_toleransi"] == 0
+    assert plan_uygulama_override_from_data({"adilDagitim": False}) == {}
+    assert plan_uygulama_override_from_data({
+        "adilDagitim": True,
+        "tamirPolitikasi": {"mod": "tamir", "otomatikGevsetme": True},
+    }) == {}
 
 
 def test_hedef_hizli_on_kontrol_cuma_mazeretini_solverdan_once_yakalar():
@@ -1210,6 +1227,51 @@ def test_target_day_model_enforces_spacing_and_together_intersection():
     assert ortak_hedefler[1] <= 1, ortak_hedefler
 
 
+def test_target_fairness_keeps_weekday_and_weekend_mix_when_available():
+    """Two-or-more targets use both WD and WE when both are available."""
+    sonuc = HedefHesaplayici(
+        gun_sayisi=4,
+        gun_tipleri={1: "hici", 2: "hici", 3: "cum", 4: "cum"},
+        personeller=[SolverPersonel(id=1, ad="A"), SolverPersonel(id=2, ad="B")],
+        gorevler=[SolverGorev(id=1, ad="Acil", slot_idx=0, base_name="Acil")],
+        ara_gun=0,
+    ).hesapla()
+    assert sonuc.basarili is True, sonuc.mesaj
+    hedefler = {h["id"]: h for h in sonuc.hedefler}
+    for hedef in hedefler.values():
+        assert hedef["hedef_toplam"] >= 2, hedefler
+        assert hedef["hedef_we"] >= 1, hedefler
+        assert hedef["hedef_wd"] >= 1, hedefler
+
+
+def test_target_transport_honors_person_role_restrictions_without_pool():
+    """Target transport must reject role demand the final model cannot place.
+
+    Two staff can work only role A, while the only unrestricted staff member
+    is unavailable on the third day. Role B therefore has three required
+    slots but only two feasible person-days. The old target model skipped
+    transport when no explicit pool was present and could still emit six
+    person-day targets.
+    """
+    sonuc = HedefHesaplayici(
+        gun_sayisi=3,
+        gun_tipleri={1: "hici", 2: "hici", 3: "hici"},
+        personeller=[
+            SolverPersonel(id=1, ad="A1", kisitli_gorev="A"),
+            SolverPersonel(id=2, ad="A2", yetkili_gorevler={"A"}),
+            SolverPersonel(id=3, ad="B", mazeret_gunleri={3}),
+        ],
+        gorevler=[
+            SolverGorev(id=1, ad="A", slot_idx=0, base_name="A"),
+            SolverGorev(id=2, ad="B", slot_idx=1, base_name="B"),
+        ],
+        ara_gun=0,
+    ).hesapla()
+
+    assert sonuc.basarili is False
+    assert "Plan" in sonuc.mesaj or "hedef" in sonuc.mesaj.lower()
+
+
 def test_together_capacity_uses_real_date_intersection():
     hesaplayici = HedefHesaplayici(
         gun_sayisi=3,
@@ -1218,12 +1280,24 @@ def test_together_capacity_uses_real_date_intersection():
             SolverPersonel(id=1, ad="A", mazeret_gunleri={3}),
             SolverPersonel(id=2, ad="B", mazeret_gunleri={1}),
         ],
-        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0, base_name="A")],
+        gorevler=[
+            SolverGorev(id=1, ad="A #1", slot_idx=0, base_name="A"),
+            SolverGorev(id=2, ad="A #2", slot_idx=1, base_name="A"),
+        ],
         ara_gun=0,
     )
     assert hesaplayici.personeller[1].musait_tipler["cum"] == 2
     assert hesaplayici.personeller[2].musait_tipler["cum"] == 2
     assert hesaplayici._birlikte_ortak_musait_tipler([1, 2])["cum"] == 1
+
+    tek_slot = HedefHesaplayici(
+        gun_sayisi=3,
+        gun_tipleri={1: "cum", 2: "cum", 3: "cum"},
+        personeller=[SolverPersonel(id=1, ad="A"), SolverPersonel(id=2, ad="B")],
+        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0, base_name="A")],
+        ara_gun=0,
+    )
+    assert tek_slot._birlikte_ortak_musait_tipler([1, 2])["cum"] == 0
 
 
 def _takas_solver(personeller, gorevler=None, ara_gun=2, gun_sayisi=3, kurum_profili="genel"):
@@ -1500,6 +1574,41 @@ def test_together_is_hard_and_manual_ara_gun_is_not_implicit():
     conflict_codes = {c["code"] for c in manuel_solver._manual_hard_conflict_diagnostics()}
     assert "ARA_GUN_IHLALI" in conflict_codes
     assert manuel_solver.aragun_istisna_set == set()
+
+
+def test_together_soft_target_requires_a_slot_for_every_group_member():
+    """Üçlü grubun iki fiziksel aile slotu varsa birlikte hedefi sıfırdır."""
+    personeller = [
+        SolverPersonel(id=1, ad="A"),
+        SolverPersonel(id=2, ad="B"),
+        SolverPersonel(id=3, ad="C"),
+    ]
+    gorevler = [
+        SolverGorev(id=1, ad="Ameliyathane #1", slot_idx=0, base_name="Ameliyathane"),
+        SolverGorev(id=2, ad="Mavi Kod #1", slot_idx=1, base_name="Mavi Kod"),
+    ]
+    hedefler = {
+        pid: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}}
+        for pid in (1, 2, 3)
+    }
+    solver = NobetSolver(
+        gun_sayisi=1,
+        gun_tipleri={1: "hici"},
+        personeller=personeller,
+        gorevler=gorevler,
+        kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2, 3], politika="soft")],
+        hedefler=hedefler,
+        ara_gun=0,
+        max_sure_saniye=2,
+    )
+    assert solver._birlikte_tercih_hedefi([1, 2, 3]) == 0
+
+    # Rapor da iki üyeyi üçlü grubun tamamı gibi göstermemeli.
+    rapor = solver._hesapla_birlikte_grup_istatistikleri([
+        {"gun": 1, "slot_idx": 0, "personel_id": 1, "gorev_base": "Ameliyathane"},
+        {"gun": 1, "slot_idx": 1, "personel_id": 2, "gorev_base": "Mavi Kod"},
+    ])
+    assert rapor[0]["uyumlu_gun_sayisi"] == 0
 
 
 def test_manuel_aragun_tanisi_istisnali_zincirde_tum_ciftleri_kontrol_eder():

@@ -281,7 +281,12 @@ class NobetSolver:
             p.musait_tipler = {t: 0 for t in GUN_TIPLERI}
             p.musait_gunler = set()
             for g, tip in gun_tipleri.items():
-                if g not in p.mazeret_gunleri:
+                # Onayli manuel mazeret atamasi, hedef ve birlikte ortak
+                # kapasite hesabinda o kisi-gunu kullanilabilir yapar.
+                if (
+                    g not in p.mazeret_gunleri
+                    or (p.id, g) in self.manual_mazeret_override_days
+                ):
                     p.musait_tipler[tip] += 1
                     p.musait_gunler.add(g)
 
@@ -382,6 +387,60 @@ class NobetSolver:
                 valid_ids.append(matched_id)
         return valid_ids
 
+    def _birlikte_uygun_gunleri(self, valid_ids: List[int]) -> Set[int]:
+        """Tüm grup üyelerinin aynı ailede atanabildiği gerçek günleri döndürür.
+
+        Sadece ortak müsaitlik günlerini saymak, görev yetkisi, havuz, exclusive
+        rol ve aynı ailedeki fiziksel slot sayısı kısıtlarını gözden kaçırır.
+        Gün hedefi ve birlikte raporu için her üyeyi ayrı bir fiziksel slota
+        eşleyen küçük bir bipartite matching kullanılır.
+        """
+        if len(valid_ids) < 2:
+            return set()
+
+        exclusive_roles = self._exclusive_roles_without_pool()
+        birlikte_uye_ids = set(valid_ids)
+        uygun_gunler: Set[int] = set()
+
+        for gun in range(1, self.gun_sayisi + 1):
+            if any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids):
+                continue
+
+            for slot_list in self.birlikte_family_slots.values():
+                if len(slot_list) < len(valid_ids):
+                    continue
+
+                aday_slotlar = {
+                    pid: [
+                        slot_idx for slot_idx in slot_list
+                        if self._person_can_take_slot_on_day(
+                            pid, slot_idx, gun, exclusive_roles, birlikte_uye_ids
+                        )
+                    ]
+                    for pid in valid_ids
+                }
+                if any(not slots for slots in aday_slotlar.values()):
+                    continue
+
+                eslesme = {}
+
+                def eslestir(pid, ziyaret_edilen):
+                    for slot_idx in aday_slotlar[pid]:
+                        if slot_idx in ziyaret_edilen:
+                            continue
+                        ziyaret_edilen.add(slot_idx)
+                        onceki_pid = eslesme.get(slot_idx)
+                        if onceki_pid is None or eslestir(onceki_pid, ziyaret_edilen):
+                            eslesme[slot_idx] = pid
+                            return True
+                    return False
+
+                if all(eslestir(pid, set()) for pid in valid_ids):
+                    uygun_gunler.add(gun)
+                    break
+
+        return uygun_gunler
+
     def _birlikte_tercih_hedefi(self, valid_ids: List[int]) -> int:
         if len(valid_ids) < 2:
             return 0
@@ -396,7 +455,15 @@ class NobetSolver:
 
         min_hedef = min(hedef_toplamlar)
         # Mümkün olduğunca beraber: ayrı binaya giden 1 nöbet hariç geri kalanı birlikte
-        heuristik_hedef = max(1, min_hedef - 1)
+        ortak_gunler = self._birlikte_uygun_gunleri(valid_ids)
+        if not ortak_gunler:
+            return 0
+        ortak_kapasite = min(
+            self._max_assignable_with_ara_gun(sorted(ortak_gunler), personel_id=pid)
+            for pid in valid_ids
+        )
+        if ortak_kapasite <= 0:
+            return 0
 
         plan_hedef = 0
         planlanan_gunler_map = self._planlanan_gunler_map() if self._gun_iskeleti_aktif_mi() else {}
@@ -410,7 +477,7 @@ class NobetSolver:
             if ortak_planlar:
                 plan_hedef = min(ortak_planlar)
 
-        return min(min_hedef, max(heuristik_hedef, plan_hedef))
+        return min(min_hedef, ortak_kapasite, plan_hedef or ortak_kapasite)
 
     def _planlanan_rol_gunleri_map(self) -> Dict[int, Dict[int, str]]:
         """Plan kontratından kişi-gün-rol mapping'ini al."""
@@ -581,6 +648,8 @@ class NobetSolver:
             uyumlu_gunler = []
             gun_detaylari = []
             for g in range(1, self.gun_sayisi + 1):
+                if any((pid, g) in self.birlikte_istisna_set for pid in valid_ids):
+                    continue
                 gun_atamalari = daily_assignments.get(g, {})
                 entries = []
                 for pid in valid_ids:
@@ -600,7 +669,11 @@ class NobetSolver:
                 for entry in entries:
                     family_groups.setdefault(entry['family'], []).append(entry)
 
-                matched_family = next((family for family, members in family_groups.items() if len(members) >= 2), None)
+                matched_family = next(
+                    (family for family, members in family_groups.items()
+                     if len(members) == len(valid_ids)),
+                    None,
+                )
                 if matched_family is None:
                     continue
 
@@ -1985,10 +2058,7 @@ class NobetSolver:
                 valid_ids = self._birlikte_gecerli_ids(kural)
                 if len(valid_ids) < 2:
                     continue
-                ortak_gunler = None
-                for pid in valid_ids:
-                    musait = set(self.personeller[pid].musait_gunler)
-                    ortak_gunler = musait if ortak_gunler is None else (ortak_gunler & musait)
+                ortak_gunler = self._birlikte_uygun_gunleri(valid_ids)
                 hedef = self._birlikte_tercih_hedefi(valid_ids)
                 if hedef > 0 and ortak_gunler is not None and len(ortak_gunler) < hedef:
                     dusuk_ortaklik.append({
@@ -2704,6 +2774,51 @@ class NobetSolver:
                 
                 if len(valid_ids) >= 2:
                     birlikte_tercih_hedefi = self._birlikte_tercih_hedefi(valid_ids)
+                    grup_aile_uyumlari = []
+                    for g in range(1, self.gun_sayisi + 1):
+                        if any((pid, g) in self.birlikte_istisna_set for pid in valid_ids):
+                            continue
+                        uye_atamalari = [kisi_gun_atama[pid, g] for pid in valid_ids]
+                        grup_gun = model.NewBoolVar(
+                            f'birlikte_grup_gun_{kural.kisiler[0]}_{g}'
+                        )
+                        for uye_atama in uye_atamalari:
+                            model.Add(grup_gun <= uye_atama)
+                        model.Add(
+                            grup_gun >= sum(uye_atamalari) - (len(valid_ids) - 1)
+                        )
+                        aile_uyumlari = []
+                        for family_idx, slot_list in enumerate(self.birlikte_family_slots.values()):
+                            aile_atama = sum(
+                                x[pid, g, s]
+                                for pid in valid_ids
+                                for s in slot_list
+                            )
+                            aile_uyum = model.NewBoolVar(
+                                f'birlikte_grup_aile_{kural.kisiler[0]}_{g}_{family_idx}'
+                            )
+                            model.Add(aile_atama == len(valid_ids)).OnlyEnforceIf(aile_uyum)
+                            model.Add(aile_atama <= len(valid_ids) - 1).OnlyEnforceIf(aile_uyum.Not())
+                            model.Add(aile_uyum <= grup_gun)
+                            aile_uyumlari.append(aile_uyum)
+                        if aile_uyumlari:
+                            model.Add(sum(aile_uyumlari) <= 1)
+                            uyumsuz = model.NewBoolVar(
+                                f'birlikte_grup_uyumsuz_{kural.kisileri[0]}_{g}'
+                            )
+                            model.Add(uyumsuz + sum(aile_uyumlari) == grup_gun)
+                            penalties.append(uyumsuz * WEIGHT_BIRLIKTE_AILE)
+                            grup_aile_uyumlari.extend(aile_uyumlari)
+
+                    if birlikte_tercih_hedefi > 0 and grup_aile_uyumlari:
+                        grup_eksik = model.NewIntVar(
+                            0, birlikte_tercih_hedefi,
+                            f'birlikte_grup_hedef_eksik_{kural.kisileri[0]}'
+                        )
+                        model.Add(
+                            grup_eksik >= birlikte_tercih_hedefi - sum(grup_aile_uyumlari)
+                        )
+                        oncelikli_penalties.append(grup_eksik * WEIGHT_BIRLIKTE_HEDEF)
                     # SOFT: Birlikte çalışma tercihi - all-pairs karşılaştırma
                     for i in range(len(valid_ids)):
                         for j in range(i + 1, len(valid_ids)):

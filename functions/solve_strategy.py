@@ -134,6 +134,16 @@ def solve_with_diagnostics(
         otomatik_gevsetme_degeri is False
         or str(otomatik_gevsetme_degeri).strip().lower() in {"false", "0", "hayir", "hayır"}
     )
+    adil_dagitim = (
+        data_dict.get("adilDagitim") is True
+        or str(data_dict.get("adilDagitim", "")).strip().lower()
+        in {"true", "1", "evet"}
+    )
+    otomatik_gevsetme_acik = (
+        otomatik_gevsetme_degeri is True
+        or str(otomatik_gevsetme_degeri).strip().lower()
+        in {"true", "1", "evet"}
+    )
     kurum_profili = parse_kurum_profili(data_dict.get("kurumProfili"))
     # Max ara gün (112): iki nöbet arası üst sınır. 112'de default 5, frontend
     # override edebilir; genel profilde tamamen kapalı (0).
@@ -145,7 +155,11 @@ def solve_with_diagnostics(
         max_ara_gun = max_ara_gun if max_ara_gun > 0 else 5
     else:
         max_ara_gun = 0
-    explicit_strict = tamir_modu == "strict" or otomatik_gevsetme_kapali
+    explicit_strict = (
+        tamir_modu == "strict"
+        or otomatik_gevsetme_kapali
+        or (adil_dagitim and not otomatik_gevsetme_acik)
+    )
     kilitli_hedefler_var = bool(data_dict.get("kilitliHedefler"))
     plan_gevsetme_izinli = not explicit_strict and not kilitli_hedefler_var
     ara_gun_otomatik_izinli = (

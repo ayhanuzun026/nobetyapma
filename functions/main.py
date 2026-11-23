@@ -27,6 +27,7 @@ from planlayici import (
     frontend_kilitli_hedefleri_topla,
     kilitli_hucre_atamalari,
     ortak_plan_uret,
+    plan_uygulama_override_from_data,
     plan_hash_bayat_mi,
     plan_girdi_hash,
     gorev_talep_raporu as ortak_gorev_talep_raporu,
@@ -325,6 +326,7 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             personeller, data.get("gorevKotaOverrides")
         )
         kurum_profili = parse_kurum_profili(data.get("kurumProfili"))
+        uygulama_override = plan_uygulama_override_from_data(data)
         planlama = ortak_plan_uret(
             gun_sayisi=gun_sayisi,
             gun_tipleri=gun_tipleri,
@@ -346,6 +348,7 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             kurum_profili=kurum_profili,
             resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
             gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+            uygulama_override=uygulama_override,
         )
         hedefler = planlama.get("hedefler_map", {})
         plan_kontrati = planlama.get("plan_kontrati")
@@ -590,6 +593,7 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
                 kurum_profili=kurum_profili,
                 resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
                 gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+                uygulama_override=plan_uygulama_override_from_data(data),
             )
         plan_kontrati = planlama.get("plan_kontrati")
         hedefler = planlama.get("hedefler_map") or {}
@@ -845,6 +849,7 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
             kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
             resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
             gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+            uygulama_override=plan_uygulama_override_from_data(data),
         )
         sonuc = planlama.get("hedef_sonuc")
         plan_kontrati = planlama.get("plan_kontrati")
@@ -1055,6 +1060,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                     kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
                     resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
                     gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+                    uygulama_override=plan_uygulama_override_from_data(data),
                 )
             except Exception as hedef_err:
                 logger.exception("Ortak planlama basarisiz: %s", hedef_err)
@@ -1136,6 +1142,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 kurum_profili=parse_kurum_profili(data.get("kurumProfili")),
                 resmi_tatil_gunleri={_safe_int(t.get("gun", 0), 0) for t in (resmi_tatiller or [])},
                 gorev_kapasite_ayarlari=data.get("gorevKapasiteAyar"),
+                uygulama_override=plan_uygulama_override_from_data(data),
             )
 
         plan_solver_dict = (

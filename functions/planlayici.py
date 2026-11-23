@@ -444,6 +444,13 @@ def plan_girdi_hash(data: Dict) -> str:
         # sessizce kullanılmaya devam eder.
         'gorev_kapasite_ayarlari': data.get('gorevKapasiteAyar') or {},
         'tamir_politikasi': data.get('tamirPolitikasi') or {},
+        # Kesin adil dagitim modu hedef/plan akisinin bir parcasidir.
+        # Bu alan hash'e girmezse kullanici strict modu acip kapattiginda
+        # eski plan sessizce gecerli kalabilir.
+        'adil_dagitim': (
+            data.get('adilDagitim') is True
+            or str(data.get('adilDagitim', '')).strip().lower() in {'true', '1', 'evet'}
+        ),
         'resmi_tatiller': data.get('resmiTatiller') or [],
         'gecmis_politikasi': data.get('gecmisDonemPolitikasi'),
         'yeniden_cozum_kilitleri': data.get('kilitler') or [],
@@ -473,6 +480,43 @@ DEFAULT_PLAN_UYGULAMA = {
     "gun_iskeleti_hard": False,
     "gun_iskeleti_sadakat_agirligi": 4000,
 }
+
+
+def plan_uygulama_override_from_data(data: Optional[Dict]) -> Dict:
+    """Frontend tamir politikasını plan kontratının hard/soft ayarına taşır.
+
+    Strict modda hedef tablosu ile final çizelgesi arasında sessizce tolerans
+    açılmaz. Boş görev veya hedef sapması varsa sonuç kısmi/başarısız olarak
+    raporlanır ve kullanıcı hangi kısıtın gevşetileceğine karar verir.
+    """
+    if not isinstance(data, dict):
+        return {}
+    adil_dagitim = (
+        data.get("adilDagitim") is True
+        or str(data.get("adilDagitim", "")).strip().lower() in {"true", "1", "evet"}
+    )
+    if not adil_dagitim:
+        return {}
+    raw = data.get("tamirPolitikasi", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    mod = str(raw.get("mod", "")).strip().lower()
+    otomatik = raw.get("otomatikGevsetme", None)
+    otomatik_acik = otomatik is True or str(otomatik).strip().lower() in {
+        "true", "1", "evet"
+    }
+    # Kesin adil dağıtım açıkken varsayılan davranış hard sözleşmedir. Yalnız
+    # kullanıcı tamir modunu ve otomatik gevşetmeyi açıkça seçerse eski tolerans
+    # akışına izin verilir.
+    if mod != "strict" and otomatik_acik:
+        return {}
+    return {
+        "toplam_hard": True,
+        "gun_tipi_toleransi": 0,
+        "gorev_kota_toleransi": 0,
+        "gun_iskeleti_toleransi": 1,
+        "gun_iskeleti_hard": False,
+    }
 
 
 def _normalize_tip_hedefleri(raw: Optional[Dict]) -> Dict[str, int]:
