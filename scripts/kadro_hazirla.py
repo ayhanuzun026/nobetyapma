@@ -254,6 +254,7 @@ def main():
         "meta": {
             "kaynak": os.path.basename(args.dosya),
             "kayit_sayisi": len(kayitlar),
+            "atlanan_sayisi": len(atlanan),
             # TUZ'un kendisi ASLA yazılmaz; yalnız doğrulama için parmak izi
             "tuz_parmak_izi": kp.tel_hash("tuz-kontrol")[:12],
         },

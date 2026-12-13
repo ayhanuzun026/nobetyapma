@@ -1412,8 +1412,12 @@ def _istemci_ip(req) -> str:
     return req.remote_addr or ""
 
 
-def _portal_ayarlari_kontrol():
-    """KADRO_TUZ tanımlı değilse 503 döndürür, aksi halde None."""
+def _portal_ayarlari_kontrol(req):
+    """İstek yöntemini ve portal yapılandırmasını Firestore erişiminden önce doğrular."""
+    if req.method != 'POST':
+        response = _json_response({"error": "Yalnızca POST istekleri kabul edilir."}, status=405)
+        response.headers['Allow'] = 'POST, OPTIONS'
+        return response
     try:
         from kadro_portal import tuz
         tuz()
@@ -1436,14 +1440,16 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
     """
     if req.method == 'OPTIONS':
         return _cors_preflight()
-    ayar_hatasi = _portal_ayarlari_kontrol()
+    ayar_hatasi = _portal_ayarlari_kontrol(req)
     if ayar_hatasi:
         return ayar_hatasi
 
     import kadro_portal as kp
     from datetime import datetime as _dt
 
-    data = req.get_json(silent=True) or {}
+    data = req.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
     ip_h = kp.ip_hash(_istemci_ip(req))
     saatlik = _dt.now(kp.TR_TZ).strftime("%Y%m%d%H")
 
@@ -1492,14 +1498,16 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     """Doğrulanmış personelden mazeret/izin bildirimini kaydeder."""
     if req.method == 'OPTIONS':
         return _cors_preflight()
-    ayar_hatasi = _portal_ayarlari_kontrol()
+    ayar_hatasi = _portal_ayarlari_kontrol(req)
     if ayar_hatasi:
         return ayar_hatasi
 
     import kadro_portal as kp
     from datetime import datetime as _dt
 
-    data = req.get_json(silent=True) or {}
+    data = req.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
     ip_h = kp.ip_hash(_istemci_ip(req))
 
     kadro_doc_id = kp.token_dogrula(data.get("token"))
@@ -1562,11 +1570,11 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
 def kadro_yukle(req: https_fn.Request) -> https_fn.Response:
     """
     Yönetici kadro listesini yükler (yalnız hash'ler — ham TC/telefon gelmez).
-    Beklenen gövde: { kayitlar: [{ ad, sicil, birim, telefonHash, tcSon6Hash }] }
+    İsteğe bağlı tamListe=true ile liste dışındaki aktif kayıtları pasifleştirir.
     """
     if req.method == 'OPTIONS':
         return _cors_preflight()
-    ayar_hatasi = _portal_ayarlari_kontrol()
+    ayar_hatasi = _portal_ayarlari_kontrol(req)
     if ayar_hatasi:
         return ayar_hatasi
     if not _admin_mi(req):
@@ -1576,17 +1584,33 @@ def kadro_yukle(req: https_fn.Request) -> https_fn.Response:
 
     import kadro_portal as kp
 
-    data = req.get_json(silent=True) or {}
+    data = req.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
     kayitlar = data.get("kayitlar")
     if not isinstance(kayitlar, list):
         return _json_response({"error": "kayitlar listesi gönderilmedi."}, status=400)
+    tam_liste = data.get("tamListe", False)
+    if not isinstance(tam_liste, bool):
+        return _json_response({"error": "tamListe yalnızca true veya false olabilir."}, status=400)
+    if tam_liste and "meta" in data:
+        meta = data["meta"]
+        if not isinstance(meta, dict):
+            return _json_response({"error": "meta bir nesne olmalıdır."}, status=400)
+        for alan, beklenen in (("atlanan_sayisi", 0), ("kayit_sayisi", len(kayitlar))):
+            if alan in meta and (type(meta[alan]) is not int or meta[alan] != beklenen):
+                return _json_response({
+                    "error": "Dosyada atlanan satırlar var veya kayıt sayısı uyuşmuyor."
+                }, status=400)
     if len(kayitlar) > MAX_PERSONEL:
         return _json_response({
             "error": f"Tek seferde en fazla {MAX_PERSONEL} kayıt yüklenebilir."
         }, status=400)
 
     try:
-        sonuc = kp.kadro_yaz(kayitlar)
+        sonuc = kp.kadro_yaz(kayitlar, tam_liste=tam_liste)
+    except ValueError as exc:
+        return _json_response({"error": str(exc)}, status=400)
     except Exception as exc:
         return _error_response(exc, "kadro_yukle")
 

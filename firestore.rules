@@ -63,8 +63,13 @@ service cloud.firestore {
     match /mazeret_bildirimleri/{bildirimId} {
       allow read: if isAdmin();
       allow create, delete: if false;
-      allow update: if isAdmin() && request.resource.data.diff(resource.data)
-        .affectedKeys().hasOnly(['durum', 'islemZamani', 'islemYapan']);
+      allow update: if isAdmin()
+        && resource.data.durum == 'bekliyor'
+        && request.resource.data.durum in ['onaylandi', 'reddedildi']
+        && request.resource.data.islemYapan == request.auth.uid
+        && request.resource.data.islemZamani == request.time
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['durum', 'islemZamani', 'islemYapan']);
     }
 
     // Yukarıda açıkça izin verilmeyen her şey: VARSAYILAN REDDET.

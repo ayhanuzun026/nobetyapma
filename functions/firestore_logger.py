@@ -211,15 +211,14 @@ def log_session(
         logs = [str(line)[:_MAX_FRONTEND_LOG_CHARS]
                 for line in (frontend_loglar or [])[:_MAX_FRONTEND_LOGS]]
 
-        girdi_ozet = _build_girdi_ozet(girdi)
-        cikti_ozet = _build_cikti_ozet(cikti, hata)
-
         # PII maskeleme: isimler sözde-adlarla değiştirilir (id/yapı korunur).
         _name_map = _build_pseudonym_map(girdi)
         girdi_red = _redact(girdi, _name_map)
         cikti_red = _redact(cikti, _name_map) if cikti else cikti
         logs_red = [_redact_text(line, _name_map) for line in logs]
         hata_mesaji = _redact_text(str(hata), _name_map)[:300] if hata else None
+        girdi_ozet = _build_girdi_ozet(girdi_red)
+        cikti_ozet = _build_cikti_ozet(cikti_red, hata_mesaji)
         hata_detay = None
         if hata:
             hata_detay = _redact_text(

@@ -9,7 +9,7 @@ from utils import (
     _safe_int, get_days_in_month, gun_adi_bul, gun_tipi_hesapla,
     _extract_mazeret_gunleri, _extract_izin_turleri,
     _resolve_personel_id, _find_duplicate_personel_ids,
-    normalize_id, ids_match, build_personel_lookup,
+    normalize_id, ids_match, build_personel_lookup, GUN_TIPLERI,
 )
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
@@ -318,7 +318,11 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
         # Görev kısıtlaması
         kisitli_gorev = None
         tasma_gorevi = None
+        kisitli_exclusive = False
+        gorev_gun_tipi_dagilimlari = {}
         for k in data.get("gorevKisitlamalari", []):
+            if not isinstance(k, dict):
+                continue
             k_pid = k.get("personelId")
             k_pid_matches = ids_match(k_pid, pid)
             if isinstance(k_pid, str) and k_pid.strip() == p_data.get("ad", ""):
@@ -327,9 +331,18 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
             if k_pid_matches:
                 raw_gorev_adi = k.get("gorevAdi")
                 kisitli_gorev = _normalize_gorev_adi(raw_gorev_adi)
+                kisitli_exclusive = parse_bool(k.get("exclusive"), False)
                 raw_tasma = k.get("tasmaGorevi")
                 if raw_tasma:
                     tasma_gorevi = _normalize_gorev_adi(raw_tasma)
+                raw_dagilim = k.get("gunTipiDagilimi")
+                if isinstance(raw_dagilim, dict) and kisitli_gorev:
+                    dagilim = {
+                        tip: max(0, _safe_int(raw_dagilim.get(tip), 0))
+                        for tip in GUN_TIPLERI
+                    }
+                    if any(dagilim.values()):
+                        gorev_gun_tipi_dagilimlari[kisitli_gorev] = dagilim
                 break
 
         # Gün tipi hedefleri
@@ -363,8 +376,10 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
             izin_turleri=_extract_izin_turleri(p_data),
             kisitli_gorev=kisitli_gorev,
             tasma_gorevi=tasma_gorevi,
+            kisitli_exclusive=kisitli_exclusive,
             hedef_tipler=hedef_tipler,
             gorev_kotalari=gorev_kotalari,
+            gorev_gun_tipi_dagilimlari=gorev_gun_tipi_dagilimlari,
             yillik_gerceklesen=yillik_gerceklesen,
             gecmis_gorevler=gecmis_gorevler,
             **adalet_alanlari,
@@ -426,12 +441,25 @@ def parse_gorev_kisitlamalari(data: Dict, personeller) -> Dict[int, dict]:
     _cache = build_personel_lookup(personeller)
     gorev_kisitlamalari = {}
     for k_data in data.get("gorevKisitlamalari", []):
+        if not isinstance(k_data, dict):
+            continue
         pid = _resolve_personel_id(k_data.get("personelId"), personeller, require_existing=True, _cache=_cache)
         gorev_adi = k_data.get("gorevAdi")
         if pid is not None and gorev_adi:
+            raw_dagilim = k_data.get("gunTipiDagilimi")
+            dagilim = None
+            if isinstance(raw_dagilim, dict):
+                dagilim = {
+                    tip: max(0, _safe_int(raw_dagilim.get(tip), 0))
+                    for tip in GUN_TIPLERI
+                }
+                if not any(dagilim.values()):
+                    dagilim = None
             gorev_kisitlamalari[pid] = {
                 "gorevAdi": gorev_adi,
-                "tasmaGorevi": k_data.get("tasmaGorevi")
+                "tasmaGorevi": k_data.get("tasmaGorevi"),
+                "gunTipiDagilimi": dagilim,
+                "exclusive": parse_bool(k_data.get("exclusive"), False),
             }
     return gorev_kisitlamalari
 

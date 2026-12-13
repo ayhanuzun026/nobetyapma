@@ -3,8 +3,11 @@
 from typing import Dict, List, Set, Tuple, Optional
 from dataclasses import dataclass
 
-from utils import GUN_TIPLERI, canonicalize_role_name, normalize_id
+from utils import GUN_TIPLERI, normalize_id
 from solver_models import SolverPersonel, SolverGorev, SolverKural, SolverAtama
+from solver_models import (
+    gorev_rol_adi, yetkili_roller, kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
+)
 from kapasite import _pencere_kisi_ust_kapasitesi
 
 
@@ -20,8 +23,8 @@ def _role_slots_and_exclusive(gorevler: List[SolverGorev]):
     for idx, g in enumerate(gorevler or []):
         base = g.base_name if getattr(g, 'base_name', None) else g.ad
         role_slots.setdefault(base, []).append(idx)
-        if getattr(g, 'exclusive', False):
-            exclusive_roles.add(base)
+        if g.exclusive or g.kritik:
+            exclusive_roles.add(gorev_rol_adi(base))
     return role_slots, exclusive_roles
 
 
@@ -48,7 +51,7 @@ def _build_kisitlama_istisna_map(kisitlama_istisnalari: List[Dict], personeller:
     ids = {normalize_id(p.id) for p in personeller or []}
     roles = set()
     for g in gorevler or []:
-        roles.add(canonicalize_role_name(g.base_name if getattr(g, 'base_name', None) else g.ad))
+        roles.add(gorev_rol_adi(g.base_name if getattr(g, 'base_name', None) else g.ad))
     m: Dict[Tuple[int, int], Set[str]] = {}
     for raw in kisitlama_istisnalari or []:
         try:
@@ -56,7 +59,7 @@ def _build_kisitlama_istisna_map(kisitlama_istisnalari: List[Dict], personeller:
             gun = int(raw.get('gun', 0) or 0)
             ist = raw.get('istisna_gorev') or raw.get('gorevAdi')
             if ist:
-                ist = canonicalize_role_name(ist)
+                ist = gorev_rol_adi(ist)
             if pid in ids and gun >= 1 and ist in roles:
                 m.setdefault((pid, gun), set()).add(ist)
         except Exception:
@@ -71,6 +74,7 @@ def _person_can_take_role_day(
     exclusive_roles: Set[str],
     gorev_havuzlari: Dict[str, Set[int]],
     kisitlama_istisna_map: Dict[Tuple[int, int], Set[str]],
+    kapali: Set[str],
 ) -> bool:
     if p is None:
         return False
@@ -79,57 +83,31 @@ def _person_can_take_role_day(
     # Final solver'daki yetki filtresi hazırlık kapasitesinde de aynen
     # uygulanmalıdır. Aksi halde hazırlık, görevi yapamayacak kişileri aday
     # sayıp hedefi yüksek üretir ve eksik slot finalde ortaya çıkar.
-    yetkili_roller = {
-        canonicalize_role_name(raw)
-        for raw in (getattr(p, 'yetkili_gorevler', set()) or set())
-        if str(raw).strip()
-    }
-    if yetkili_roller and canonicalize_role_name(role) not in yetkili_roller:
+    yetkiler = yetkili_roller(p)
+    role_key = gorev_rol_adi(role)
+    if yetkiler and role_key not in yetkiler:
         return False
     allowed_exception_roles = kisitlama_istisna_map.get((normalize_id(p.id), gun), set())
-    # H7: kisitli_gorev / tasma_gorevi
-    kisitli_gorev = canonicalize_role_name(getattr(p, 'kisitli_gorev', None))
-    tasma_gorevi = canonicalize_role_name(getattr(p, 'tasma_gorevi', None))
-    role_key = canonicalize_role_name(role)
-    allowed_exception_roles = {
-        canonicalize_role_name(raw) for raw in allowed_exception_roles
-    }
-    if kisitli_gorev and role_key != kisitli_gorev and role_key not in allowed_exception_roles:
-        if not (tasma_gorevi and role_key == tasma_gorevi):
-            return False
-    # H8: exclusive + havuz
-    exclusive_keys = {canonicalize_role_name(raw) for raw in exclusive_roles}
-    if role_key in exclusive_keys and kisitli_gorev != role_key and tasma_gorevi != role_key:
-        hav = gorev_havuzlari.get(role)
-        if hav is None:
-            hav = next(
-                (ids for raw_role, ids in gorev_havuzlari.items()
-                 if canonicalize_role_name(raw_role) == role_key),
-                None,
-            )
-        if hav is None or normalize_id(p.id) not in hav:
-            return False
-    # H10: genel havuz
-    allowed = gorev_havuzlari.get(role)
-    if allowed is None:
-        allowed = next(
-            (ids for raw_role, ids in gorev_havuzlari.items()
-             if canonicalize_role_name(raw_role) == role_key),
-            None,
-        )
+    ana = gorev_rol_adi(p.kisitli_gorev)
+    tasma = gorev_rol_adi(p.tasma_gorevi)
+    if not kisitli_goreve_uygun(role_key, ana, tasma, allowed_exception_roles):
+        return False
+    allowed = gorev_havuzlari.get(role_key)
     if allowed is not None and normalize_id(p.id) not in allowed:
         # Final solverdaki H10 otoriter havuz kuralı istisna ile aşılmaz.
         # İstisna yalnız H7 kısıtlı görevi açar. YEDEK havuz modu zaten
         # kısıtlı personeli parse aşamasında havuza ekler.
         return False
-    return True
+    return exclusive_goreve_uygun(
+        role_key, ana, tasma, kapali, exclusive_roles, yetkiler, allowed is not None
+    )
 
 
-def _any_role_available_on_day(p: SolverPersonel, gun: int, roles: List[str], exclusive_roles: Set[str], gorev_havuzlari: Dict[str, Set[int]], kisitlama_istisna_map, role_full_on_day) -> bool:
+def _any_role_available_on_day(p: SolverPersonel, gun: int, roles: List[str], exclusive_roles: Set[str], gorev_havuzlari: Dict[str, Set[int]], kisitlama_istisna_map, role_full_on_day, kapali: Set[str]) -> bool:
     for role in roles:
         if role_full_on_day(role, gun):
             continue
-        if _person_can_take_role_day(p, role, gun, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map):
+        if _person_can_take_role_day(p, role, gun, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, kapali):
             return True
     return False
 
@@ -154,6 +132,7 @@ def _gun_gorev_eslesmesi(
     gorev_havuzlari: Dict[str, Set[int]],
     kisitlama_istisna_map: Dict[Tuple[int, int], Set[str]],
     manuel_atamalar: List[SolverAtama],
+    kapali: Set[str],
 ) -> Dict:
     """Tek gün için gerçek kişi-görev eşleşme kapasitesini hesaplar.
 
@@ -183,7 +162,7 @@ def _gun_gorev_eslesmesi(
             pid for pid in pidler
             if _person_can_take_role_day(
                 next((p for p in personeller if normalize_id(p.id) == pid), None),
-                role, gun, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map,
+                role, gun, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, kapali,
             )
         ]
 
@@ -245,6 +224,8 @@ def analyze_preflight(
     try:
         role_full_on_day, role_slots = _manual_role_fill_counts(manuel_atamalar, gorevler)
         _, exclusive_roles = _role_slots_and_exclusive(gorevler)
+        kapali = kapali_roller(personeller)
+        gorev_havuzlari = {gorev_rol_adi(rol): ids for rol, ids in gorev_havuzlari.items()}
         kisitlama_istisna_map = _build_kisitlama_istisna_map(kisitlama_istisnalari or [], personeller, gorevler)
         # Ara-gün istisnaları kapasite hesabında da kullanılan aynı DP'ye
         # aktarılır. Eski hazırlık hesabı istisnaları yok sayıp kapasiteyi
@@ -278,7 +259,7 @@ def analyze_preflight(
                 continue
             for g in days or []:
                 g = int(g)
-                if not _any_role_available_on_day(p, g, roles, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, role_full_on_day):
+                if not _any_role_available_on_day(p, g, roles, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, role_full_on_day, kapali):
                     if len(gecersiz) < max_preview:
                         gecersiz.append({'personel_id': pid, 'personel_ad': getattr(p, 'ad', ''), 'gun': g})
                     gecersiz_count += 1
@@ -298,7 +279,7 @@ def analyze_preflight(
             for g in range(1, gun_sayisi + 1):
                 # Slot doluluğuna bakma — üst kapasite tahmininde aday birliğini istiyoruz
                 for p in personeller:
-                    if _person_can_take_role_day(p, role, g, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map):
+                    if _person_can_take_role_day(p, role, g, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, kapali):
                         daily_union[g].add(normalize_id(p.id))
                 if len(daily_union[g]) < len(slots) and len(risk_preview) < max_preview:
                     risk_preview.append({'rol': role, 'gun': g, 'gereken': len(slots), 'aday': len(daily_union[g])})
@@ -336,6 +317,7 @@ def analyze_preflight(
                 gorev_havuzlari=gorev_havuzlari,
                 kisitlama_istisna_map=kisitlama_istisna_map,
                 manuel_atamalar=manuel_atamalar,
+                kapali=kapali,
             )
             gun_kapasite.append(gun_sonuc)
             toplam_gun_talebi += gun_sonuc['talep']
@@ -410,7 +392,7 @@ def analyze_preflight(
                 role = gv.base_name if getattr(gv, 'base_name', None) else gv.ad
                 cands = 0
                 for p in personeller:
-                    if _person_can_take_role_day(p, role, g, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map):
+                    if _person_can_take_role_day(p, role, g, exclusive_roles, gorev_havuzlari, kisitlama_istisna_map, kapali):
                         cands += 1
                         if cands > 0:
                             break

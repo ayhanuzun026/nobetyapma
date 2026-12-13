@@ -182,7 +182,7 @@ test('direct target-model failures stay on the structured diagnosis path', () =>
 });
 
 test('stale solver results cannot be previewed or downloaded', () => {
-  assert.match(html, /function cozumGirdiImzasiOlustur\(\)/);
+  assert.match(html, /function cozumGirdiImzasiOlustur\(personeller = personelListesi\)/);
   assert.match(html, /function cozumGecerliMi\(\)/);
   assert.match(html, /function cozumuGecersizKil\(/);
   assert.match(html, /Çizelge güncel değil\. Listeyi yeniden oluşturun!/);
@@ -247,7 +247,10 @@ test('history confirmation replaces one month idempotently and rejects partial o
   });
   vm.runInContext(functionSource('cizelgeGecmisKayitlariniOlustur'), context);
   vm.runInContext('async ' + functionSource('cizelgeyiGecmiseKaydet'), context);
-  context.kaydetDonem = async () => context.saves.push(JSON.stringify(context.personelListesi));
+  context.kaydetDonem = async (year, month, immediate, pending) => {
+    context.saves.push(JSON.stringify(pending.personeller));
+    return true;
+  };
   await context.cizelgeyiGecmiseKaydet();
   await context.cizelgeyiGecmiseKaydet();
   assert.equal(context.saves.length, 2);

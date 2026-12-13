@@ -15,6 +15,7 @@ from utils import (
 )
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
+    kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
     HedefSonuc, WEIGHT_MESAI_MIN,
 )
 from hedef_teshis import build_hedef_infeasible_debug, hedef_infeasible_insan_dili
@@ -131,6 +132,24 @@ class HedefHesaplayici:
             self.rol_slot_adlari.setdefault(rol, set()).add(g.ad)
             if g.exclusive or bool(getattr(g, 'kritik', False)):
                 self.exclusive_roller.add(rol)
+        # Kişi bazlı görev kısıtlamasındaki ``exclusive`` işareti hedef
+        # modelinde de role erişimini daraltmalı. Final solver bunu slot
+        # parser'ında yapıyor, hedef aşamasında atlarsa fazla aday kapasitesi
+        # hesaplanıp son modelde tekrar boş slot oluşabilir.
+        self.kapali_roller = kapali_roller(self.personel_listesi)
+        for kisit_bilgi in self.gorev_kisitlamalari.values():
+            if not isinstance(kisit_bilgi, dict) or not kisit_bilgi.get('exclusive'):
+                continue
+            raw_role = str(kisit_bilgi.get('gorevAdi') or '').strip()
+            if not raw_role:
+                continue
+            matched_role = next(
+                (self._rol_adi(g) for g in self.gorevler
+                 if raw_role in (g.ad, g.base_name)),
+                raw_role,
+            )
+            self.kapali_roller.add(matched_role)
+        self.exclusive_roller.update(self.kapali_roller)
 
         self.tip_sayilari = {t: 0 for t in GUN_TIPLERI}
         for g, tip in gun_tipleri.items():
@@ -148,7 +167,7 @@ class HedefHesaplayici:
     def _mesai_min_nobet(self, p) -> int:
         """112 profili: aylık mesai saatinden türetilen min nöbet (soft alt sınır).
 
-        İş günü = hafta içi (hici/prs/cum); hafta sonu (cmt/pzr) ve resmi tatil
+        İş günü = hafta içi (hici/prs); Cuma, WE politikasına göre hafta sonu grubundadır. Cumartesi/Pazar ve resmi tatil
         günleri sayılmaz. Kişinin izin/eğitim/rapor günlerinden İŞ GÜNÜNE denk
         gelenler "yapılmış mesai" sayılıp borçtan düşer (nöbet izni ve normal
         mazeret DÜŞMEZ). min = ceil((net_iş_günü × 8) / 24) = ceil(net_iş_günü/3).
@@ -158,7 +177,7 @@ class HedefHesaplayici:
             return 0
         is_gunleri = {
             g for g, tip in self.gun_tipleri.items()
-            if tip in ("hici", "prs", "cum") and g not in self.resmi_tatil_gunleri
+            if tip in ("hici", "prs") and g not in self.resmi_tatil_gunleri
         }
         toplam = len(is_gunleri)
         izin_turleri = getattr(p, "izin_turleri", None) or {}
@@ -338,12 +357,21 @@ class HedefHesaplayici:
             if isinstance(raw_kisit, dict):
                 main_role = raw_kisit.get('gorevAdi')
                 overflow_role = raw_kisit.get('tasmaGorevi')
+                raw_distribution = raw_kisit.get('gunTipiDagilimi')
             else:
                 main_role = raw_kisit
                 overflow_role = None
+                raw_distribution = None
+            distribution = None
+            if isinstance(raw_distribution, dict):
+                distribution = {
+                    tip: max(0, self._guvenli_int(raw_distribution.get(tip), 0))
+                    for tip in GUN_TIPLERI
+                }
             kisitli_map[pid] = {
                 'main': _normalize_role(main_role),
                 'overflow': _normalize_role(overflow_role),
+                'gun_tipleri': distribution,
             }
 
         exception_roles = {}
@@ -406,18 +434,12 @@ class HedefHesaplayici:
             main_role = _normalize_role(getattr(p, 'kisitli_gorev', '') or restriction.get('main'))
             overflow_role = _normalize_role(getattr(p, 'tasma_gorevi', '') or restriction.get('overflow'))
             exceptions = exception_roles.get((pid, gun), set())
-            if main_role and role not in {main_role, overflow_role} and role not in exceptions:
+            if not kisitli_goreve_uygun(role, main_role, overflow_role, exceptions):
                 return False
-
-            if (
-                role in self.exclusive_roller
-                and not yetkili
-                and role != main_role
-                and role != overflow_role
-                and role not in havuz
-            ):
-                return False
-            return True
+            return exclusive_goreve_uygun(
+                role, main_role, overflow_role, self.kapali_roller, self.exclusive_roller,
+                yetkili, pid in havuz.get(role, ()),
+            )
 
         def _eligible_days(pid, role, tip):
             manual_days = manual_role_days.get(pid, {})
@@ -425,11 +447,8 @@ class HedefHesaplayici:
             for gun, gun_tip in self.gun_tipleri.items():
                 if gun_tip != tip:
                     continue
-                if role in manual_days.get(gun, set()):
-                    eligible.append(gun)
-                    continue
                 p = self.personeller[pid]
-                if gun not in p.musait_gunler:
+                if gun not in p.musait_gunler and role not in manual_days.get(gun, set()):
                     continue
                 if _role_allowed(pid, role, gun):
                     eligible.append(gun)
@@ -465,12 +484,26 @@ class HedefHesaplayici:
                 # A manually placed role is kept as an explicit edge. The
                 # day-level model still decides whether it can be used.
                 uygun |= manuel_kenarlar.get(pid, set()) & set(tum_roller)
+                transport_rolleri = set()
                 for rol in uygun:
-                    upper = max(1, min(tipteki_gun, len(_eligible_days(pid, rol, tip))))
+                    eligible_days = _eligible_days(pid, rol, tip)
+                    upper = min(tipteki_gun, len(eligible_days))
+                    restriction = kisitli_map.get(pid, {})
+                    if (
+                        restriction.get('gun_tipleri') is not None
+                        and rol == restriction.get('main')
+                    ):
+                        # A task day-type distribution is a per-person cap for
+                        # the restricted main role. Overflow roles remain
+                        # available for the person's remaining target.
+                        upper = min(upper, restriction['gun_tipleri'].get(tip, 0))
+                    if upper <= 0:
+                        continue
                     x[pid, rol] = model.NewIntVar(0, upper, f'x_{pid}_{tip}_{rol}')
+                    transport_rolleri.add(rol)
                 # Kişinin bu tipteki yükü yapabildiği rollere dağılmalı.
                 # Uygun rolü yoksa toplam 0 → h[pid,tip] == 0 zorlanır.
-                model.Add(h[pid, tip] == sum(x[pid, rol] for rol in uygun))
+                model.Add(h[pid, tip] == sum(x[pid, rol] for rol in transport_rolleri))
 
             # Her rolün bu tipteki talebi tam karşılanmalı.
             for rol in tum_roller:
@@ -598,13 +631,12 @@ class HedefHesaplayici:
             ana, tasma = kisitli_map.get(pid, ('', ''))
             ana = normalize_role(getattr(p, 'kisitli_gorev', '') or ana)
             tasma = normalize_role(getattr(p, 'tasma_gorevi', '') or tasma)
-            if ana and role not in {ana, tasma} and role not in exception_roles.get((pid, gun), set()):
+            if not kisitli_goreve_uygun(role, ana, tasma, exception_roles.get((pid, gun), ())):
                 return False
-
-            if role in exclusive_roller and not yetkili and role not in {ana, tasma}:
-                if allowed_ids is None or pid not in allowed_ids:
-                    return False
-            return True
+            return exclusive_goreve_uygun(
+                role, ana, tasma, self.kapali_roller, exclusive_roller,
+                yetkili, pid in havuz.get(role, ()),
+            )
 
         aile_slotlari = {}
         for slot_idx, gorev in enumerate(self.gorevler):
@@ -1988,9 +2020,13 @@ class HedefHesaplayici:
             if isinstance(kisit_bilgi, dict):
                 ana_gorev = kisit_bilgi.get("gorevAdi", "")
                 tasma = kisit_bilgi.get("tasmaGorevi")
+                dagilim = kisit_bilgi.get("gunTipiDagilimi")
+                exclusive = bool(kisit_bilgi.get("exclusive", False))
             else:
                 ana_gorev = kisit_bilgi
                 tasma = None
+                dagilim = None
+                exclusive = False
             matched_id = find_matching_id(pid, self.personeller.keys())
             if matched_id is not None:
                 p = self.personeller[matched_id]
@@ -1998,7 +2034,9 @@ class HedefHesaplayici:
                     'personel_id': pid,
                     'personel_ad': p.ad,
                     'gorev_adi': ana_gorev,
-                    'tasma_gorevi': tasma
+                    'tasma_gorevi': tasma,
+                    'gun_tipi_dagilimi': dagilim,
+                    'exclusive': exclusive,
                 })
 
         # Min nöbet açığı özeti (112 profili): mesai hedefine ulaşamayan kişiler.

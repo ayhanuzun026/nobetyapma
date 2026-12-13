@@ -40,7 +40,18 @@ function cloud(initial = {}) {
   store.db = { collection: reference, async runTransaction(callback) {
     if (store.failWrites) throw new Error('Simulated network write failure');
     if (store.writeBarrier) await store.writeBarrier;
-    const pending = []; const result = await callback({ get: async ref => snapshot(ref.path), set: (ref, value) => pending.push({ path: ref.path, value: clone(value) }) });
+    const pending = [];
+    const result = await callback({
+      get: async ref => {
+        assert.equal(pending.length, 0, 'Firestore transactions must read before writing');
+        return snapshot(ref.path);
+      },
+      set: (ref, value) => pending.push({ path: ref.path, value: clone(value) }),
+      update: (ref, value) => {
+        assert.ok(store.docs.has(ref.path));
+        pending.push({ path: ref.path, value: { ...store.docs.get(ref.path), ...clone(value) } });
+      }
+    });
     for (const write of pending) { store.docs.set(write.path, write.value); store.writes.push(write); } return result;
   } };
   return store;
@@ -241,4 +252,106 @@ test('deleted remote previous month does not resurrect a pending local copy', as
   assert.equal(pc.run('personelListesi[0].ad'), 'Current month');
   assert.ok(pc.alerts.some(message => /veri.*bulunamad/i.test(message)));
   assert.equal(server.writes.length, 0);
+});
+
+const requestPath = 'mazeret_bildirimleri/example';
+const draftKey = `nobet_v2_${UID}_2026_9`;
+const request = { id: 'example', ad: 'Test personel', yil: 2026, ay: 9, gunler: [7, 8],
+  tur: 'rapor', durum: 'bekliyor', referans: 'R-1' };
+
+async function portalBrowser() {
+  const data = monthData();
+  data.personelListesi[0].egitimler = [7, 9];
+  const server = cloud({ [MONTH]: data, [requestPath]: request });
+  const pc = browser(server);
+  await pc.run('yukle({yil: 2026, ay: 9})');
+  pc.run(`_portalBildirimler = [${JSON.stringify(request)}];
+    portalModalCiz = () => {}; _logFrontendEvent = () => {};`);
+  return { server, pc };
+}
+
+test('portal approval writes the period, decision and workspace together, after any pending save', async () => {
+  const { pc, server } = await portalBrowser();
+  pc.run("personelListesi[0].minNobet = 3; kaydet()");
+  await pc.run('portalBildirimUygula(0, {})');
+  assert.deepEqual(pc.alerts, []);
+  assert.equal(server.docs.get(requestPath).durum, 'onaylandi');
+  assert.equal(server.docs.get(requestPath).islemYapan, UID);
+  assert.equal(server.docs.get(MONTH)._meta.revision, 6);
+  assert.equal(server.docs.get(MONTH).sonucSnapshot, null);
+  assert.equal(server.docs.get(MONTH).personelListesi[0].minNobet, 3);
+  assert.deepEqual(server.docs.get(MONTH).personelListesi[0].egitimler, [9]);
+  assert.deepEqual(server.docs.get(MONTH).personelListesi[0].raporlar, [7, 8]);
+  assert.deepEqual(JSON.parse(pc.local.get(draftKey)).personelListesi, clone(pc.run('personelListesi')));
+  assert.equal(JSON.parse(pc.local.get(draftKey + '_sync')).pending, false);
+  assert.equal(pc.timers.size, 0);
+});
+
+test('failed or stale portal decisions leave the period and the pending draft untouched', async () => {
+  for (const reason of ['network', 'revision', 'rejected', 'replaced']) {
+    const { pc, server } = await portalBrowser();
+    const before = pc.local.get(draftKey);
+    if (reason === 'network') server.failWrites = true;
+    if (reason === 'revision') server.docs.set(MONTH, monthData(5));
+    if (reason === 'rejected') server.docs.set(requestPath, { ...request, durum: 'reddedildi' });
+    if (reason === 'replaced') server.docs.set(requestPath, { ...request, referans: 'R-2' });
+    await pc.run('portalBildirimUygula(0, {})');
+    assert.equal(server.writes.length, 0, reason);
+    assert.deepEqual(clone(pc.run('personelListesi[0].egitimler')), [7, 9]);
+    assert.equal(pc.run('personelListesi[0].raporlar'), undefined);
+    assert.equal(pc.local.get(draftKey), before);
+    assert.equal(pc.run('_portalBildirimler.length'), 1);
+    assert.match(pc.alerts[0], /uygulanamadı/);
+  }
+});
+
+test('portal rejects a stale rejection and does not infer a person from a conflicting employee ID', async () => {
+  const { pc, server } = await portalBrowser();
+  pc.run("personelListesi[0].sicil = 'A'");
+  assert.equal(pc.run("portalPersonelBul({sicil:'B', ad:'Test personel'}).personel"), null);
+  server.docs.set(requestPath, { ...request, durum: 'onaylandi' });
+  await pc.run('portalBildirimReddet(0, {})');
+  assert.equal(server.docs.get(requestPath).durum, 'onaylandi');
+  assert.equal(server.writes.length, 0);
+});
+
+test('history writes cannot survive in the browser after the cloud refuses the change', async () => {
+  const { pc, server } = await portalBrowser();
+  pc.run(`gorevler = [{ad:'A', id: 1}];
+    hesaplananListe = { atanan: Object.fromEntries(Array.from({length: 30}, (_, i) => [i+1, {0:'person-1'}])),
+      siraliGorevler: gorevler, _girdiImzasi: cozumGirdiImzasiOlustur() };`);
+  const before = pc.local.get(draftKey);
+  server.failWrites = true;
+  await pc.run('cizelgeyiGecmiseKaydet()');
+  assert.match(pc.alerts.at(-1), /Geçmiş kaydedilemedi/);
+  assert.equal(pc.run('personelListesi[0].yillikGecmis'), undefined);
+  assert.equal(pc.local.get(draftKey), before);
+  assert.ok(pc.run('cozumGecerliMi()'));
+  server.failWrites = false;
+  await pc.run('cizelgeyiGecmiseKaydet()');
+  assert.equal(server.docs.get(MONTH).personelListesi[0].yillikGecmis[2026][9].gorevler.A, 30);
+  assert.equal(server.docs.get(MONTH).sonucSnapshot.girdiImzasi, pc.run('cozumGirdiImzasiOlustur()'));
+  assert.ok(pc.run('cozumGecerliMi()'));
+});
+
+test('monthly leave, fixed days and quota overrides reset while fairness settings persist', async () => {
+  const source = monthData();
+  source.ayarlar.adilDagitim = false;
+  source.gorevKotaOverrides = { 'person-1': { A: 2 } };
+  Object.assign(source.personelListesi[0], { egitimler: [3], raporlar: [4], sabitler: [8], gorevKotalari: { A: 2 } });
+  const server = cloud({ [MONTH]: source });
+  const pc = browser(server);
+  await pc.run('yukle({yil: 2026, ay: 9})');
+  assert.equal(pc.run('veriPaketiOlustur(2026,9).ayarlar.adilDagitim'), false);
+  await pc.run('yukle({yil: 2026, ay: 10})');
+  assert.equal(pc.element('inp-adil-dagitim').checked, true);
+  assert.deepEqual(clone(pc.run('gorevKotaOverrides')), {});
+  await pc.run('oncekiAydanCek()');
+  assert.equal(pc.element('inp-adil-dagitim').checked, false);
+  assert.equal(pc.element('inp-kurum-profili').value, '112');
+  assert.deepEqual(clone(pc.run('gorevKotaOverrides')), {});
+  assert.deepEqual(clone(pc.run('personelListesi[0].gorevKotalari')), {});
+  for (const name of ['egitimler', 'raporlar', 'sabitler']) {
+    assert.deepEqual(clone(pc.run('personelListesi[0].' + name)), []);
+  }
 });

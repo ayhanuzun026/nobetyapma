@@ -13,6 +13,9 @@ from itertools import combinations
 from typing import Dict, List, Optional, Set, Tuple
 
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel
+from solver_models import (
+    gorev_rol_adi, yetkili_roller, kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
+)
 from utils import (
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
     ESDEGER_TIP_GRUPLARI,
@@ -66,7 +69,7 @@ class GunIskeletPlanlayici:
                 gun = int(raw.get("gun", 0) or 0)
                 rol = raw.get("istisna_gorev", raw.get("istisnaGorev"))
                 if pid is not None and gun > 0 and rol:
-                    self.kisitlama_istisna_map.setdefault((pid, gun), set()).add(str(rol))
+                    self.kisitlama_istisna_map.setdefault((pid, gun), set()).add(gorev_rol_adi(rol))
             except (AttributeError, TypeError, ValueError):
                 continue
         self.birlikte_istisna_set: Set[Tuple[int, int]] = set()
@@ -98,10 +101,11 @@ class GunIskeletPlanlayici:
 
         # Exclusive görev setini hazırla
         self.exclusive_gorevler: Set[str] = set()
+        self.kapali_roller = kapali_roller(personeller, self.gorev_kisitlamalari)
         for gorev in gorevler:
-            if getattr(gorev, 'exclusive', False):
+            if gorev.exclusive or gorev.kritik:
                 base = gorev.base_name if gorev.base_name else gorev.ad
-                self.exclusive_gorevler.add(base)
+                self.exclusive_gorevler.add(gorev_rol_adi(base))
 
         self.planlanan_gunler: Dict[int, Set[int]] = {normalize_id(p.id): set() for p in personeller}
         self.kilitli_gunler: Dict[int, Set[int]] = {normalize_id(p.id): set() for p in personeller}
@@ -276,19 +280,19 @@ class GunIskeletPlanlayici:
         kisit = self.gorev_kisitlamalari.get(pid, {})
         kisitli_gorev = kisit.get("gorevAdi") if kisit else getattr(personel, "kisitli_gorev", None)
         tasma_gorevi = kisit.get("tasmaGorevi") if kisit else getattr(personel, "tasma_gorevi", None)
-        return kisitli_gorev, tasma_gorevi
+        return gorev_rol_adi(kisitli_gorev), gorev_rol_adi(tasma_gorevi)
 
     def _role_personel_uygun_mu(self, pid: int, rol: str, gun: Optional[int] = None) -> bool:
         if pid not in self.personeller:
             return False
 
         kisitli_gorev, tasma_gorevi = self._personel_rol_kisitlari(pid)
-        izinli_istisna = (
-            gun is not None
-            and rol in getattr(self, "kisitlama_istisna_map", {}).get((pid, int(gun)), set())
-        )
-
-        if kisitli_gorev and rol not in {kisitli_gorev, tasma_gorevi} and not izinli_istisna:
+        rol = gorev_rol_adi(rol)
+        yetkiler = yetkili_roller(self.personeller[pid])
+        if yetkiler and rol not in yetkiler:
+            return False
+        istisnalar = self.kisitlama_istisna_map.get((pid, gun), ())
+        if not kisitli_goreve_uygun(rol, kisitli_gorev, tasma_gorevi, istisnalar):
             return False
 
         allowed_ids = self.gorev_havuzlari.get(rol)
@@ -299,11 +303,10 @@ class GunIskeletPlanlayici:
             # aday kümesini koru.
             return False
 
-        if rol in self.exclusive_gorevler and rol not in {kisitli_gorev, tasma_gorevi}:
-            if allowed_ids is None or pid not in allowed_ids:
-                return False
-
-        return True
+        return exclusive_goreve_uygun(
+            rol, kisitli_gorev, tasma_gorevi, self.kapali_roller, self.exclusive_gorevler,
+            yetkiler, allowed_ids is not None and pid in allowed_ids,
+        )
 
     def _gun_icin_uygun_roller(
         self,
@@ -689,12 +692,12 @@ class GunIskeletPlanlayici:
                 if atanan_rol is None and kisitli_gorev and kisitli_gorev in self.role_slots:
                     if (kalan_kotalar.get(kisitli_gorev, 1) > 0
                             and self._gun_rol_kapasitesi_var_mi(gun, kisitli_gorev)
-                            and self._role_personel_uygun_mu(pid, kisitli_gorev)):
+                            and self._role_personel_uygun_mu(pid, kisitli_gorev, gun)):
                         atanan_rol = kisitli_gorev
                     elif tasma_gorevi and tasma_gorevi in self.role_slots:
                         if (kalan_kotalar.get(tasma_gorevi, 1) > 0
                                 and self._gun_rol_kapasitesi_var_mi(gun, tasma_gorevi)
-                                and self._role_personel_uygun_mu(pid, tasma_gorevi)):
+                                and self._role_personel_uygun_mu(pid, tasma_gorevi, gun)):
                             atanan_rol = tasma_gorevi
 
                 if atanan_rol is None:
@@ -708,7 +711,7 @@ class GunIskeletPlanlayici:
 
                 if atanan_rol is None:
                     for rol in rol_isimleri:
-                        if self._gun_rol_kapasitesi_var_mi(gun, rol) and self._role_personel_uygun_mu(pid, rol):
+                        if self._gun_rol_kapasitesi_var_mi(gun, rol) and self._role_personel_uygun_mu(pid, rol, gun):
                             atanan_rol = rol
                             break
 

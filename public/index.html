@@ -1249,6 +1249,10 @@
             title="scripts/kadro_hazirla.py ile üretilen kadro.json dosyasını yükle">
             <i class="fas fa-users-gear"></i> Kadro Yükle
           </button>
+          <label class="help" style="display:inline-flex; align-items:center; gap:5px; margin:0;">
+            <input type="checkbox" id="kadro-tam-liste" autocomplete="off">
+            Tam liste (dosyada olmayanları pasifleştir)
+          </label>
           <button class="btn btn-sm" style="background:#dc2626; color:#fff;" onclick="tumMazeretleriTemizle()"
             title="Tüm personelin mazeretlerini, yıllık izinlerini ve nöbet izinlerini sıfırlar">
             <i class="fa-solid fa-trash-can"></i> Tümünü Temizle
@@ -2122,7 +2126,7 @@
       return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), wait); };
     }
 
-    function cozumGirdiImzasiOlustur() {
+    function cozumGirdiImzasiOlustur(personeller = personelListesi) {
       const { yil, ay } = getYilAy();
       return JSON.stringify({
         yil,
@@ -2135,7 +2139,7 @@
         tamirPolitikasi: { ...VARSAYILAN_TAMIR_POLITIKASI },
         adilDagitim: document.getElementById('inp-adil-dagitim')?.checked !== false,
         saatler: Object.fromEntries(GUN_TIPLERI.map(tip => [tip, getSaatDeger(tip)])),
-        personelListesi,
+        personelListesi: personeller,
         resmiTatiller,
         kurallar,
         gorevler,
@@ -2183,8 +2187,10 @@
       window.birlikteGunMap = {};
       document.getElementById('kismi-cozum-onizleme-uyari')?.remove();
 
-      const tbody = document.querySelector('#liste-table tbody');
-      if (tbody) tbody.innerHTML = '';
+      for (const id of ['preview-thead', 'preview-tbody', 'kisi-ozet-tbody']) {
+        const tablo = document.getElementById(id);
+        if (tablo) tablo.innerHTML = '';
+      }
       const statToplam = document.getElementById('stat-toplam');
       const statDoluluk = document.getElementById('stat-doluluk');
       const statDevir = document.getElementById('stat-devir');
@@ -2216,9 +2222,7 @@
 
       console.log('🔄 Veriler sıfırlanıyor...');
 
-      // Hesaplanan listeyi temizle
-      hesaplananListe = null;
-      atananlar = {};
+      cozumuGecersizKil('Hesaplamalar sıfırlandı.');
 
       // Personel hedeflerini sıfırla
       personelListesi.forEach(p => {
@@ -2230,24 +2234,16 @@
       // Özel görev kapasite ayarlarını temizle
       gorevKapasiteAyar = {};
       gorevKotaOverrides = {};
-
-      // Devir listesini temizle
-      devirListesi = [];
-      solverSorunRaporu = null;
+      kilitliHedefler = {};
+      hedeflerImzasi = null;
+      hedefleriBayatIsaretle();
+      mazeretDegisti = false;
+      window.ortoolsGorevKotalari = null;
+      window.ortoolsBirlikteAtamalar = null;
 
       // UI'ları güncelle
       hedefTablosuGuncelle();
       ozelGorevSectionGuncelle();
-
-      // Step 6 tablosunu temizle
-      const tbody = document.querySelector('#liste-table tbody');
-      if (tbody) tbody.innerHTML = '';
-
-      // İstatistikleri sıfırla
-      document.getElementById('stat-toplam').textContent = '0';
-      document.getElementById('stat-doluluk').textContent = '%0';
-      document.getElementById('stat-devir').textContent = '0';
-      solverTeshisGuncelle();
 
       // Kaydet
       kaydetDebounced();
@@ -4413,7 +4409,7 @@
             ? GUN_TIPLERI.reduce((s, t) => s + (k.gunTipiDagilimi[t] || 0), 0)
             : toplamHedef;
           // Bu göreve kısıtlı toplam kişi sayısını bul
-          const gorevKisitliKisiler = gorevKisitlamalari.filter(kk => kk.gorevAdi === k.gorevAdi);
+          const gorevKisitliKisiler = gorevKisitlamalari.filter(kk => gorevRolleriAyni(kk.gorevAdi, k.gorevAdi));
           const toplamKisitliAtanan = gorevKisitliKisiler.reduce((s, kk) => {
             const kisiHedef = GUN_TIPLERI.reduce((ss, t) => {
               const kisi = personelListesi.find(p => String(p.id) === String(kk.personelId));
@@ -4461,7 +4457,7 @@
         );
         // Ayrıca manuelAtamalar'dan da kontrol et (istisna kaydedilmeden eski veriler için)
         const manuelCeliskiler = manuelAtamalar.filter(m =>
-          String(m.personelId) === String(k.personelId) && m.gorevAdi !== k.gorevAdi
+          String(m.personelId) === String(k.personelId) && !gorevRolleriAyni(m.gorevAdi, k.gorevAdi)
         );
 
         let istisnaHTML = '';
@@ -5105,20 +5101,26 @@
 
     // Bildirimi personel satırıyla eşleştir: önce sicil, sonra normalleştirilmiş ad
     function portalPersonelBul(bildirim) {
-      if (bildirim.sicil) {
-        const sicilEslesme = personelListesi.find(p =>
-          p.sicil && String(p.sicil).trim() === String(bildirim.sicil).trim());
-        if (sicilEslesme) return { personel: sicilEslesme, yontem: 'sicil' };
+      const sicil = String(bildirim.sicil || '').trim();
+      if (sicil) {
+        const eslesenler = personelListesi.filter(p => String(p.sicil || '').trim() === sicil);
+        if (eslesenler.length === 1) return { personel: eslesenler[0], yontem: 'sicil' };
+        if (eslesenler.length > 1) return { personel: null, yontem: 'belirsiz' };
       }
       const hedef = portalAdNormalize(bildirim.ad);
       if (!hedef) return { personel: null, yontem: 'yok' };
       const adEslesme = personelListesi.filter(p => portalAdNormalize(p.ad) === hedef);
-      if (adEslesme.length === 1) return { personel: adEslesme[0], yontem: 'ad' };
+      if (adEslesme.length === 1 && (!sicil || !adEslesme[0].sicil)) {
+        return { personel: adEslesme[0], yontem: 'ad' };
+      }
       if (adEslesme.length > 1) return { personel: null, yontem: 'belirsiz' };
       return { personel: null, yontem: 'yok' };
     }
 
     function kadroDosyaYukle(input) {
+      const tamListeSecimi = document.getElementById('kadro-tam-liste');
+      const tamListe = tamListeSecimi.checked;
+      tamListeSecimi.checked = false;
       const dosya = input.files && input.files[0];
       if (!dosya) return;
       const reader = new FileReader();
@@ -5130,19 +5132,31 @@
           input.value = '';
           return alert('Dosya okunamadı — geçerli bir kadro.json değil.');
         }
-        const kayitlar = Array.isArray(veri) ? veri : (veri.kayitlar || []);
-        if (!kayitlar.length) {
+        const kayitlar = Array.isArray(veri) ? veri : veri?.kayitlar;
+        if (!Array.isArray(kayitlar) || !kayitlar.length) {
           input.value = '';
           return alert('Dosyada kadro kaydı bulunamadı.');
         }
-        if (!confirm(`${kayitlar.length} kadro kaydı yüklenecek. Mevcut kayıtlar güncellenir. Devam?`)) {
+        const meta = {
+          kayit_sayisi: veri.meta?.kayit_sayisi,
+          atlanan_sayisi: veri.meta?.atlanan_sayisi
+        };
+        if (tamListe && ((meta.atlanan_sayisi !== undefined && meta.atlanan_sayisi !== 0)
+            || (meta.kayit_sayisi !== undefined && meta.kayit_sayisi !== kayitlar.length))) {
+          input.value = '';
+          return alert('Dosyada atlanan satır veya kayıt sayısı uyuşmazlığı var. Tam liste yüklenmedi.');
+        }
+        const etki = tamListe
+          ? 'Dosyada yer almayan tüm personelin portal erişimi kapatılacak. Bu dosya kadronun tamamını içeriyor mu?'
+          : 'Yalnız dosyadaki kayıtlar güncellenecek. Devam edilsin mi?';
+        if (!confirm(`${kayitlar.length} kadro kaydı yüklenecek. ${etki}`)) {
           input.value = '';
           return;
         }
         try {
           const yanit = await authFetch(BACKEND_URL_KADRO_YUKLE, {
             method: 'POST',
-            body: JSON.stringify({ kayitlar: kayitlar })
+            body: JSON.stringify(tamListe ? { kayitlar, tamListe, meta } : { kayitlar })
           });
           const sonuc = await yanit.json();
           if (!yanit.ok || !sonuc.ok) {
@@ -5150,6 +5164,11 @@
             return;
           }
           let mesaj = `✅ ${sonuc.yazilan} kadro kaydı yüklendi.`;
+          if (tamListe) {
+            mesaj += sonuc.tamListe === true
+              ? `\nListe dışında kalan ${sonuc.pasiflestirilen} kayıt pasifleştirildi.`
+              : '\nSunucu tam liste işlemini doğrulamadı. Liste dışındaki kayıtları kontrol edin.';
+          }
           if (sonuc.atlanan && sonuc.atlanan.length) {
             mesaj += `\n\nAtlanan ${sonuc.atlanan.length} kayıt:`;
             sonuc.atlanan.slice(0, 10).forEach(a =>
@@ -5290,6 +5309,20 @@
       });
     }
 
+    async function portalKarariniYaz(transaction, bildirim, durum, uid) {
+      const ref = db.collection('mazeret_bildirimleri').doc(bildirim.id);
+      const guncel = (await transaction.get(ref)).data();
+      if (guncel?.durum !== 'bekliyor' || guncel.referans !== bildirim.referans) {
+        throw new Error('Bildirim değişmiş. Portal bildirimlerini yeniden açın.');
+      }
+      if (auth.currentUser?.uid !== uid) throw new Error('Oturum değişti.');
+      transaction.update(ref, {
+        durum,
+        islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
+        islemYapan: uid
+      });
+    }
+
     async function portalBildirimUygula(idx, btn) {
       const bildirim = _portalBildirimler[idx];
       if (!bildirim) return;
@@ -5316,30 +5349,28 @@
         );
       }
 
-      const gunler = (bildirim.gunler || []).map(g => parseInt(g, 10)).filter(Number.isFinite);
-      if (!gunler.length) return alert('Bildirimde gün yok.');
+      const gunler = bildirim.gunler;
+      if (!Array.isArray(gunler) || !gunler.length ||
+          gunler.some(g => !Number.isInteger(g) || g < 1 || g > getGunSayisi(yil, ay))) {
+        return alert('Bildirimde geçersiz gün var.');
+      }
+      if (!['mazeret', 'yillik', 'rapor'].includes(bildirim.tur)) return alert('Bildirim türü geçersiz.');
 
       const alan = bildirim.tur === 'yillik' ? 'yillikIzinler'
         : bildirim.tur === 'rapor' ? 'raporlar' : 'mazeretler';
 
       btn.disabled = true;
       try {
-        gunler.forEach(gun => {
-          // Mevcut kayıpları önlemek için önce tüm listelerden çıkar (mazeretUygula ile aynı mantık)
-          p_guncelle(personel, gun, alan);
-        });
-
-        await db.collection('mazeret_bildirimleri').doc(bildirim.id).update({
-          durum: 'onaylandi',
-          islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
-          islemYapan: auth.currentUser.uid
-        });
-
+        const guncel = { ...personel };
+        gunler.forEach(gun => p_guncelle(guncel, gun, alan));
+        const personeller = personelListesi.map(p => p === personel ? guncel : p);
+        const tamam = await kaydetDonem(yil, ay, true, { personeller, bildirim });
+        if (!tamam) throw new Error('Dönem ve bildirim kaydedilemedi. Güncel kayıtları kontrol edin.');
+        personelListesi = personeller;
         _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
-        mazeretGridOlustur();
         mazeretDegisti = true;
         hedefleriBayatIsaretle('Portal bildirimi çizelgeye işlendi.');
-        kaydetDebounced();
+        mazeretGridOlustur();
         _logFrontendEvent('portal_bildirim_onay', { tur: bildirim.tur, gun_sayisi: gunler.length });
         portalModalCiz(yil, ay);
       } catch (hata) {
@@ -5369,11 +5400,8 @@
 
       btn.disabled = true;
       try {
-        await db.collection('mazeret_bildirimleri').doc(bildirim.id).update({
-          durum: 'reddedildi',
-          islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
-          islemYapan: auth.currentUser.uid
-        });
+        const uid = auth.currentUser.uid;
+        await db.runTransaction(tx => portalKarariniYaz(tx, bildirim, 'reddedildi', uid));
         _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
         const { yil, ay } = getYilAy();
         portalModalCiz(yil, ay);
@@ -5586,7 +5614,9 @@
           // OR-Tools sonuçlarını personel hedeflerine uygula
           let eslesmeyen = 0;
           const eslestirilenIds = new Set(); // Duplicate ID kontrolü için
-          const backendKotaPersonelIds = new Set();
+          // Backend yalnızca kısıtlı kişilerin görev kotalarını üretir. Bu
+          // kotalar korunur, kalan personel ve kapasite frontend'de tamamlanır.
+          const backendKotalari = {};
           result.hedefler.forEach(h => {
             // Önce ID ile bul, duplicate varsa ad ile eşleştir
             let p = null;
@@ -5616,17 +5646,25 @@
             }
             eslestirilenIds.add(p.id + '_' + p.ad);
 
+            // Önceki ay/plan kotasının yeni hedefe sızmasını engelle.
+            // Açık kullanıcı override'ı aşağıda yeniden uygulanır.
+            p.gorevKotalari = {};
+
             // Kilitli kişinin hedefini backend sonucuyla ezme - kilitli hedefi koru
             const pid = String(p.id);
             if (kilitliHedefler.hasOwnProperty(pid)) {
               p.hedef = { ...kilitliHedefler[pid] };
-              if ((h.gorev_kotalari && Object.keys(h.gorev_kotalari).length > 0)
-                || (gorevKotaOverrides[pid] && Object.keys(gorevKotaOverrides[pid]).length > 0)) {
+              const backendKota = (h.gorev_kotalari && Object.keys(h.gorev_kotalari).length > 0)
+                ? { ...h.gorev_kotalari } : {};
+              const overrideKota = gorevKotaOverrides[pid] || {};
+              if (Object.keys(backendKota).length > 0 || Object.keys(overrideKota).length > 0) {
                 p.gorevKotalari = {
-                  ...h.gorev_kotalari,
-                  ...(gorevKotaOverrides[pid] || {})
+                  ...backendKota,
+                  ...overrideKota
                 };
-                backendKotaPersonelIds.add(pid);
+                if (Object.keys(backendKota).length > 0 || Object.keys(overrideKota).length > 0) {
+                  backendKotalari[pid] = { ...backendKota, ...overrideKota };
+                }
               }
               console.log(`[KILIT] ${p.ad} kilitli - hedef korundu:`, p.hedef);
               return; // WE/WD, birlikte, kota da kilitli kalır
@@ -5660,13 +5698,17 @@
             }
 
             // Görev kotalarını kaydet
-            if ((h.gorev_kotalari && Object.keys(h.gorev_kotalari).length > 0)
-              || (gorevKotaOverrides[pid] && Object.keys(gorevKotaOverrides[pid]).length > 0)) {
+            const backendKota = (h.gorev_kotalari && Object.keys(h.gorev_kotalari).length > 0)
+              ? { ...h.gorev_kotalari } : {};
+            const overrideKota = gorevKotaOverrides[pid] || {};
+            if (Object.keys(backendKota).length > 0 || Object.keys(overrideKota).length > 0) {
               p.gorevKotalari = {
-                ...h.gorev_kotalari,
-                ...(gorevKotaOverrides[pid] || {})
+                ...backendKota,
+                ...overrideKota
               };
-              backendKotaPersonelIds.add(String(p.id));
+              if (Object.keys(backendKota).length > 0 || Object.keys(overrideKota).length > 0) {
+                backendKotalari[String(p.id)] = { ...backendKota, ...overrideKota };
+              }
             }
           });
 
@@ -5685,14 +5727,13 @@
             console.log('[HEDEF] OR-Tools görev kotaları alındı:', Object.keys(result.gorevKotalari));
           }
 
-          // Backend kişi kotaları yoksa legacy yerel dağıtımı kullan.
+          // Backend kısıtlı kişi kotalarını koruyarak kalan kapasiteyi dağıt.
           const ozelGorevler = getOzelGorevler();
-          if (ozelGorevler.length > 0 && backendKotaPersonelIds.size === 0) {
+          if (ozelGorevler.length > 0) {
             const { yil, ay } = getYilAy();
             const gunSayisi = getGunSayisi(yil, ay);
-            ozelGorevKotalariniDagit(ozelGorevler, gunSayisi);
-          } else if (backendKotaPersonelIds.size > 0) {
-            console.log(`[HEDEF] Backend kişi görev kotaları korunuyor: ${backendKotaPersonelIds.size} kişi`);
+            ozelGorevKotalariniDagit(ozelGorevler, gunSayisi, backendKotalari, gorevKotaOverrides);
+            console.log(`[HEDEF] Backend kişi görev kotaları korunuyor: ${Object.keys(backendKotalari).length} kişi`);
           }
 
           // Tabloyu güncelle
@@ -6011,6 +6052,12 @@
             simKisiAtama[p.id].gunler.push(m.gun);
           }
           simKisiAtama[p.id].tipSayilari[tip]++;
+          if (isWEGun(tip)) {
+            simKisiAtama[p.id].weAtanan++;
+          } else {
+            simKisiAtama[p.id].wdAtanan++;
+          }
+          simKisiAtama[p.id].toplamSaat += saatDegerleri[tip] || 8;
         });
 
         // 2. BİRLİKTE TUTULACAKLARI REZERVE GÜNLERE ATA
@@ -6131,9 +6178,10 @@
         // (Exclusive mod kapalı olsa bile, kısıtlamalı kişi sadece o göreve atanabilir)
         const kisitlamaGorevKapasite = {}; // { gorevAdi: { weGunSayisi, wdGunSayisi, sutunSayisi } }
         Object.values(kisitlamaMap).forEach(gorevAdi => {
-          if (!kisitlamaGorevKapasite[gorevAdi]) {
-            const sutunSayisi = gorevler.filter(g => g.ad === gorevAdi).length;
-            kisitlamaGorevKapasite[gorevAdi] = {
+          const rol = gorevRolAnahtari(gorevAdi);
+          if (!kisitlamaGorevKapasite[rol]) {
+            const sutunSayisi = gorevler.filter(g => gorevRolleriAyni(g, gorevAdi)).length;
+            kisitlamaGorevKapasite[rol] = {
               sutunSayisi,
               weSlot: weGunleri.length * sutunSayisi,
               wdSlot: wdGunleri.length * sutunSayisi
@@ -6146,13 +6194,16 @@
           const kisitliGorev = kisitlamaMap[String(p.id)];
           const dagilim = kisitlamaDagilimMap[String(p.id)];
 
-          if (kisitliGorev && kisitlamaGorevKapasite[kisitliGorev]) {
+          const kisitliRol = gorevRolAnahtari(kisitliGorev);
+          if (kisitliGorev && kisitlamaGorevKapasite[kisitliRol]) {
             // KISITLAMALI KİŞİ: Sadece kendi görevine atanabilir
-            const gorevInfo = kisitlamaGorevKapasite[kisitliGorev];
+            const gorevInfo = kisitlamaGorevKapasite[kisitliRol];
 
             // Taşma görevi varsa, taşma görevinin kapasitesini de ekle
             const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-            const tasmaGorevInfo = tasmaGorevi ? kisitlamaGorevKapasite[tasmaGorevi] : null;
+            const tasmaGorevInfo = tasmaGorevi
+              ? kisitlamaGorevKapasite[gorevRolAnahtari(tasmaGorevi)]
+              : null;
             const toplamWeSlot = gorevInfo.weSlot + (tasmaGorevInfo?.weSlot || 0);
             const toplamWdSlot = gorevInfo.wdSlot + (tasmaGorevInfo?.wdSlot || 0);
 
@@ -6306,9 +6357,10 @@
 
           exclusiveKisitlamalar.forEach(k => {
             const gorevAdi = k.gorevAdi;
-            const sutunSayisi = gorevler.filter(g => g.ad === gorevAdi).length;
+            const sutunSayisi = gorevler.filter(g => gorevRolleriAyni(g, gorevAdi)).length;
             const gorevKapasitesi = gunSayisi * sutunSayisi;
-            const kisiSayisi = gorevKisitlamaSayisi[gorevAdi] || 1;
+            const kisiSayisi = Object.entries(gorevKisitlamaSayisi)
+              .find(([rol]) => gorevRolleriAyni(rol, gorevAdi))?.[1] || 1;
 
             // Kapasiteyi kişi sayısına böl
             const limit = Math.ceil(gorevKapasitesi / kisiSayisi);
@@ -6326,10 +6378,14 @@
 
           // EXCLUSIVE MOD: Bu görev sadece kısıtlamalı kişilere mi ait?
           // Artık kişi bazlı exclusive kontrolü
-          if (exclusiveGorevler.has(gorev.ad)) {
+          const gorevRol = gorevRolAnahtari(gorev);
+          const exclusiveRol = [...exclusiveGorevler].some(rol => gorevRolAnahtari(rol) === gorevRol);
+          if (exclusiveRol) {
             // Bu göreve sadece o göreve kısıtlı kişiler atanabilir
             const kisitliGorev = kisitlamaMap[String(p.id)];
-            if (kisitliGorev !== gorev.ad) return false;
+            const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
+            if (!gorevRolleriAyni(kisitliGorev, gorev)
+              && !gorevRolleriAyni(tasmaGorevi, gorev)) return false;
           }
 
           // DENGE: Soft limit
@@ -6346,10 +6402,10 @@
           }
 
           const kisitliGorev = kisitlamaMap[String(p.id)];
-          if (kisitliGorev && gorev.ad !== kisitliGorev) {
+          if (kisitliGorev && !gorevRolleriAyni(kisitliGorev, gorev)) {
             // Taşma görevi kontrolü: ana görev değilse taşma görevine atanabilir mi?
             const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-            if (!tasmaGorevi || gorev.ad !== tasmaGorevi) {
+            if (!gorevRolleriAyni(tasmaGorevi, gorev)) {
               return false;
             }
             // Taşma görevine atanabilir — devam et
@@ -6758,7 +6814,7 @@
           // Özel görev kotalarını sıfırla
           p.gorevKotalari = p.gorevKotalari || {};
           ozelGorevler.forEach(g => {
-            if (!p.gorevKotalari[g]) p.gorevKotalari[g] = 0;
+            if (gorevKotaOku(p, g) <= 0) gorevKotaYaz(p, g, 0);
           });
         });
 
@@ -6824,7 +6880,7 @@
     }
 
     // Özel görev kotalarını dengeli dağıt
-    function ozelGorevKotalariniDagit(ozelGorevler, gunSayisi) {
+    function ozelGorevKotalariniDagit(ozelGorevler, gunSayisi, backendKotalari = null, kotaOverrides = null) {
       if (ozelGorevler.length === 0) return;
       const hedefToplamlariHazir = personelListesi.some(p =>
         GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0) > 0
@@ -6836,6 +6892,15 @@
       console.group('[KOTA DAĞITIM] Başladı');
 
       const { yil, ay } = getYilAy();
+      const backendKotaHaritasi = backendKotalari && typeof backendKotalari === 'object'
+        ? backendKotalari : {};
+      const kotaOverrideHaritasi = kotaOverrides && typeof kotaOverrides === 'object'
+        ? kotaOverrides : {};
+      const korunanKotaRolleri = {};
+      const kotaRolunuKoru = (personelId, gorev) => {
+        const roller = korunanKotaRolleri[String(personelId)] || [];
+        return roller.some(rol => gorevRolleriAyni(rol, gorev));
+      };
 
       // Her özel görev için kapasite hesapla (ayarlardan veya varsayılandan)
       const gorevKapasite = {};
@@ -6851,8 +6916,8 @@
       // Manuel atamaları düş
       manuelAtamalar.forEach(m => {
         if (m.gun < 1 || m.gun > gunSayisi) return;
-        const gorevAdi = m.gorevAdi;
-        if (ozelGorevler.includes(gorevAdi) && gorevKapasite[gorevAdi] > 0) {
+        const gorevAdi = ozelGorevler.find(rol => gorevRolleriAyni(rol, m.gorevAdi));
+        if (gorevAdi && gorevKapasite[gorevAdi] > 0) {
           gorevKapasite[gorevAdi]--;
         }
       });
@@ -6860,16 +6925,57 @@
       // Önce tüm kotaları sıfırla (manuel atamalar hariç)
       const manuelKotaHaritasi = {};
       personelListesi.forEach(p => {
-        if (!p.gorevKotalari) p.gorevKotalari = {};
         manuelKotaHaritasi[String(p.id)] = {};
+        p.gorevKotalari = {};
+        korunanKotaRolleri[String(p.id)] = [];
         ozelGorevler.forEach(g => {
           // Manuel atama sayısını hesapla
           const manuelSayisi = manuelAtamalar.filter(m =>
-            String(m.personelId) === String(p.id) && m.gorevAdi === g
+            String(m.personelId) === String(p.id) && gorevRolleriAyni(m.gorevAdi, g)
           ).length;
           manuelKotaHaritasi[String(p.id)][g] = manuelSayisi;
-          p.gorevKotalari[g] = manuelSayisi;
+          gorevKotaYaz(p, g, manuelSayisi);
         });
+
+        // OR-Tools tarafından hesaplanan kişi görev kotaları sabittir. Bunları
+        // manuel başlangıç değerlerinin üzerine taşı ve kapasiteden düş.
+        const backendKotalariKisi = backendKotaHaritasi[String(p.id)];
+        const overrideKotalariKisi = kotaOverrideHaritasi[String(p.id)];
+        if (backendKotalariKisi && typeof backendKotalariKisi === 'object') {
+          const backendPersonel = { gorevKotalari: backendKotalariKisi };
+          ozelGorevler.forEach(g => {
+            const manuelSayisi = manuelKotaHaritasi[String(p.id)][g] || 0;
+            const backendKota = gorevKotaOku(backendPersonel, g);
+            if (Object.keys(backendKotalariKisi).some(rol => gorevRolleriAyni(rol, g))) {
+              korunanKotaRolleri[String(p.id)].push(g);
+            }
+            const overrideHasRole = overrideKotalariKisi && typeof overrideKotalariKisi === 'object'
+              && Object.keys(overrideKotalariKisi).some(rol => gorevRolleriAyni(rol, g));
+            const overrideKota = overrideHasRole
+              ? gorevKotaOku({ gorevKotalari: overrideKotalariKisi }, g)
+              : null;
+            if (overrideHasRole) {
+              korunanKotaRolleri[String(p.id)].push(g);
+            }
+            const korunacakKota = overrideKota !== null
+              ? Math.max(manuelSayisi, overrideKota)
+              : Math.max(manuelSayisi, backendKota);
+            const mevcutKota = gorevKotaOku(p, g);
+            gorevKotaYaz(p, g, korunacakKota);
+            gorevKapasite[g] -= Math.max(0, korunacakKota - mevcutKota);
+          });
+        } else if (overrideKotalariKisi && typeof overrideKotalariKisi === 'object') {
+          ozelGorevler.forEach(g => {
+            if (!Object.keys(overrideKotalariKisi).some(rol => gorevRolleriAyni(rol, g))) return;
+            korunanKotaRolleri[String(p.id)].push(g);
+            const manuelSayisi = manuelKotaHaritasi[String(p.id)][g] || 0;
+            const overrideKota = gorevKotaOku({ gorevKotalari: overrideKotalariKisi }, g);
+            const korunacakKota = Math.max(manuelSayisi, overrideKota);
+            const mevcutKota = gorevKotaOku(p, g);
+            gorevKotaYaz(p, g, korunacakKota);
+            gorevKapasite[g] -= Math.max(0, korunacakKota - mevcutKota);
+          });
+        }
       });
 
       console.log('[KOTA] Başlangıç kapasitesi (manuel düşüldükten sonra):', JSON.parse(JSON.stringify(gorevKapasite)));
@@ -6879,8 +6985,12 @@
         const personel = personelListesi.find(p => String(p.id) === String(k.personelId));
         if (!personel) return;
 
-        const gorevAdi = k.gorevAdi;
-        if (!ozelGorevler.includes(gorevAdi)) return;
+        const gorevAdi = ozelGorevler.find(rol => gorevRolleriAyni(rol, k.gorevAdi));
+        if (!gorevAdi) return;
+        const tasmaGorevi = ozelGorevler.find(rol => gorevRolleriAyni(rol, k.tasmaGorevi));
+
+        // Backend kotası kişi bazında verildiyse Step 1 bunu yeniden yazamaz.
+        if (kotaRolunuKoru(personel.id, gorevAdi)) return;
 
         // Kişinin toplam hedefini hesapla
         const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (personel.hedef?.[t] || 0), 0);
@@ -6902,7 +7012,7 @@
           atanicakKota = Math.max(manuelSayisi,
             Math.min(istenenKota, gorevKapasite[gorevAdi] + manuelSayisi)
           );
-          personel.gorevKotalari[gorevAdi] = atanicakKota;
+          gorevKotaYaz(personel, gorevAdi, atanicakKota);
 
           if (dagitimToplam > kisiIcinAzamiGorevToplami) {
             console.warn(`[KOTA-ADIM1] ${personel.ad} için ${gorevAdi} dağılımı toplam hedefi aşıyor; manuel diğer görevler korunarak ${dagitimToplam} → ${istenenKota} kırpıldı`);
@@ -6913,22 +7023,22 @@
           atanicakKota = Math.max(manuelSayisi,
             Math.min(istenenKota, gorevKapasite[gorevAdi] + manuelSayisi)
           );
-          personel.gorevKotalari[gorevAdi] = atanicakKota;
+          gorevKotaYaz(personel, gorevAdi, atanicakKota);
         }
 
         // Kapasiteden düş (manuel hariç)
         gorevKapasite[gorevAdi] -= (atanicakKota - manuelSayisi);
 
         // TAŞMA GÖREVİ: Ana görev kapasitesi yetmediyse, taşan kotayı taşma görevine ata
-        if (k.tasmaGorevi && ozelGorevler.includes(k.tasmaGorevi)) {
+        if (tasmaGorevi) {
           const hedeflenenToplam = typeof istenenKota === 'number' ? istenenKota : kisiIcinAzamiGorevToplami;
           const gercekAtanan = atanicakKota - manuelSayisi; // Manuel hariç gerçek atanan
           const tasanMiktar = Math.max(0, istenenKota - atanicakKota);
 
-          if (tasanMiktar > 0 && gorevKapasite[k.tasmaGorevi] > 0) {
-            const tasmaAtama = Math.min(tasanMiktar, gorevKapasite[k.tasmaGorevi]);
-            personel.gorevKotalari[k.tasmaGorevi] = (personel.gorevKotalari[k.tasmaGorevi] || 0) + tasmaAtama;
-            gorevKapasite[k.tasmaGorevi] -= tasmaAtama;
+          if (tasanMiktar > 0 && gorevKapasite[tasmaGorevi] > 0) {
+            const tasmaAtama = Math.min(tasanMiktar, gorevKapasite[tasmaGorevi]);
+            gorevKotaYaz(personel, tasmaGorevi, gorevKotaOku(personel, tasmaGorevi) + tasmaAtama);
+            gorevKapasite[tasmaGorevi] -= tasmaAtama;
             console.log(`Taşma: ${personel.ad} → ${gorevAdi} dolu, ${tasmaAtama} nöbet ${k.tasmaGorevi}'a taştı`);
           }
         }
@@ -6948,6 +7058,7 @@
           .map(id => personelListesi.find(p => String(p.id) === String(id)))
           .filter(p => {
             if (!p) return false;
+            if (kotaRolunuKoru(p.id, gorevAdi)) return false;
             // Kısıtlamalı mı? (başka göreve kısıtlı ise bu göreve atanamaz)
             const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
             if (kisitlama && kisitlama.gorevAdi !== gorevAdi) return false;
@@ -6965,8 +7076,8 @@
         havuzUyeleri.forEach(p => {
           if (!p.gorevKotalari) p.gorevKotalari = {};
           const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
-          const mevcutKota = p.gorevKotalari[gorevAdi] || 0;
-          const toplamMevcutKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+          const mevcutKota = gorevKotaOku(p, gorevAdi);
+          const toplamMevcutKota = gorevKotaToplami(p, ozelGorevler);
 
           // Toplam hedefi aşmasın (tüm görevlerdeki toplam kota)
           let eklenecek = kisiBasiKota + (kalanMod > 0 ? 1 : 0);
@@ -6975,7 +7086,7 @@
           const maxEklenebilir = toplamHedef - toplamMevcutKota;
           eklenecek = Math.min(eklenecek, Math.max(0, maxEklenebilir));
 
-          p.gorevKotalari[gorevAdi] = mevcutKota + eklenecek;
+          gorevKotaYaz(p, gorevAdi, mevcutKota + eklenecek);
           gorevKapasite[gorevAdi] -= eklenecek;
         });
 
@@ -7014,14 +7125,17 @@
           // Uygun adayları bul
           const adaylar = personelListesi
             .filter(p => {
+              if (kotaRolunuKoru(p.id, gorevAdi)) return false;
               // Kısıtlamalı mı?
               const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
               if (kisitlama) {
-                if (kisitlama.gunTipiDagilimi && kisitlama.gorevAdi !== gorevAdi) {
+                const anaGorev = gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi);
+                const tasmaGorev = gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi);
+                if (!anaGorev && !tasmaGorev && kisitlama.gunTipiDagilimi) {
                   const dagitimToplam = GUN_TIPLERI.reduce((s, t) => s + (kisitlama.gunTipiDagilimi[t] || 0), 0);
                   const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
                   if (dagitimToplam >= toplamHedef) return false;
-                } else {
+                } else if (!anaGorev && !tasmaGorev) {
                   return false;
                 }
               }
@@ -7035,10 +7149,10 @@
               const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
               if (toplamHedef === 0) return false;
 
-              const mevcutKota = p.gorevKotalari?.[gorevAdi] || 0;
+              const mevcutKota = gorevKotaOku(p, gorevAdi);
               if (mevcutKota >= toplamHedef) return false;
 
-              const toplamKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+              const toplamKota = gorevKotaToplami(p, ozelGorevler);
               if (toplamKota >= toplamHedef) return false;
 
               return true;
@@ -7050,13 +7164,13 @@
               if (aHavuz !== bHavuz) return aHavuz - bHavuz;
 
               // Toplam kotası az olanı öncelikle
-              const kotaA = ozelGorevler.reduce((s, g) => s + (a.gorevKotalari?.[g] || 0), 0);
-              const kotaB = ozelGorevler.reduce((s, g) => s + (b.gorevKotalari?.[g] || 0), 0);
+              const kotaA = gorevKotaToplami(a, ozelGorevler);
+              const kotaB = gorevKotaToplami(b, ozelGorevler);
               if (kotaA !== kotaB) return kotaA - kotaB;
 
               // Bu görev için kotası az olanı öncelikle
-              const gKotaA = a.gorevKotalari?.[gorevAdi] || 0;
-              const gKotaB = b.gorevKotalari?.[gorevAdi] || 0;
+              const gKotaA = gorevKotaOku(a, gorevAdi);
+              const gKotaB = gorevKotaOku(b, gorevAdi);
               if (gKotaA !== gKotaB) return gKotaA - gKotaB;
 
               // Geçmişte bu görevi az tutanı öncelikle
@@ -7067,7 +7181,7 @@
 
           if (adaylar.length > 0) {
             if (!adaylar[0].gorevKotalari) adaylar[0].gorevKotalari = {};
-            adaylar[0].gorevKotalari[gorevAdi] = (adaylar[0].gorevKotalari[gorevAdi] || 0) + 1;
+            gorevKotaYaz(adaylar[0], gorevAdi, gorevKotaOku(adaylar[0], gorevAdi) + 1);
             gorevKapasite[gorevAdi]--;
             toplamKalan--;
             herhangiAtandi = true;
@@ -7095,11 +7209,12 @@
         ozelGorevMeta[gorevAdi] = {
           ayriBina: gorevObj?.ayriBina === true,
           havuzlu: (gorevHavuzlari[gorevAdi] || []).length > 0,
-          kisitli: gorevKisitlamalari.some(k => k.gorevAdi === gorevAdi || k.tasmaGorevi === gorevAdi)
+          kisitli: gorevKisitlamalari.some(k => gorevRolleriAyni(k.gorevAdi, gorevAdi) || gorevRolleriAyni(k.tasmaGorevi, gorevAdi))
         };
       });
 
       const birlikteEsitlemeMuaf = (personel, gorevAdi) => {
+        if (kotaRolunuKoru(personel.id, gorevAdi)) return true;
         const meta = ozelGorevMeta[gorevAdi] || {};
         const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
         const normalizeRole = ad => normalizeGorevAdi(ad || '');
@@ -7133,7 +7248,9 @@
 
         // Her görev için grup içindeki minimum kotayı bul
         ozelGorevler.forEach(gorevAdi => {
-          const uygunKisiler = kisiler.filter(p => !birlikteEsitlemeMuaf(p, gorevAdi));
+          const uygunKisiler = kisiler.filter(p =>
+            !kotaRolunuKoru(p.id, gorevAdi) && !birlikteEsitlemeMuaf(p, gorevAdi)
+          );
           if (uygunKisiler.length < 2) {
             const muafAdlar = kisiler
               .filter(p => birlikteEsitlemeMuaf(p, gorevAdi))
@@ -7144,7 +7261,7 @@
             return;
           }
 
-          const kotalar = uygunKisiler.map(p => p.gorevKotalari?.[gorevAdi] || 0);
+          const kotalar = uygunKisiler.map(p => gorevKotaOku(p, gorevAdi));
           const minKota = Math.min(...kotalar);
           const maxKota = Math.max(...kotalar);
 
@@ -7153,21 +7270,23 @@
             // Fazla kotaları hesapla (toplam korunacak)
             let fazlaKota = 0;
             uygunKisiler.forEach(p => {
-              const mevcut = p.gorevKotalari?.[gorevAdi] || 0;
-              if (mevcut > minKota) {
-                fazlaKota += (mevcut - minKota);
-              }
+              const mevcut = gorevKotaOku(p, gorevAdi);
+              const manuelTaban = manuelKotaHaritasi[String(p.id)]?.[gorevAdi] || 0;
+              const hedefKota = Math.max(minKota, manuelTaban);
+              if (mevcut > hedefKota) fazlaKota += (mevcut - hedefKota);
             });
 
             // Herkesi minimum kotaya eşitle ve fazlayı kapasiteye geri ver
             uygunKisiler.forEach(p => {
               if (!p.gorevKotalari) p.gorevKotalari = {};
-              const mevcut = p.gorevKotalari[gorevAdi] || 0;
-              const fark = mevcut - minKota;
+              const mevcut = gorevKotaOku(p, gorevAdi);
+              const manuelTaban = manuelKotaHaritasi[String(p.id)]?.[gorevAdi] || 0;
+              const hedefKota = Math.max(minKota, manuelTaban);
+              const fark = mevcut - hedefKota;
               if (fark > 0) {
                 gorevKapasite[gorevAdi] += fark; // Düşürülen kotayı kapasiteye geri ekle
               }
-              p.gorevKotalari[gorevAdi] = minKota;
+              gorevKotaYaz(p, gorevAdi, hedefKota);
             });
 
             // Fazla kotaları grup dışındaki kişilere dağıt
@@ -7176,20 +7295,23 @@
               const digerAdaylar = personelListesi
                 .filter(p => {
                   if (grupIds.includes(String(p.id))) return false;
+                  if (kotaRolunuKoru(p.id, gorevAdi)) return false;
                   const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
-                  if (kisitlama && kisitlama.gorevAdi !== gorevAdi) return false;
+                  if (kisitlama
+                    && !gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi)
+                    && !gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi)) return false;
                   // Havuz kontrolü: Bu görevin havuzu varsa, sadece havuz üyeleri aday olabilir
                   const havuz = gorevHavuzlari[gorevAdi];
                   if (havuz && havuz.length > 0) {
                     if (!havuz.some(id => String(id) === String(p.id))) return false;
                   }
                   const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
-                  const toplamKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+                  const toplamKota = gorevKotaToplami(p, ozelGorevler);
                   return toplamKota < toplamHedef;
                 })
                 .sort((a, b) => {
-                  const kotaA = a.gorevKotalari?.[gorevAdi] || 0;
-                  const kotaB = b.gorevKotalari?.[gorevAdi] || 0;
+                  const kotaA = gorevKotaOku(a, gorevAdi);
+                  const kotaB = gorevKotaOku(b, gorevAdi);
                   return kotaA - kotaB;
                 });
 
@@ -7200,7 +7322,7 @@
                   break;
                 }
                 if (!aday.gorevKotalari) aday.gorevKotalari = {};
-                aday.gorevKotalari[gorevAdi] = (aday.gorevKotalari[gorevAdi] || 0) + 1;
+                gorevKotaYaz(aday, gorevAdi, gorevKotaOku(aday, gorevAdi) + 1);
                 gorevKapasite[gorevAdi]--;
                 fazlaKota--;
                 console.log(`[KOTA-ADIM3] Fazla kota aktarıldı: ${aday.ad} → ${gorevAdi} (+1), kalan kapasite: ${gorevKapasite[gorevAdi]}`);
@@ -7225,18 +7347,19 @@
 
       Object.entries(gorevHavuzlari).forEach(([gorevAdi, havuzIds]) => {
         if (!havuzIds || havuzIds.length === 0) return;
-        if (!ozelGorevler.includes(gorevAdi)) return;
+        if (!ozelGorevAilesiMi(ozelGorevler, gorevAdi)) return;
 
         havuzIds.forEach(havuzId => {
           const personel = personelListesi.find(p => String(p.id) === String(havuzId));
           if (!personel) return;
+          if (kotaRolunuKoru(personel.id, gorevAdi)) return;
 
           // Kısıtlamalı ise atla
           const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
           if (kisitlama) return;
 
           // Toplam kotayı hesapla
-          const toplamKota = ozelGorevler.reduce((s, g) => s + (personel.gorevKotalari?.[g] || 0), 0);
+          const toplamKota = gorevKotaToplami(personel, ozelGorevler);
           const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (personel.hedef?.[t] || 0), 0);
 
           // Ortalama altında mı?
@@ -7244,11 +7367,22 @@
             const eksik = Math.min(aylikOrtalama - toplamKota, toplamHedef - toplamKota);
 
             // Eksik miktarı önce KENDİ havuz görevine, sonra diğer görevlere dağıt
-            const gorevSirasi = [gorevAdi, ...ozelGorevler.filter(g => g !== gorevAdi)];
+            const gorevSirasi = [gorevAdi, ...ozelGorevler.filter(g => !gorevRolleriAyni(g, gorevAdi))];
             let kalanEksik = eksik;
 
             for (const hedefGorev of gorevSirasi) {
               if (kalanEksik <= 0) break;
+              const hedefKisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
+              if (hedefKisitlama
+                && !gorevRolleriAyni(hedefKisitlama.gorevAdi, hedefGorev)
+                && !gorevRolleriAyni(hedefKisitlama.tasmaGorevi, hedefGorev)) {
+                continue;
+              }
+              const hedefHavuz = gorevHavuzlari[hedefGorev];
+              if (hedefHavuz && hedefHavuz.length > 0
+                && !hedefHavuz.some(id => String(id) === String(personel.id))) {
+                continue;
+              }
               if (gorevKapasite[hedefGorev] <= 0) {
                 if (hedefGorev !== gorevAdi) {
                   console.warn(`[KOTA-ADIM4] ⚠️ ${hedefGorev} kapasitesi dolu! Havuz tamamlama atlandı`);
@@ -7257,7 +7391,7 @@
               }
               if (!personel.gorevKotalari) personel.gorevKotalari = {};
               const atanicak = Math.min(kalanEksik, gorevKapasite[hedefGorev]);
-              personel.gorevKotalari[hedefGorev] = (personel.gorevKotalari[hedefGorev] || 0) + atanicak;
+              gorevKotaYaz(personel, hedefGorev, gorevKotaOku(personel, hedefGorev) + atanicak);
               gorevKapasite[hedefGorev] -= atanicak;
               kalanEksik -= atanicak;
               console.log(`[KOTA-ADIM4] Havuz tamamlama: ${personel.ad} → ${hedefGorev} (+${atanicak}), kalan kapasite: ${gorevKapasite[hedefGorev]}`);
@@ -7308,16 +7442,19 @@
 
           const adaylar5 = personelListesi
             .filter(p => {
+              if (kotaRolunuKoru(p.id, gorevAdi)) return false;
               // Kısıtlamalı ve tüm hedefi kısıtlı göreve gidiyorsa atla
               const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
               if (kisitlama) {
-                if (kisitlama.gunTipiDagilimi && kisitlama.gorevAdi !== gorevAdi) {
+                const anaGorev = gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi);
+                const tasmaGorev = gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi);
+                if (!anaGorev && !tasmaGorev && kisitlama.gunTipiDagilimi) {
                   const dagitimToplam = GUN_TIPLERI.reduce((s, t) => s + (kisitlama.gunTipiDagilimi[t] || 0), 0);
                   const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
                   if (dagitimToplam >= toplamHedef) {
                     return logRed('kisitli_tum_hedefi_dolu', p, `${kisitlama.gorevAdi} dagitim=${dagitimToplam}/${toplamHedef}`);
                   }
-                } else {
+                } else if (!anaGorev && !tasmaGorev) {
                   return logRed('kisitli_diger_gorev', p, kisitlama.gorevAdi || 'kisitli');
                 }
               }
@@ -7333,7 +7470,7 @@
               const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
               if (toplamHedef === 0) return logRed('hedef_yok', p);
 
-              const toplamKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+              const toplamKota = gorevKotaToplami(p, ozelGorevler);
               if (toplamKota >= toplamHedef) {
                 return logRed('toplam_hedef_dolu', p, `${toplamKota}/${toplamHedef}`);
               }
@@ -7342,18 +7479,18 @@
             })
             .sort((a, b) => {
               // Toplam kotası az olanı öncelikle
-              const kotaA = ozelGorevler.reduce((s, g) => s + (a.gorevKotalari?.[g] || 0), 0);
-              const kotaB = ozelGorevler.reduce((s, g) => s + (b.gorevKotalari?.[g] || 0), 0);
+              const kotaA = gorevKotaToplami(a, ozelGorevler);
+              const kotaB = gorevKotaToplami(b, ozelGorevler);
               if (kotaA !== kotaB) return kotaA - kotaB;
 
-              const gKotaA = a.gorevKotalari?.[gorevAdi] || 0;
-              const gKotaB = b.gorevKotalari?.[gorevAdi] || 0;
+              const gKotaA = gorevKotaOku(a, gorevAdi);
+              const gKotaB = gorevKotaOku(b, gorevAdi);
               return gKotaA - gKotaB;
             });
 
           if (adaylar5.length > 0) {
             if (!adaylar5[0].gorevKotalari) adaylar5[0].gorevKotalari = {};
-            adaylar5[0].gorevKotalari[gorevAdi] = (adaylar5[0].gorevKotalari[gorevAdi] || 0) + 1;
+            gorevKotaYaz(adaylar5[0], gorevAdi, gorevKotaOku(adaylar5[0], gorevAdi) + 1);
             gorevKapasite[gorevAdi]--;
             toplamKalan5--;
             herhangiAtandi5 = true;
@@ -7381,7 +7518,7 @@
       console.log('[KOTA] === DAĞITIM ÖZET RAPORU ===');
       console.log('[KOTA] Son kapasite durumu:', JSON.parse(JSON.stringify(gorevKapasite)));
       ozelGorevler.forEach(g => {
-        const toplamAtanan = personelListesi.reduce((s, p) => s + (p.gorevKotalari?.[g] || 0), 0);
+        const toplamAtanan = personelListesi.reduce((s, p) => s + gorevKotaOku(p, g), 0);
         const baslangic = gorevKapasiteAyar[g]?.toplam > 0 ? gorevKapasiteAyar[g].toplam : gunSayisi * gorevSutunSayisi(g);
         const kalanKap = gorevKapasite[g];
         const sayimFarki = baslangic - toplamAtanan;
@@ -7601,6 +7738,17 @@
         // WE/WD hesapla (Cuma artık WE'de)
         const weAtanan = p.hedef.cum + p.hedef.cmt + p.hedef.pzr;
         const wdAtanan = p.hedef.hici + p.hedef.prs;
+        const weMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
+          .filter(gun => !personelIzinliMi(p, gun) && isWEGun(getGunTipi(yil, ay, gun))).length;
+        const wdMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
+          .filter(gun => !personelIzinliMi(p, gun) && isWDGun(getGunTipi(yil, ay, gun))).length;
+        const gorevKisit = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
+        const dagilimWE = gorevKisit?.gunTipiDagilimi
+          ? WE_TIPLERI.reduce((s, tip) => s + (Number(gorevKisit.gunTipiDagilimi[tip]) || 0), 0)
+          : null;
+        const dagilimWD = gorevKisit?.gunTipiDagilimi
+          ? WD_TIPLERI.reduce((s, tip) => s + (Number(gorevKisit.gunTipiDagilimi[tip]) || 0), 0)
+          : null;
 
         // Yıllık toplam hesapla
         const yillik = yillikToplamHesapla(p);
@@ -7610,10 +7758,10 @@
         let durumClass = 'badge-ok';
 
         // WE/WD denge kontrolü
-        if (weAtanan === 0 && toplam > 0) {
+        if (weAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWE !== 0) {
           durum = '⚠️ WE yok';
           durumClass = 'badge-warn';
-        } else if (wdAtanan === 0 && toplam > 0) {
+        } else if (wdAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWD !== 0) {
           durum = '⚠️ WD yok';
           durumClass = 'badge-warn';
         }
@@ -7696,7 +7844,18 @@
         const musaitlik = kisiMusaitlikHesapla(p, gunSayisi, yil, ay, araGun);
         const weHedef = p.hedef.cum + p.hedef.cmt + p.hedef.pzr;
         const wdHedef = p.hedef.hici + p.hedef.prs;
-        return { ...p, toplam, mazeretSayisi, musaitlik, weHedef, wdHedef };
+        const kisit = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
+        const weMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
+          .filter(gun => !personelIzinliMi(p, gun) && isWEGun(getGunTipi(yil, ay, gun))).length;
+        const wdMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
+          .filter(gun => !personelIzinliMi(p, gun) && isWDGun(getGunTipi(yil, ay, gun))).length;
+        const dagilimWE = kisit?.gunTipiDagilimi
+          ? WE_TIPLERI.reduce((s, tip) => s + (Number(kisit.gunTipiDagilimi[tip]) || 0), 0)
+          : null;
+        const dagilimWD = kisit?.gunTipiDagilimi
+          ? WD_TIPLERI.reduce((s, tip) => s + (Number(kisit.gunTipiDagilimi[tip]) || 0), 0)
+          : null;
+        return { ...p, toplam, mazeretSayisi, musaitlik, weHedef, wdHedef, weMusait, wdMusait, dagilimWE, dagilimWD };
       });
 
       // ── 2. Gün bazlı detaylı analiz ──
@@ -7739,15 +7898,15 @@
       const ozelGorevler = getOzelGorevler();
       const kisitlamaAnalizleri = [];
       ozelGorevler.forEach(gorevAdi => {
-        const gorevSlotSayisi = gorevler.filter(g => (g.baseName || g.ad) === gorevAdi).length;
+        const gorevSlotSayisi = gorevler.filter(g => gorevRolleriAyni(g, gorevAdi)).length;
         const gunlukIhtiyac = gorevSlotSayisi;
 
         // Bu göreve kotası olan TÜM personeli bul
-        const kotaliPersoneller = personelListesi.filter(p => (p.gorevKotalari?.[gorevAdi] || 0) > 0);
-        const toplamKota = kotaliPersoneller.reduce((s, p) => s + (p.gorevKotalari?.[gorevAdi] || 0), 0);
+        const kotaliPersoneller = personelListesi.filter(p => gorevKotaOku(p, gorevAdi) > 0);
+        const toplamKota = kotaliPersoneller.reduce((s, p) => s + gorevKotaOku(p, gorevAdi), 0);
 
         // Bu göreve kısıtlı kişiler
-        const kisitliKisiler = gorevKisitlamalari.filter(k => k.gorevAdi === gorevAdi);
+        const kisitliKisiler = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, gorevAdi));
 
         // Görev havuzu üyeleri
         const havuzIds = gorevHavuzlari[gorevAdi] || [];
@@ -7866,7 +8025,12 @@
       }
 
       // WE/WD dengesizliği
-      const weWdProblem = personelAnalizleri.filter(p => p.toplam >= 3 && (p.weHedef === 0 || p.wdHedef === 0));
+      const weWdProblem = personelAnalizleri.filter(p => {
+        if (p.toplam < 3 || p.weMusait <= 0 || p.wdMusait <= 0) return false;
+        const weZorunlu = p.dagilimWE !== 0;
+        const wdZorunlu = p.dagilimWD !== 0;
+        return (p.weHedef === 0 && weZorunlu) || (p.wdHedef === 0 && wdZorunlu);
+      });
       if (weWdProblem.length > 0) {
         uyarilar.push(`${weWdProblem.length} kisi sadece WE veya sadece WD nobeti almis. Denge icin her iki tipten de atanmasi onerilir.`);
       }
@@ -8334,7 +8498,7 @@
 
       personelListesi.forEach(p => {
         ozelGorevler.forEach(g => {
-          gorevToplam[g] += p.gorevKotalari?.[g] || 0;
+          gorevToplam[g] += gorevKotaOku(p, g);
         });
       });
 
@@ -8438,7 +8602,7 @@
       tbody.innerHTML = '';
       personelListesi.forEach((p, idx) => {
         const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
-        const toplamKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+        const toplamKota = gorevKotaToplami(p, ozelGorevler);
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -8446,7 +8610,7 @@
       <td><span class="badge ${toplamKota === toplamHedef ? 'badge-ok' : 'badge-warn'}">${toplamKota}/${toplamHedef}</span></td>
       ${ozelGorevler.map(g => `
         <td style="background:#eff6ff;">
-          <input type="number" class="inp-cell gorev-kota-input" value="${p.gorevKotalari?.[g] || 0}" min="0"
+          <input type="number" class="inp-cell gorev-kota-input" value="${gorevKotaOku(p, g)}" min="0"
             style="background:#eff6ff;" data-personel-idx="${idx}" data-gorev="${escapeHtml(g)}">
         </td>
       `).join('')}
@@ -8540,7 +8704,7 @@
       if (kisitlama) {
         const kisitliGorev = kisitlama.gorevAdi;
         // Kısıtlı olduğu görevden farklı bir göreve kota atanıyorsa
-        if (gorevAdi !== kisitliGorev && yeniDeger > 0) {
+        if (!gorevRolleriAyni(gorevAdi, kisitliGorev) && yeniDeger > 0) {
           const uyari = `⚠️ ${p.ad} sadece "${kisitliGorev}" görevine kısıtlı.\n\n` +
             `"${gorevAdi}" görevine ${yeniDeger} kota atamak istiyorsunuz.\n\n` +
             `Onaylarsanız bu kişi için görev kısıtlaması KALDIRILACAK.\n` +
@@ -8568,7 +8732,7 @@
       // Personel satırındaki "Toplam Hedef" badge'ini güncelle
       const ozelGorevler = getOzelGorevler();
       const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
-      const toplamKota = ozelGorevler.reduce((s, g) => s + (p.gorevKotalari?.[g] || 0), 0);
+      const toplamKota = gorevKotaToplami(p, ozelGorevler);
 
       const tbody = document.getElementById('ozel-gorev-tbody');
       if (tbody && tbody.rows[idx]) {
@@ -8595,7 +8759,7 @@
 
       personelListesi.forEach(p => {
         ozelGorevler.forEach(g => {
-          toplamlar[g] += p.gorevKotalari?.[g] || 0;
+          toplamlar[g] += gorevKotaOku(p, g);
         });
       });
 
@@ -8750,12 +8914,21 @@
               const p = atanacakUyeler[i];
               const slotIdx = siraliBosSlotlar[i];
               const gorev = siraliGorevler[slotIdx];
-              const isOzelGorev = ozelGorevler.includes(gorev.ad);
+              const isOzelGorev = ozelGorevAilesiMi(ozelGorevler, gorev);
 
               // Özel görev kotası kontrolü
               if (isOzelGorev) {
-                const kota = p.gorevKotalari?.[gorev.ad] || 0;
-                if (kota === 0 || kisiAtama[p.id].gorevSayilari[gorev.ad] >= kota) {
+                const kota = gorevKotaOku(p, gorev);
+                if (kota === 0 || gorevSayisiOku(kisiAtama[p.id], gorev) >= kota) {
+                  atamaBasarili = false;
+                  break;
+                }
+                const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
+                const rolUygun = kisitlama && gorevRolleriAyni(kisitlama.gorevAdi, gorev);
+                if (rolUygun && kisitlama.gunTipiDagilimi
+                  && !kisiKisitliGorevGunTipineUygunMu(
+                    p, gun, gorev, atanan, siraliGorevler, kisitlama.gunTipiDagilimi
+                  )) {
                   atamaBasarili = false;
                   break;
                 }
@@ -8772,7 +8945,7 @@
                   kisiAtama[p.id].gunler.push(gun);
                   kisiAtama[p.id].tipSayilari[tip]++;
                   if (isOzelGorev) {
-                    kisiAtama[p.id].gorevSayilari[gorev.ad]++;
+                    gorevSayisiArtir(kisiAtama[p.id], gorev);
                   }
                 }
               });
@@ -8874,6 +9047,76 @@
     function normalizeGorevAdi(ad) {
       if (!ad) return '';
       return String(ad).replace(/ #\d+$/, '').trim();
+    }
+
+    function gorevRolAnahtari(gorev) {
+      if (gorev && typeof gorev === 'object') {
+        return normalizeGorevAdi(gorev.baseName || gorev.ad || '');
+      }
+      return normalizeGorevAdi(gorev || '');
+    }
+
+    function gorevRolleriAyni(a, b) {
+      const sol = gorevRolAnahtari(a);
+      const sag = gorevRolAnahtari(b);
+      return Boolean(sol && sag && sol === sag);
+    }
+
+    function ozelGorevAilesiMi(ozelGorevler, gorev) {
+      return ozelGorevler.some(rol => gorevRolleriAyni(rol, gorev));
+    }
+
+    function gorevKotaAnahtari(kotalar, gorev) {
+      const rol = gorevRolAnahtari(gorev);
+      const anahtarlar = Object.keys(kotalar || {});
+      return anahtarlar.find(key => normalizeGorevAdi(key) === rol)
+        || anahtarlar.find(key => gorevRolleriAyni(key, rol))
+        || rol;
+    }
+
+    function gorevKotaOku(personel, gorev) {
+      const anahtar = gorevKotaAnahtari(personel?.gorevKotalari, gorev);
+      return personel?.gorevKotalari?.[anahtar] || 0;
+    }
+
+    function gorevKotaYaz(personel, gorev, deger) {
+      if (!personel) return 0;
+      if (!personel.gorevKotalari) personel.gorevKotalari = {};
+      const anahtar = gorevKotaAnahtari(personel.gorevKotalari, gorev);
+      const sayi = Number.isFinite(Number(deger)) ? Math.max(0, Number(deger)) : 0;
+      personel.gorevKotalari[anahtar] = sayi;
+      return sayi;
+    }
+
+    function gorevKotaToplami(personel, ozelGorevler) {
+      return (ozelGorevler || []).reduce((toplam, gorev) => toplam + gorevKotaOku(personel, gorev), 0);
+    }
+
+    function gorevSayisiOku(kisiAtama, gorev) {
+      const anahtar = gorevKotaAnahtari(kisiAtama?.gorevSayilari, gorev);
+      return kisiAtama?.gorevSayilari?.[anahtar] || 0;
+    }
+
+    function gorevSayisiArtir(kisiAtama, gorev) {
+      const anahtar = gorevKotaAnahtari(kisiAtama?.gorevSayilari, gorev);
+      kisiAtama.gorevSayilari[anahtar] = (kisiAtama.gorevSayilari[anahtar] || 0) + 1;
+    }
+
+    function kisiKisitliGorevGunTipineUygunMu(personel, gun, gorev, atanan, siraliGorevler, gunTipiDagilimi) {
+      if (!personel || !gorev || !gunTipiDagilimi) return true;
+      const hedefTip = getGunTipi(getYilAy().yil, getYilAy().ay, gun);
+      const hedefKota = Number(gunTipiDagilimi[hedefTip] || 0);
+      let mevcut = 0;
+      Object.entries(atanan || {}).forEach(([gunNo, slotlar]) => {
+        const tip = getGunTipi(getYilAy().yil, getYilAy().ay, Number(gunNo));
+        if (tip !== hedefTip) return;
+        Object.entries(slotlar || {}).forEach(([slotIdx, pid]) => {
+          if (String(pid) !== String(personel.id)) return;
+          const atanmisGorev = siraliGorevler?.[Number(slotIdx)];
+          if (gorevRolleriAyni(atanmisGorev, gorev)) mevcut++;
+        });
+      });
+      return mevcut < hedefKota;
     }
 
     const BIRLIKTE_ESDEGER_AILE_ADI = 'AMELIYATHANE_MAVI_KOD_KVC';
@@ -10237,6 +10480,7 @@
         uyari.textContent = `Bilinçli kısmi çizelge — ${kanitEtiketi}. Bu gerçek görev-slotu çözümü salt okunur önizlemedir. Kalite/adalet optimizasyonu çalıştırılmadı; boş görevler aşağıda gösterilir.`;
       }
       onizlemeGuncelle();
+      kaydetDebounced();
       return true;
     }
 
@@ -10457,7 +10701,7 @@
         ad: g.ad,
         baseName: g.baseName || g.ad.replace(/ #\d+$/, ''),
         gorevAilesi: g.gorevAilesi || g.baseName || g.ad.replace(/ #\d+$/, ''),
-        exclusive: kisitlamaExclusive && gorevKisitlamalari.some(k => k.gorevAdi === g.ad || k.gorevAdi === (g.baseName || g.ad)),
+        exclusive: kisitlamaExclusive && gorevKisitlamalari.some(k => gorevRolleriAyni(k.gorevAdi, g)),
         ayriBina: g.ayriBina === true,
         binaId: g.binaId || (g.ayriBina ? `AYRI_BINA:${g.baseName || g.ad}` : 'ANA_BINA'),
         kritik: g.kritik === true,
@@ -10772,6 +11016,9 @@
 
         // Önizlemeyi güncelle
         onizlemeGuncelle();
+        // Başarılı çözümü sayfa yenilemesine karşı koru. Bulut yazımı mevcut
+        // senkronizasyon akışı tarafından gecikmeli olarak yürütülür.
+        kaydetDebounced();
 
       } catch (error) {
         console.error('Backend hatası:', error);
@@ -11246,8 +11493,11 @@
             }
 
             const gorev = siraliGorevler[parseInt(slotIdx)];
-            if (gorev && ozelGorevler.includes(gorev.ad)) {
-              kisiAtama[pid].gorevSayilari[gorev.ad]++;
+            const isOzelGorev = gorev && (typeof ozelGorevAilesiMi === 'function'
+              ? ozelGorevAilesiMi(ozelGorevler, gorev)
+              : ozelGorevler.some(rol => String(rol) === String(gorev.ad) || String(rol) === String(gorev.baseName)));
+            if (isOzelGorev) {
+              gorevSayisiArtir(kisiAtama[pid], gorev);
             }
           }
         }
@@ -11294,24 +11544,21 @@
         return;
       }
       if (!confirm(`${ay}/${yil} çizelgesini geçmişe kaydetmek istiyor musunuz? Bu ayın mevcut nöbet ve görev sayıları bu çizelgeyle değiştirilir; tekrar kaydetmek sayıları artırmaz.`)) return;
-      const oncekiPersoneller = personelListesi;
-      personelListesi = personelListesi.map(p => ({
+      const personeller = personelListesi.map(p => ({
         ...p,
         yillikGecmis: {
           ...(p.yillikGecmis || {}),
           [yil]: { ...(p.yillikGecmis?.[yil] || {}), [ay]: kayitlar[String(p.id)] }
         }
       }));
-      const kayitImzasi = cozumGirdiImzasiOlustur();
-      kaydedilenListe._girdiImzasi = kayitImzasi;
+      const kayitImzasi = cozumGirdiImzasiOlustur(personeller);
       try {
         // Aynı yıl/ay anahtarına snapshot yazılır: yeniden kayıt idempotenttir.
-        await kaydetDonem(yil, ay, true);
+        const kaydedildi = await kaydetDonem(yil, ay, true, { personeller, kayitImzasi });
+        if (!kaydedildi) throw new Error('Dönem kaydı tamamlanamadı.');
+        personelListesi = personeller;
+        kaydedilenListe._girdiImzasi = kayitImzasi;
       } catch (error) {
-        if (cozumGirdiImzasiOlustur() === kayitImzasi) {
-          personelListesi = oncekiPersoneller;
-          kaydedilenListe._girdiImzasi = cozumGirdiImzasiOlustur();
-        }
         alert('Geçmiş kaydedilemedi: ' + error.message);
         return;
       }
@@ -11491,8 +11738,11 @@
             kisiAtama[pid].tipSayilari[tip]++;
 
             const gorev = siraliGorevler[parseInt(slotIdx)];
-            if (gorev && ozelGorevler.includes(gorev.ad)) {
-              kisiAtama[pid].gorevSayilari[gorev.ad]++;
+            const isOzelGorev = gorev && (typeof ozelGorevAilesiMi === 'function'
+              ? ozelGorevAilesiMi(ozelGorevler, gorev)
+              : ozelGorevler.some(rol => String(rol) === String(gorev.ad) || String(rol) === String(gorev.baseName)));
+            if (isOzelGorev) {
+              gorevSayisiArtir(kisiAtama[pid], gorev);
             }
           }
         }
@@ -11664,7 +11914,7 @@
         if (slotIdx < 0 || slotIdx >= siraliGorevler.length) return;
 
         const gorev = siraliGorevler[slotIdx];
-        const isOzelGorev = gorev && ozelGorevler.includes(gorev.ad);
+        const isOzelGorev = gorev && ozelGorevAilesiMi(ozelGorevler, gorev);
         const tip = getGunTipi(yil, ay, m.gun);
 
         atanan[m.gun][slotIdx] = p.id;
@@ -11676,7 +11926,7 @@
         kisiAtama[p.id].manuelSayisi++;
 
         if (isOzelGorev) {
-          kisiAtama[p.id].gorevSayilari[gorev.ad]++;
+          gorevSayisiArtir(kisiAtama[p.id], gorev);
         }
       });
 
@@ -11717,18 +11967,24 @@
         }
 
         const kisitliGorev = kisitlamaMap[String(p.id)];
-        if (kisitliGorev && gorev.ad !== kisitliGorev) {
+        if (kisitliGorev && !gorevRolleriAyni(kisitliGorev, gorev)) {
           // Taşma görevi kontrolü
           const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-          if (!tasmaGorevi || gorev.ad !== tasmaGorevi) {
+          if (!gorevRolleriAyni(tasmaGorevi, gorev)) {
             return false;
           }
         }
 
         if (isOzelGorev) {
-          const kota = p.gorevKotalari?.[gorev.ad] || 0;
+          const kota = gorevKotaOku(p, gorev);
           if (kota === 0) return false;
-          if (kisiAtama[p.id].gorevSayilari[gorev.ad] >= kota) return false;
+          if (gorevSayisiOku(kisiAtama[p.id], gorev) >= kota) return false;
+          const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
+          const rolUygun = kisitlama && gorevRolleriAyni(kisitlama.gorevAdi, gorev);
+          if (rolUygun && kisitlama.gunTipiDagilimi
+            && !kisiKisitliGorevGunTipineUygunMu(
+              p, gun, gorev, atanan, siraliGorevler, kisitlama.gunTipiDagilimi
+            )) return false;
         }
 
         for (const kural of kurallar.filter(k => k.tur === 'ayri')) {
@@ -11836,7 +12092,7 @@
 
             const slot = siraliBosSlotlar[slotIdx];
             const gorev = siraliGorevler[slot];
-            const isOzelGorev = ozelGorevler.includes(gorev.ad);
+            const isOzelGorev = ozelGorevAilesiMi(ozelGorevler, gorev);
 
             atanan[gun][slot] = p.id;
             if (!kisiAtama[p.id].gunler.includes(gun)) {
@@ -11860,7 +12116,7 @@
             }
 
             if (isOzelGorev) {
-              kisiAtama[p.id].gorevSayilari[gorev.ad]++;
+              gorevSayisiArtir(kisiAtama[p.id], gorev);
             }
 
             slotIdx++;
@@ -11898,7 +12154,7 @@
             const slotIdx = gorev.slotIdx;
             if (atanan[gun][slotIdx] !== undefined) return;
 
-            const isOzelGorev = ozelGorevler.includes(gorev.ad);
+            const isOzelGorev = ozelGorevAilesiMi(ozelGorevler, gorev);
 
             let adaylar = personelListesi.filter(p => {
               if (!kisiAtanabilirMi(p, gun, gorev, isOzelGorev, mevcutAraGun)) return false;
@@ -11950,7 +12206,7 @@
             }
 
             if (isOzelGorev) {
-              kisiAtama[secilen.id].gorevSayilari[gorev.ad]++;
+              gorevSayisiArtir(kisiAtama[secilen.id], gorev);
             }
           });
         });
@@ -11963,7 +12219,7 @@
             const slotIdx = gorev.slotIdx;
             if (atanan[gun][slotIdx] !== undefined) return;
 
-            const isOzelGorev = ozelGorevler.includes(gorev.ad);
+            const isOzelGorev = ozelGorevAilesiMi(ozelGorevler, gorev);
 
             // AŞAMA 1: Bu gün tipinde hedefi olan kişileri bul
             let adaylar = personelListesi.filter(p => {
@@ -12025,8 +12281,8 @@
 
               // 3. Özel görev kotası
               if (isOzelGorev) {
-                const aKalan = (a.gorevKotalari?.[gorev.ad] || 0) - kisiAtama[a.id].gorevSayilari[gorev.ad];
-                const bKalan = (b.gorevKotalari?.[gorev.ad] || 0) - kisiAtama[b.id].gorevSayilari[gorev.ad];
+                const aKalan = gorevKotaOku(a, gorev) - gorevSayisiOku(kisiAtama[a.id], gorev);
+                const bKalan = gorevKotaOku(b, gorev) - gorevSayisiOku(kisiAtama[b.id], gorev);
                 if (bKalan !== aKalan) return bKalan - aKalan;
               }
 
@@ -12069,7 +12325,7 @@
             }
 
             if (isOzelGorev) {
-              kisiAtama[secilen.id].gorevSayilari[gorev.ad]++;
+              gorevSayisiArtir(kisiAtama[secilen.id], gorev);
             }
           });
         });
@@ -12574,7 +12830,7 @@
       catch (_) { return {}; }
     }
 
-    async function firestoreKaydet(data, uid, yil, ay) {
+    async function firestoreKaydet(data, uid, yil, ay, onay = null) {
       if (!isCloudSyncEligible() || auth.currentUser.uid !== uid) return false;
       const paket = JSON.parse(JSON.stringify(data));
       const key = getStorageKey(uid, yil, ay);
@@ -12598,6 +12854,9 @@
               throw hata;
             }
             if (auth?.currentUser?.uid !== uid) throw new Error('Oturum değişti.');
+            if (onay?.bildirim) {
+              await portalKarariniYaz(transaction, onay.bildirim, 'onaylandi', uid);
+            }
             transaction.set(docRef, {
               ...paket,
               _meta: { updatedAt: firebase.firestore.FieldValue.serverTimestamp(), version: 2, revision: beklenen + 1 }
@@ -12608,8 +12867,15 @@
           });
           _donemBulutRevizyonlari.set(key, beklenen + 1);
           _donemKayitHatalari.delete(key);
-          const ayniPaket = localStorage.getItem(key) === JSON.stringify(paket);
-          localStorage.setItem(`${key}_sync`, JSON.stringify({ pending: !ayniPaket, revision: beklenen + 1 }));
+          try {
+            if (onay) donemiYereleYaz(paket, uid, yil, ay);
+            const ayniPaket = localStorage.getItem(key) === JSON.stringify(paket);
+            localStorage.setItem(`${key}_sync`, JSON.stringify({ pending: !ayniPaket, revision: beklenen + 1 }));
+          } catch (yerelHata) {
+            // Sunucu işlemi tamamlandı. Yerel önbellek hatası bunu geri alamaz.
+            updateSyncStatus('error', 'Buluta kaydedildi. Bu cihazdaki kopya güncellenemedi.');
+            return true;
+          }
           updateSyncStatus(_bekleyenBulutKaydi || _bulutYazmaSayisi > 1 ? 'pending' : 'synced');
           return true;
         } catch (e) {
@@ -12783,8 +13049,19 @@
           ozet.gunler.push(gun);
           ozet.tipSayilari[tip]++;
           ozet.hedefKalan[tip] = Math.max(0, ozet.hedefKalan[tip] - 1);
-          const gorevAdi = siraliGorevler[Number(slot)].ad;
-          if (Object.hasOwn(ozet.gorevSayilari, gorevAdi)) ozet.gorevSayilari[gorevAdi]++;
+          const gorev = siraliGorevler[Number(slot)];
+          const isOzelGorev = typeof ozelGorevAilesiMi === 'function'
+            ? ozelGorevAilesiMi(ozelGorevler, gorev)
+            : ozelGorevler.some(rol => String(rol) === String(gorev?.ad)
+              || String(rol) === String(gorev?.baseName));
+          if (isOzelGorev) {
+            if (typeof gorevSayisiArtir === 'function') {
+              gorevSayisiArtir(ozet, gorev);
+            } else {
+              const gorevAdi = gorev?.ad || gorev?.baseName;
+              if (Object.hasOwn(ozet.gorevSayilari, gorevAdi)) ozet.gorevSayilari[gorevAdi]++;
+            }
+          }
         }
       }
 
@@ -12827,6 +13104,7 @@
           aragun: document.getElementById('inp-aragun').value,
           kurumProfili: getKurumProfili(),
           maxAraGun: document.getElementById('inp-max-aragun')?.value || 5,
+          adilDagitim: document.getElementById('inp-adil-dagitim')?.checked !== false,
           detayli: true, // Her zaman detaylı mod
           saatler: {
             hici: document.getElementById('saat-hici').value,
@@ -12840,15 +13118,48 @@
       };
     }
 
-    async function kaydetDonem(yil, ay, anindaBuluta = false) {
+    function donemiYereleYaz(data, uid, yil, ay) {
+      const metin = JSON.stringify(data);
+      localStorage.setItem(getStorageKey(uid, yil, ay), metin);
+      localStorage.setItem(`nobet_v2_${uid}`, metin);
+      sonDonemAnahtariniGuncelle(uid, yil, ay);
+    }
+
+    let donemOnayiSuruyor = false;
+
+    async function kaydetDonem(yil, ay, anindaBuluta = false, onay = null) {
+      if (donemOnayiSuruyor) return false;
       if (!veriYuklendi) return false;
       const uid = auth?.currentUser?.uid || 'LOCAL';
       const data = veriPaketiOlustur(yil, ay);
       const key = getStorageKey(uid, yil, ay);
+      if (onay) {
+        if (donemDegistiriliyor || aktifDonem?.yil !== yil || aktifDonem?.ay !== ay) return false;
+        if (onay.bildirim && !isCloudSyncEligible()) return false;
+        data.personelListesi = onay.personeller;
+        if (onay.bildirim) {
+          data.sonucSnapshot = null;
+          data.devirListesi = [];
+        } else if (data.sonucSnapshot) {
+          data.sonucSnapshot.girdiImzasi = onay.kayitImzasi;
+        }
+        if (isCloudSyncEligible()) {
+          // Onaylanmamış değişiklik yerel taslağa veya otomatik kayda girmesin.
+          const alanlar = [document.getElementById('main-app'), document.getElementById('portal-modal')].filter(Boolean);
+          donemOnayiSuruyor = true;
+          alanlar.forEach(el => { el.inert = true; });
+          try {
+            if (_bekleyenBulutKaydi) await bekleyenBulutKaydiniGonder();
+            const yazildi = await firestoreKaydet(data, uid, yil, ay, onay);
+            return yazildi && auth.currentUser?.uid === uid && aktifDonem?.yil === yil && aktifDonem?.ay === ay;
+          } finally {
+            alanlar.forEach(el => { el.inert = false; });
+            donemOnayiSuruyor = false;
+          }
+        }
+      }
       try {
-        localStorage.setItem(key, JSON.stringify(data));
-        localStorage.setItem(`nobet_v2_${uid}`, JSON.stringify(data));
-        sonDonemAnahtariniGuncelle(uid, yil, ay);
+        donemiYereleYaz(data, uid, yil, ay);
         if (isCloudSyncEligible()) {
           const oncekiSenkron = yerelSenkronBilgisi(key);
           const revizyon = oncekiSenkron.pending ? oncekiSenkron.revision : (_donemBulutRevizyonlari.get(key) ?? null);
@@ -12931,6 +13242,7 @@
       gorevKisitlamalari = [];
       gorevHavuzlari = {};
       gorevKapasiteAyar = {};
+      gorevKotaOverrides = {};
       kisitlamaIstisnalari = [];
       birlikteIstisnalari = [];
       araGunIstisnalari = [];
@@ -12948,6 +13260,7 @@
       document.getElementById('inp-aragun').value = 2;
       document.getElementById('inp-kurum-profili').value = 'genel';
       document.getElementById('inp-max-aragun').value = 5;
+      document.getElementById('inp-adil-dagitim').checked = true;
       GUN_TIPLERI.forEach(tip => {
         document.getElementById(`saat-${tip}`).value = SAAT_DEGER[tip];
       });
@@ -13148,6 +13461,7 @@
           // Checkbox'ı güncelle
           const exclusiveCheckbox = document.getElementById('kisitlama-exclusive');
           if (exclusiveCheckbox) exclusiveCheckbox.checked = kisitlamaExclusive;
+          document.getElementById('inp-adil-dagitim').checked = data.ayarlar?.adilDagitim !== false;
 
           if (data.ayarlar) {
             document.getElementById('inp-yil').value = String(yil);
@@ -13355,7 +13669,8 @@
         `  ✅ Görev havuzları\n` +
         `  ✅ Kapasite ayarları\n` +
         `  ✅ Genel ayarlar (günlük, ara gün, saatler)\n\n` +
-        `  ❌ Mazeretler sıfırlanacak\n` +
+        `  Mazeretler, izinler, eğitimler, raporlar ve sabit günler sıfırlanacak\n` +
+        `  Kişisel görev kotaları sıfırlanacak\n` +
         `  ❌ Manuel atamalar sıfırlanacak\n` +
         `  ❌ Tatiller sıfırlanacak\n` +
         `  ❌ İstisnalar sıfırlanacak\n` +
@@ -13374,8 +13689,12 @@
           // Mazeretleri, izinleri temizle (aya özgü)
           mazeretler: [],
           yillikIzinler: [],
-          nobetIzinleri: []
-          // hedef, yillikOzet, gorevKotalari vb. korunur
+          nobetIzinleri: [],
+          egitimler: [],
+          raporlar: [],
+          sabitler: [],
+          manuelAtamaSayisi: 0,
+          gorevKotalari: {}
         }));
 
         gorevler = (data.gorevler || []).map(normalizeLoadedGorev);
@@ -13387,7 +13706,7 @@
         gorevHavuzlari = data.gorevHavuzlari || {};
         kisitlamaExclusive = data.kisitlamaExclusive || false;
         gorevKapasiteAyar = data.gorevKapasiteAyar || {};
-        gorevKotaOverrides = data.gorevKotaOverrides || {};
+        gorevKotaOverrides = {};
 
         // AYA ÖZGÜ VERİLER — sıfırla
         resmiTatiller = [];
@@ -13397,12 +13716,17 @@
         araGunIstisnalari = [];
         kilitliHedefler = {};
         devirListesi = [];
+        hedeflerImzasi = null;
+        selectedCells = [];
         hedefleriBayatIsaretle('Önceki aydan kalıcı veriler taşındı.');
 
         // Genel ayarları çek (saat değerleri vb.) ama yıl/ay değiştirme
+        document.getElementById('inp-adil-dagitim').checked = data.ayarlar?.adilDagitim !== false;
         if (data.ayarlar) {
           document.getElementById('inp-gunluk').value = data.ayarlar.gunluk || 8;
           document.getElementById('inp-aragun').value = (data.ayarlar.aragun != null) ? data.ayarlar.aragun : 2;
+          document.getElementById('inp-kurum-profili').value = data.ayarlar.kurumProfili === '112' ? '112' : 'genel';
+          document.getElementById('inp-max-aragun').value = data.ayarlar.maxAraGun ?? 5;
           if (data.ayarlar.saatler) {
             document.getElementById('saat-hici').value = data.ayarlar.saatler.hici || 8;
             document.getElementById('saat-prs').value = data.ayarlar.saatler.prs || 8;
@@ -13462,7 +13786,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
-      if (event.target.id === 'inp-yil' || event.target.id === 'inp-ay' || event.target.type === 'file') return;
+      if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });
     document.addEventListener('DOMContentLoaded', () => {

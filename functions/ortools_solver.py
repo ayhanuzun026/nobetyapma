@@ -19,6 +19,7 @@ from utils import (
 )
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
+    gorev_rol_adi, yetkili_roller, kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
     SolverSonuc,
     WEIGHT_GOREV_KOTA, WEIGHT_GUN_TIPI, WEIGHT_YILLIK,
     WEIGHT_HOMOJEN, WEIGHT_MAX_ARA, WEIGHT_IZIN_YERLESIM,
@@ -192,10 +193,12 @@ class NobetSolver:
         
         self.role_slots = {}
         for s, gorev in enumerate(gorevler):
-            base = gorev.base_name if gorev.base_name else gorev.ad
+            base = self._normalize_role_name(gorev.base_name if gorev.base_name else gorev.ad)
             if base not in self.role_slots:
                 self.role_slots[base] = []
             self.role_slots[base].append(s)
+
+        self.kapali_roller = kapali_roller(self.personel_listesi)
 
         self.birlikte_family_slots = {}
         for s, gorev in enumerate(gorevler):
@@ -213,6 +216,7 @@ class NobetSolver:
         # Role bazli havuz ID'lerini mevcut personel ID'lerine normalize et
         normalized_havuzlar = {}
         for role, raw_ids in self.gorev_havuzlari.items():
+            role = self._normalize_role_name(role)
             matched_ids = set()
             for pid in raw_ids or []:
                 matched_id = find_matching_id(pid, self.personeller.keys())
@@ -234,7 +238,7 @@ class NobetSolver:
             key = (matched_id, gun)
             if key not in self.kisitlama_istisna_map:
                 self.kisitlama_istisna_map[key] = set()
-            self.kisitlama_istisna_map[key].add(istisna_gorev)
+            self.kisitlama_istisna_map[key].add(self._normalize_role_name(istisna_gorev))
         self.kisitlama_istisna_debug["gecerli_sayi"] = sum(
             len(v) for v in self.kisitlama_istisna_map.values()
         )
@@ -600,20 +604,47 @@ class NobetSolver:
         if slot_idx < 0 or slot_idx >= len(self.gorevler):
             return ""
         gorev = self.gorevler[slot_idx]
-        return gorev.base_name if gorev.base_name else gorev.ad
+        return self._normalize_role_name(gorev.base_name if gorev.base_name else gorev.ad)
+
+    _normalize_role_name = staticmethod(gorev_rol_adi)
+
+    def _gorev_gun_tipi_kotasi(self, personel: SolverPersonel, role: str, tip: str):
+        """Return the optional per-person role/day-type cap.
+
+        The frontend stores a day-type distribution on a restricted task. It
+        must survive into the final solver, where each physical slot of that
+        task family consumes one unit of the corresponding cap.
+        """
+        dagilimlar = getattr(personel, 'gorev_gun_tipi_dagilimlari', None) or {}
+        hedef = self._normalize_role_name(role)
+        for raw_role, dagilim in dagilimlar.items():
+            if self._normalize_role_name(raw_role) == hedef:
+                if isinstance(dagilim, dict) and tip in dagilim:
+                    try:
+                        return max(0, int(dagilim.get(tip, 0)))
+                    except (TypeError, ValueError):
+                        return 0
+        return None
 
     def _bina_id_by_slot(self, slot_idx: int) -> str:
         if slot_idx < 0 or slot_idx >= len(self.gorevler):
             return ""
         return str(getattr(self.gorevler[slot_idx], 'bina_id', '') or 'ANA_BINA')
 
-    @staticmethod
-    def _yetkili_roller(personel: SolverPersonel) -> Set[str]:
-        return {
-            str(role).strip()
-            for role in (getattr(personel, 'yetkili_gorevler', set()) or set())
-            if str(role).strip()
-        }
+    _yetkili_roller = staticmethod(yetkili_roller)
+
+    def _kisitli_goreve_uygun(self, p, role, gun):
+        return kisitli_goreve_uygun(
+            role, gorev_rol_adi(p.kisitli_gorev), gorev_rol_adi(p.tasma_gorevi),
+            self.kisitlama_istisna_map.get((p.id, gun), ()),
+        )
+
+    def _exclusive_goreve_uygun(self, p, role, exclusive_roles, yetkili_roller):
+        return exclusive_goreve_uygun(
+            role, gorev_rol_adi(p.kisitli_gorev), gorev_rol_adi(p.tasma_gorevi),
+            self.kapali_roller, exclusive_roles, yetkili_roller,
+            p.id in self.gorev_havuzlari.get(role, ()),
+        )
 
     def _hesapla_birlikte_grup_istatistikleri(self, atamalar: List[Dict]) -> List[Dict]:
         daily_assignments = {}
@@ -727,11 +758,7 @@ class NobetSolver:
                     for p2 in valid_ids[i + 1:]:
                         ayri_pairs.append((p1, p2))
 
-        exclusive_gorevler = set()
-        for gorev in self.gorevler:
-            if gorev.exclusive or bool(getattr(gorev, 'kritik', False)):
-                base = gorev.base_name if gorev.base_name else gorev.ad
-                exclusive_gorevler.add(base)
+        exclusive_gorevler = self._exclusive_roles_without_pool()
 
         per_person_day = {}
         per_slot_day = {}
@@ -790,8 +817,6 @@ class NobetSolver:
                     "gorev": role
                 })
 
-            allowed_exception_roles = self.kisitlama_istisna_map.get((pid, m.gun), set())
-            tasma_ok = p.tasma_gorevi and role == p.tasma_gorevi
             if yetkili_roller and role not in yetkili_roller:
                 conflicts.append({
                     "code": "YETKI_IHLALI",
@@ -802,13 +827,7 @@ class NobetSolver:
                     "yetkili_gorevler": sorted(yetkili_roller),
                     "gorev": role,
                 })
-            elif (
-                not yetkili_roller
-                and p.kisitli_gorev
-                and role != p.kisitli_gorev
-                and not tasma_ok
-                and role not in allowed_exception_roles
-            ):
+            if not self._kisitli_goreve_uygun(p, role, m.gun):
                 conflicts.append({
                     "code": "KISITLAMA_IHLALI",
                     "mesaj": f"{p.ad} kisitli gorevi disinda manuel atama almis",
@@ -819,25 +838,15 @@ class NobetSolver:
                     "gorev": role
                 })
 
-            if (
-                role in exclusive_gorevler
-                and role not in yetkili_roller
-                and p.kisitli_gorev != role
-                and p.tasma_gorevi != role
-            ):
-                # Havuz üyesi ise exclusive ihlali değil
-                havuz_ids = self.gorev_havuzlari.get(role)
-                if havuz_ids is not None and pid in havuz_ids:
-                    pass  # Havuz üyesi — exclusive ihlali yok
-                else:
-                    conflicts.append({
-                        "code": "EXCLUSIVE_IHLALI",
-                        "mesaj": f"{p.ad} exclusive goreve manuel atanmis",
-                        "personel_id": pid,
-                        "personel_ad": p.ad,
-                        "gun": m.gun,
-                        "gorev": role
-                    })
+            if not self._exclusive_goreve_uygun(p, role, exclusive_gorevler, yetkili_roller):
+                conflicts.append({
+                    "code": "EXCLUSIVE_IHLALI",
+                    "mesaj": f"{p.ad} exclusive goreve manuel atanmis",
+                    "personel_id": pid,
+                    "personel_ad": p.ad,
+                    "gun": m.gun,
+                    "gorev": role
+                })
 
             if role in self.gorev_havuzlari and pid not in self.gorev_havuzlari[role]:
                 conflicts.append({
@@ -926,10 +935,10 @@ class NobetSolver:
         return conflicts
 
     def _exclusive_roles_without_pool(self) -> Set[str]:
-        roles = set()
+        roles = set(self.kapali_roller)
         for gorev in self.gorevler:
             if gorev.exclusive or bool(getattr(gorev, 'kritik', False)):
-                base = gorev.base_name if gorev.base_name else gorev.ad
+                base = self._normalize_role_name(gorev.base_name if gorev.base_name else gorev.ad)
                 roles.add(base)
         return roles
 
@@ -987,30 +996,20 @@ class NobetSolver:
             return False
 
         role = self._role_name_by_slot(slot_idx)
+        tip = self.gun_tipleri.get(gun)
+        role_tip_cap = self._gorev_gun_tipi_kotasi(p, role, tip)
+        if role_tip_cap is not None:
+            # The aggregate cap is enforced in _build_model. This early check
+            # removes roles whose configured cap is zero for the current type.
+            if role_tip_cap <= 0:
+                return False
         yetkili_roller = self._yetkili_roller(p)
         if yetkili_roller and role not in yetkili_roller:
             return False
-        allowed_exception_roles = self.kisitlama_istisna_map.get((pid, gun), set())
-        # H7: Kısıtlı görev kuralı (taşma görevi de izinli)
-        if (
-            not yetkili_roller
-            and p.kisitli_gorev
-            and role != p.kisitli_gorev
-            and role not in allowed_exception_roles
-        ):
-            if not (p.tasma_gorevi and role == p.tasma_gorevi):
-                return False
-
-        # H8: Exclusive görevler - taşma görevi veya havuz üyesi olan kişi de girebilir
-        if (
-            role in exclusive_roles
-            and role not in yetkili_roller
-            and p.kisitli_gorev != role
-            and p.tasma_gorevi != role
-        ):
-            havuz_ids = self.gorev_havuzlari.get(role)
-            if havuz_ids is None or pid not in havuz_ids:
-                return False
+        if not self._kisitli_goreve_uygun(p, role, gun):
+            return False
+        if not self._exclusive_goreve_uygun(p, role, exclusive_roles, yetkili_roller):
+            return False
 
         # H10: Görev havuzu
         allowed_ids = self.gorev_havuzlari.get(role)
@@ -1216,18 +1215,10 @@ class NobetSolver:
                         continue
                     if yetkiler and role not in yetkiler:
                         nedenler.add('yetki listesi')
-                    allowed_exception_roles = self.kisitlama_istisna_map.get((p.id, gun), set())
-                    if (not yetkiler and p.kisitli_gorev and role != p.kisitli_gorev
-                            and role not in allowed_exception_roles
-                            and not (p.tasma_gorevi and role == p.tasma_gorevi)):
+                    if not self._kisitli_goreve_uygun(p, role, gun):
                         nedenler.add('kısıtlı görev')
-                    if (role in exclusive_roller
-                            and role not in yetkiler
-                            and p.kisitli_gorev != role
-                            and p.tasma_gorevi != role):
-                        havuz = self.gorev_havuzlari.get(role)
-                        if havuz is None or p.id not in havuz:
-                            nedenler.add('exclusive/havuz')
+                    if not self._exclusive_goreve_uygun(p, role, exclusive_roller, yetkiler):
+                        nedenler.add('exclusive/havuz')
                     havuz = self.gorev_havuzlari.get(role)
                     if havuz is not None and p.id not in havuz:
                         nedenler.add('görev havuzu')
@@ -2282,6 +2273,43 @@ class NobetSolver:
             for g in range(1, self.gun_sayisi + 1):
                 kisi_gun_atama[p.id, g] = sum(x[p.id, g, s] for s in range(self.slot_sayisi))
                 model.Add(kisi_gun_atama[p.id, g] <= 1)
+
+        # Kişi-görev-gün tipi dağılımı. Hedef hesaplama aşamasında kullanılan
+        # sınırın final çizelge modelinde de hard olarak uygulanması gerekir.
+        # Aksi halde kişi hedefi doğru görünürken görev fiziksel olarak yanlış
+        # WE/WD günlerine kayabilir.
+        for p in self.personel_listesi:
+            dagilimlar = getattr(p, 'gorev_gun_tipi_dagilimlari', None) or {}
+            for raw_role, dagilim in dagilimlar.items():
+                role = self._normalize_role_name(raw_role)
+                if not isinstance(dagilim, dict):
+                    continue
+                role_slots = [
+                    s for s in range(self.slot_sayisi)
+                    if self._normalize_role_name(self._role_name_by_slot(s)) == role
+                ]
+                if not role_slots:
+                    continue
+                for tip, raw_limit in dagilim.items():
+                    if tip not in GUN_TIPLERI:
+                        continue
+                    try:
+                        limit = max(0, int(raw_limit or 0))
+                    except (TypeError, ValueError):
+                        limit = 0
+                    role_tip_assignments = [
+                        x[p.id, g, s]
+                        for g in range(1, self.gun_sayisi + 1)
+                        if self.gun_tipleri.get(g) == tip
+                        for s in role_slots
+                    ]
+                    hard_add(
+                        model.Add(sum(role_tip_assignments) <= limit),
+                        'H7_GOREV_GUN_TIPI_DAGILIMI',
+                        'gorev_gun_tipi_dagilimini_incele',
+                        'Kişi görev gün tipi kotası',
+                        {'personel_id': p.id, 'gorev': role, 'gun_tipi': tip, 'limit': limit},
+                    )
         
         # H4. Ara gun - Herkes icin minimum ara gun (HARD)
         # Temel kural: En az 1 gun ara (ayni gun veya ardisik gun olmaz)
@@ -2356,71 +2384,26 @@ class NobetSolver:
                         'Manuel atamalar',
                     )
         
-        # H7. Kisitli gorev - kısıtlı kişi sadece kendi görevine (+ taşma görevine) gidebilir
-        for p in self.personel_listesi:
-            if p.kisitli_gorev and not self._yetkili_roller(p):
-                # Önce base_name ile dene, sonra ad ile dene (frontend her iki formatı gönderebilir)
-                izinli_slotlar = list(self.role_slots.get(p.kisitli_gorev, []))
-                if not izinli_slotlar:
-                    # Slot adıyla da dene: "AMELIYATHANE #1" -> slot index'i bul
-                    for s, gorev in enumerate(self.gorevler):
-                        if gorev.ad == p.kisitli_gorev or gorev.base_name == p.kisitli_gorev:
-                            izinli_slotlar.append(s)
-                # Taşma görevi varsa onun slotlarını da izinli yap
-                if p.tasma_gorevi:
-                    tasma_slotlar = list(self.role_slots.get(p.tasma_gorevi, []))
-                    if not tasma_slotlar:
-                        for s, gorev in enumerate(self.gorevler):
-                            if gorev.ad == p.tasma_gorevi or gorev.base_name == p.tasma_gorevi:
-                                tasma_slotlar.append(s)
-                    izinli_slotlar = list(set(izinli_slotlar + tasma_slotlar))
-                for g in range(1, self.gun_sayisi + 1):
-                    allowed_exception_roles = self.kisitlama_istisna_map.get((p.id, g), set())
-                    for s in range(self.slot_sayisi):
-                        role = self._role_name_by_slot(s)
-                        if s not in izinli_slotlar and role not in allowed_exception_roles:
-                            hard_add(
-                                model.Add(x[p.id, g, s] == 0),
-                                'H7_KISITLI_GOREV',
-                                'gorev_kisitlamasi_kontrol',
-                                'Kisitli personel sadece izinli gorevlerine atanabilir',
-                            )
-        
-        # H8. Exclusive görevler - kısıtlı OLMAYAN kişi exclusive slotlara gidemez
-        # Havuzlu görevlerde havuz üyeleri de girebilir
-        exclusive_gorevler = set()
-        for gorev in self.gorevler:
-            if gorev.exclusive or bool(getattr(gorev, 'kritik', False)):
-                base = gorev.base_name if gorev.base_name else gorev.ad
-                exclusive_gorevler.add(base)
-
-        # Kısıtlı olmayan kişiler exclusive slotlara gidemez
-        # Veya farklı bir göreve kısıtlı kişiler de exclusive slotlara gidemez
-        # Taşma görevi olarak bu göreve atanmış kişiler de girebilir
-        # Havuz üyeleri de girebilir
+        # H7 ve H8 için tanı ve aday eleme ile aynı kuralları uygula.
         for p in self.personel_listesi:
             yetkili_roller = self._yetkili_roller(p)
-            for exclusive_gorev in exclusive_gorevler:
-                # Bu kişi bu exclusive göreve kısıtlı mı veya taşma görevi mi?
-                if (
-                    exclusive_gorev not in yetkili_roller
-                    and p.kisitli_gorev != exclusive_gorev
-                    and p.tasma_gorevi != exclusive_gorev
-                ):
-                    # Havuz üyesi mi?
-                    havuz_ids = self.gorev_havuzlari.get(exclusive_gorev)
-                    if havuz_ids is not None and p.id in havuz_ids:
-                        continue  # Havuz üyesi — girebilir
-                    # Hayır - bu exclusive göreve gidemez
-                    exclusive_slotlar = self.role_slots.get(exclusive_gorev, [])
-                    for g in range(1, self.gun_sayisi + 1):
-                        for s in exclusive_slotlar:
-                            hard_add(
-                                model.Add(x[p.id, g, s] == 0),
-                                'H8_EXCLUSIVE_GOREV',
-                                'exclusive_gevset',
-                                'Exclusive gorevlere sadece yetkili personel atanabilir',
-                            )
+            for role, slotlar in self.role_slots.items():
+                exclusive_uygun = self._exclusive_goreve_uygun(
+                    p, role, exclusive_roles, yetkili_roller
+                )
+                if not p.kisitli_gorev and exclusive_uygun:
+                    continue
+                for g in range(1, self.gun_sayisi + 1):
+                    kisitli_uygun = self._kisitli_goreve_uygun(p, role, g)
+                    if kisitli_uygun and exclusive_uygun:
+                        continue
+                    for s in slotlar:
+                        hard_add(
+                            model.Add(x[p.id, g, s] == 0),
+                            'H7_KISITLI_GOREV' if not kisitli_uygun else 'H8_EXCLUSIVE_GOREV',
+                            'gorev_kisitlamasi_kontrol' if not kisitli_uygun else 'exclusive_gevset',
+                            'Kısıtlı görev' if not kisitli_uygun else 'Kapalı görev',
+                        )
 
         # H9. Birlikte kurali: soft olmayan gruplar ayni gun ve ayni gorev
         # ailesinde calisir. Yalniz kullanici_onayli kurallar acik istisna kabul eder.

@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -235,7 +236,7 @@ def token_dogrula(token, simdi: datetime | None = None) -> str | None:
     if len(parcalar) != 3:
         return None
     doc_id, son_ham, imza = parcalar
-    if not re.fullmatch(r"[0-9a-f]{64}", doc_id):
+    if not re.fullmatch(r"[0-9a-f]{64}", doc_id) or not re.fullmatch(r"[0-9a-f]{64}", imza):
         return None
     try:
         son = int(son_ham)
@@ -319,76 +320,55 @@ def _hiz_ref(anahtar: str, pencere: str):
     return _db().collection("mazeret_hiz").document(doc_id)
 
 
-def hiz_sayac(anahtar: str, pencere: str) -> int:
-    dokuman = _hiz_ref(anahtar, pencere).get()
+def _sayac_degeri(dokuman) -> int:
     if not dokuman.exists:
         return 0
     try:
         return int((dokuman.to_dict() or {}).get("sayac", 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
-def hiz_artir(anahtar: str, pencere: str) -> int:
-    # Firestore transaction prevents concurrent requests from losing counter
-    # updates when several portal submissions arrive at the same time.
-    from firebase_admin import firestore as fs
+def hiz_sayac(anahtar: str, pencere: str) -> int:
+    return _sayac_degeri(_hiz_ref(anahtar, pencere).get())
+
+
+def _sayac_artir(anahtar: str, pencere: str, limit: int | None = None) -> int:
+    """Yalnız okunan sürüm hâlâ geçerliyse yaz. Limit dolmuşsa sıfır döndür."""
+    from google.api_core.exceptions import Conflict, FailedPrecondition, NotFound
 
     db = _db()
     ref = _hiz_ref(anahtar, pencere)
-    transaction = db.transaction()
-
-    @fs.transactional
-    def _artir(tx):
-        snapshot = tx.get(ref)
-        mevcut = 0
-        if snapshot.exists:
-            try:
-                mevcut = int((snapshot.to_dict() or {}).get("sayac", 0))
-            except (TypeError, ValueError, OverflowError):
-                mevcut = 0
-        yeni = mevcut + 1
+    for deneme in range(6):
+        snapshot = ref.get()
+        mevcut = _sayac_degeri(snapshot)
+        if limit is not None and mevcut >= limit:
+            return 0
         simdi = datetime.now(timezone.utc)
-        tx.set(ref, {
-            "sayac": yeni,
-            "pencere": pencere,
-            "guncelleme": simdi,
-            "expireAt": simdi + timedelta(days=8),
-        }, merge=True)
-        return yeni
-
-    return _artir(transaction)
-
-
-def hiz_artir_esik_altinda(anahtar: str, pencere: str, limit: int) -> bool:
-    """Atomically consume one quota unit when the counter is below ``limit``."""
-    from firebase_admin import firestore as fs
-
-    db = _db()
-    ref = _hiz_ref(anahtar, pencere)
-    transaction = db.transaction()
-
-    @fs.transactional
-    def _dene(tx):
-        snapshot = tx.get(ref)
-        mevcut = 0
-        if snapshot.exists:
-            try:
-                mevcut = int((snapshot.to_dict() or {}).get("sayac", 0))
-            except (TypeError, ValueError, OverflowError):
-                mevcut = 0
-        if mevcut >= int(limit):
-            return False
-        simdi = datetime.now(timezone.utc)
-        tx.set(ref, {
+        veri = {
             "sayac": mevcut + 1,
             "pencere": pencere,
             "guncelleme": simdi,
             "expireAt": simdi + timedelta(days=8),
-        }, merge=True)
-        return True
+        }
+        try:
+            if snapshot.exists:
+                ref.update(veri, option=db.write_option(last_update_time=snapshot.update_time))
+            else:
+                ref.create(veri)
+            return mevcut + 1
+        except (Conflict, FailedPrecondition, NotFound):
+            if deneme == 5:
+                raise
+            time.sleep(0.01 * (deneme + 1))
 
-    return bool(_dene(transaction))
+
+def hiz_artir(anahtar: str, pencere: str) -> int:
+    return _sayac_artir(anahtar, pencere)
+
+
+def hiz_artir_esik_altinda(anahtar: str, pencere: str, limit: int) -> bool:
+    return _sayac_artir(anahtar, pencere, int(limit)) > 0
 
 
 def hiz_sifirla(anahtar: str, pencere: str) -> None:
@@ -407,52 +387,77 @@ def bildirim_yaz(kadro: dict, yil: int, ay: int, gunler: list[int],
     db = _db()
     doc_id = bildirim_imzasi(kadro["id"], yil, ay, gunler, tur)
     ref = db.collection("mazeret_bildirimleri").document(doc_id)
-    mevcut = ref.get()
-    if mevcut.exists:
-        veri = mevcut.to_dict() or {}
-        if veri.get("durum") in ("bekliyor", "onaylandi"):
-            return {
-                "referans": str(veri.get("referans") or "—"),
-                "durum": str(veri.get("durum") or "bekliyor"),
-                "tekrar": True,
-            }
+    from google.api_core.exceptions import Conflict, FailedPrecondition, NotFound
+    from firebase_admin import firestore as fs
 
-    referans = referans_uret()
-    simdi = datetime.now(timezone.utc)
-    ref.set({
-        "kadroDocId": kadro["id"],
-        "ad": kadro.get("ad") or "",
-        "sicil": kadro.get("sicil") or "",
-        "birim": kadro.get("birim") or "",
-        "yil": yil,
-        "ay": ay,
-        "gunler": gunler,
-        "tur": tur,
-        "not": notu,
-        "durum": "bekliyor",
-        "referans": referans,
-        "olusturma": simdi,
-        "ipHash": ip_h,
-        "expireAt": simdi + timedelta(days=BILDIRIM_TTL_GUN),
-    })
-    return {"referans": referans, "durum": "bekliyor", "tekrar": False}
+    # Aynı belgeyi ilk kez oluşturan istek kazanır. Yarışı kaybeden istek
+    # o belgenin referansını okur. Reddedilen başvuruda sürümü de doğrula.
+    for deneme in range(4):
+        mevcut = ref.get()
+        if mevcut.exists:
+            veri = mevcut.to_dict() or {}
+            if veri.get("durum") in ("bekliyor", "onaylandi"):
+                return {
+                    "referans": str(veri.get("referans") or "—"),
+                    "durum": str(veri.get("durum") or "bekliyor"),
+                    "tekrar": True,
+                }
+
+        referans = referans_uret()
+        simdi = datetime.now(timezone.utc)
+        yeni = {
+            "kadroDocId": kadro["id"],
+            "ad": kadro.get("ad") or "",
+            "sicil": kadro.get("sicil") or "",
+            "birim": kadro.get("birim") or "",
+            "yil": yil,
+            "ay": ay,
+            "gunler": gunler,
+            "tur": tur,
+            "not": notu,
+            "durum": "bekliyor",
+            "referans": referans,
+            "olusturma": simdi,
+            "ipHash": ip_h,
+            "expireAt": simdi + timedelta(days=BILDIRIM_TTL_GUN),
+        }
+        try:
+            if mevcut.exists:
+                ref.update(
+                    {**yeni, "islemZamani": fs.DELETE_FIELD, "islemYapan": fs.DELETE_FIELD},
+                    option=db.write_option(last_update_time=mevcut.update_time),
+                )
+            else:
+                ref.create(yeni)
+        except (Conflict, FailedPrecondition, NotFound):
+            if deneme == 3:
+                raise
+            continue
+        return {"referans": referans, "durum": "bekliyor", "tekrar": False}
 
 
-def kadro_yaz(kayitlar: list[dict]) -> dict:
+def kadro_yaz(kayitlar: list[dict], *, tam_liste: bool = False) -> dict:
     """
     Yönetici tarafından yüklenen kadro kayıtlarını yazar.
 
     Beklenen kayıt: { ad, sicil, birim, telefonHash, tcSon6Hash, aktif }
     Hash'ler yerelde (scripts/kadro_hazirla.py) üretilir; ham TC ve telefon
-    sunucuya hiç gönderilmez.
+    sunucuya hiç gönderilmez. Tam liste, dışarıda kalan aktif kayıtları
+    pasifleştireceği için önce tüm satırlar doğrulanır.
     """
-    db = _db()
-    yazilan = 0
+    if not isinstance(tam_liste, bool):
+        raise ValueError("tamListe bir mantıksal değer olmalıdır.")
+    if tam_liste and not kayitlar:
+        raise ValueError("Tam liste boş olamaz.")
+
+    belgeler = []
     atlanan = []
-    batch = db.batch()
-    bekleyen = 0
-    for ham in kayitlar:
+    telefonlar = set()
+    siciller = set()
+    for sira, ham in enumerate(kayitlar, start=1):
         if not isinstance(ham, dict):
+            if tam_liste:
+                raise ValueError(f"{sira}. kayıt nesne olmalıdır.")
             atlanan.append({"neden": "kayıt sözlük değil"})
             continue
         th = str(ham.get("telefonHash") or "").strip().lower()
@@ -463,20 +468,66 @@ def kadro_yaz(kayitlar: list[dict]) -> dict:
         if not re.fullmatch(r"[0-9a-f]{64}", tch):
             atlanan.append({"ad": ham.get("ad"), "neden": "tcSon6Hash geçersiz"})
             continue
-        batch.set(db.collection("kadro").document(th), {
+        if tam_liste:
+            if not isinstance(ham["telefonHash"], str) or not isinstance(ham["tcSon6Hash"], str):
+                raise ValueError(f"{sira}. kayıtta hash değerleri metin olmalıdır.")
+            for alan, sinir in (("ad", 120), ("sicil", 40), ("birim", 80)):
+                deger = ham.get(alan, "")
+                if not isinstance(deger, str) or len(deger) > sinir:
+                    raise ValueError(f"{sira}. kayıtta {alan} en fazla {sinir} karakterlik metin olmalıdır.")
+            if not ham.get("ad", "").strip():
+                raise ValueError(f"{sira}. kayıtta ad boş olamaz.")
+            if not isinstance(ham.get("aktif", True), bool):
+                raise ValueError(f"{sira}. kayıtta aktif bir mantıksal değer olmalıdır.")
+            sicil = ham.get("sicil", "").strip().casefold()
+            if th in telefonlar or (sicil and sicil in siciller):
+                raise ValueError(f"{sira}. kayıtta telefon veya sicil tekrarlanıyor.")
+            telefonlar.add(th)
+            if sicil:
+                siciller.add(sicil)
+
+        belge = {
             "ad": str(ham.get("ad") or "")[:120],
             "sicil": str(ham.get("sicil") or "")[:40],
             "birim": str(ham.get("birim") or "")[:80],
             "tcSon6Hash": tch,
             "aktif": ham.get("aktif", True) is not False,
             "guncelleme": datetime.now(timezone.utc),
-        }, merge=True)
-        yazilan += 1
-        bekleyen += 1
-        if bekleyen >= 400:          # Firestore batch sınırı 500
-            batch.commit()
-            batch = db.batch()
-            bekleyen = 0
-    if bekleyen:
+        }
+        belgeler.append((th, belge))
+
+    if tam_liste and atlanan:
+        raise ValueError(f"Tam listede {len(atlanan)} geçersiz kayıt var. {atlanan[0]['neden']}.")
+
+    db = _db()
+    kadro = db.collection("kadro")
+    if tam_liste:
+        from firebase_admin import firestore as fs
+
+        @fs.transactional
+        def _esitle(tx):
+            # Eski belgelerde aktif alanı yoksa kadro_bul da bunları aktif sayar.
+            pasifler = [
+                belge.reference
+                for belge in kadro.select(["aktif"]).stream(transaction=tx)
+                if belge.id not in telefonlar and (belge.to_dict() or {}).get("aktif", True)
+            ]
+            for th, belge in belgeler:
+                tx.set(kadro.document(th), belge, merge=True)
+            simdi = datetime.now(timezone.utc)
+            for ref in pasifler:
+                tx.update(ref, {"aktif": False, "guncelleme": simdi})
+            return len(pasifler)
+
+        pasiflestirilen = _esitle(db.transaction())
+        return {
+            "yazilan": len(belgeler), "atlanan": [],
+            "pasiflestirilen": pasiflestirilen, "tamListe": True,
+        }
+
+    for baslangic in range(0, len(belgeler), 400):
+        batch = db.batch()
+        for th, belge in belgeler[baslangic:baslangic + 400]:
+            batch.set(kadro.document(th), belge, merge=True)
         batch.commit()
-    return {"yazilan": yazilan, "atlanan": atlanan}
+    return {"yazilan": len(belgeler), "atlanan": atlanan}

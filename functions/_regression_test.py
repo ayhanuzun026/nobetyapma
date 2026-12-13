@@ -15,7 +15,9 @@ from kapasite import (
 )
 from ortools_solver import NobetSolver
 from parsers import (
+    parse_kapasite_personeller,
     parse_gorev_havuzlari,
+    parse_gorev_kisitlamalari,
     parse_kurum_profili,
     parse_manuel_atamalar,
     parse_kurallar,
@@ -866,6 +868,215 @@ def test_security_boolean_and_authoritative_pool_parsing():
         pass
     else:
         raise AssertionError("Malformed explicit task pool must fail closed")
+
+
+def test_restricted_task_remains_restricted_with_authority_list():
+    """Yetki listesi, kişi bazlı görev kısıtını genişletemez."""
+    personeller = [
+        SolverPersonel(id=1, ad="Sadece A", kisitli_gorev="A", yetkili_gorevler={"A", "B"}),
+        SolverPersonel(id=2, ad="B2"),
+    ]
+    gorevler = [
+        SolverGorev(id=1, ad="A", slot_idx=0, base_name="A"),
+        SolverGorev(id=2, ad="B", slot_idx=1, base_name="B"),
+    ]
+    solver = NobetSolver(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "hici"},
+        personeller=personeller,
+        gorevler=gorevler,
+        hedefler={1: {"hedef_toplam": 1}, 2: {"hedef_toplam": 1}},
+        ara_gun=0,
+        max_sure_saniye=2,
+    )
+    assert not solver._person_can_take_slot_on_day(1, 1, 1, set(), set())
+    sonuc = solver.coz()
+    assert sonuc.basarili, sonuc.mesaj
+    assert [a["gorev_base"] for a in sonuc.atamalar if a["personel_id"] == 1] == ["A"]
+    solver.manuel_atamalar = [SolverAtama(personel_id=1, gun=1, slot_idx=1)]
+    assert "KISITLAMA_IHLALI" in {
+        c["code"] for c in solver._manual_hard_conflict_diagnostics()
+    }
+    solver.kisitlama_istisna_map[(1, 1)] = {"B"}
+    assert not solver._manual_hard_conflict_diagnostics()
+    assert not solver._person_can_take_slot_on_day(1, 1, 2, set(), set())
+
+
+def test_exclusive_person_group_and_critical_task_have_distinct_authority():
+    data = {
+        "personeller": [
+            {"id": 1, "ad": "Ana", "mazeretler": [1]},
+            {"id": 2, "ad": "Yedek", "yetkiliGorevler": ["A"]},
+        ],
+        "gorevler": [{"ad": "A #1", "baseName": "A", "kritik": True}],
+        "gorevHavuzlariModu": "YEDEK",
+        "gorevHavuzlari": {"A": [2]},
+        "gorevKisitlamalari": [{"personelId": 1, "gorevAdi": "A", "exclusive": True}],
+    }
+    assert [p.id for p in parse_kapasite_personeller(data)] == [1, 2]
+    gorevler = parse_solver_gorevler_nobet_coz(data, 1)
+    personeller = parse_solver_personeller_coz(data, gorevler)
+    personeller[0].mazeret_gunleri = {1}
+    args = dict(gun_sayisi=1, gun_tipleri={1: "hici"}, personeller=personeller,
+                gorevler=gorevler, ara_gun=0,
+                gorev_havuzlari=parse_gorev_havuzlari(data, gorevler, personeller))
+    assert args["gorev_havuzlari"] == {"A": {1, 2}}
+    assert not HedefHesaplayici(
+        **args, gorev_kisitlamalari=parse_gorev_kisitlamalari(data, personeller)
+    ).hesapla().basarili
+    solver = NobetSolver(**args, hedefler={1: {"hedef_toplam": 0}, 2: {"hedef_toplam": 1}},
+                         manuel_atamalar=[SolverAtama(personel_id=2, gun=1, slot_idx=0)])
+    assert "EXCLUSIVE_IHLALI" in {
+        c["code"] for c in solver._manual_hard_conflict_diagnostics()
+    }
+    assert solver._build_feasibility_diagnostics()["slot_day_zero_candidate_count"] == 1
+    # Sadece kritik görev ayarı kalırsa yetkili personel yeterlidir.
+    personeller[0].kisitli_exclusive = False
+    args["gorev_havuzlari"] = {}
+    assert HedefHesaplayici(**args).hesapla().basarili
+    sonuc = NobetSolver(**args, hedefler={1: {"hedef_toplam": 0}, 2: {"hedef_toplam": 1}}).coz()
+    assert [a["personel_id"] for a in sonuc.atamalar] == [2]
+
+
+def test_preflight_skeleton_and_solver_use_the_same_task_access():
+    gorevler = [SolverGorev(id=1, ad="A #1", base_name="A", slot_idx=0, kritik=True)]
+    for kapali, ana, tasma, yetki, havuz, istisna, uygun in [
+        (False, None, None, {"A"}, {}, [], True),
+        (False, None, None, {"B"}, {}, [], False),
+        (False, None, None, {"A"}, {"A": set()}, [], False),
+        (True, None, None, {"A"}, {"A": {2}}, [], False),
+        (True, "B", "A", {"A", "B"}, {}, [], True),
+        (False, "B", None, {"A", "B"}, {}, [], False),
+        (False, "B", None, {"A", "B"}, {}, [{"personel_id": 2, "gun": 1, "istisna_gorev": "A"}], True),
+    ]:
+        personeller = [
+            SolverPersonel(id=1, ad="Ana", kisitli_gorev="A", kisitli_exclusive=kapali,
+                           mazeret_gunleri={1}),
+            SolverPersonel(id=2, ad="Aday", kisitli_gorev=ana, tasma_gorevi=tasma,
+                           yetkili_gorevler=yetki),
+        ]
+        args = dict(gun_sayisi=1, gun_tipleri={1: "hici"}, personeller=personeller,
+                    gorevler=gorevler, kurallar=[], gorev_havuzlari=havuz,
+                    kisitlama_istisnalari=istisna, manuel_atamalar=[], ara_gun=0)
+        hazirlik = analyze_preflight(**args, plan_kontrati={})
+        assert hazirlik["ozet"]["zero_candidate"] == int(not uygun), hazirlik
+        iskelet = GunIskeletPlanlayici(**args, hedefler_map={})
+        assert iskelet._role_personel_uygun_mu(2, "A", 1) == uygun
+        solver = NobetSolver(**args, hedefler={2: {"hedef_toplam": 1}})
+        assert solver._build_feasibility_diagnostics()["slot_day_zero_candidate_count"] == int(not uygun)
+
+
+def test_restricted_role_preview_capacity_and_final_schedule():
+    import main
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    data = {
+        "yil": 2026, "ay": 2, "slotSayisi": 2, "araGun": 1, "maxSure": 5,
+        "personeller": [{"id": i, "ad": f"P{i}", "yetkiliGorevler": ["A", "B"]}
+                        for i in range(1, 5)],
+        "gorevler": [{"ad": "A"}, {"ad": "B"}],
+        "adilDagitim": True, "gorevHavuzlariModu": "YEDEK",
+        "tamirPolitikasi": {"mod": "strict", "otomatikGevsetme": False},
+    }
+
+    def call(endpoint, payload):
+        with app.test_request_context("/", method="POST", json=payload):
+            response = endpoint.__wrapped__(request)
+            assert response.status_code == 200, response.get_data(as_text=True)
+            body = response.get_json()
+            assert body["basari"], body.get("mesaj")
+            return body
+
+    with patch.object(main, "_authorized", return_value=True), patch.object(main, "log_session"):
+        for exclusive, ids in ((False, [1]), (True, [1, 2])):
+            data["gorevKisitlamalari"] = [
+                {"personelId": i, "gorevAdi": "A", "exclusive": exclusive} for i in ids
+            ]
+            plan = call(main.nobet_hedef_hesapla, data)
+            payload = dict(data, planHash=plan["planHash"], planKontrati=plan["planKontrati"])
+            call(main.nobet_kapasite, payload)
+            assignments = call(main.nobet_coz, payload)["atamalar"]
+            assert len(assignments) == 56
+            for pid in ids:
+                roles = [a["gorev_base"] for a in assignments if a["personel_id"] == pid]
+                assert roles == ["A"] * 14, roles
+            if exclusive:
+                assert {a["personel_id"] for a in assignments if a["gorev_base"] == "A"} == set(ids)
+
+
+def test_task_restriction_preserves_day_type_distribution():
+    """Görev kısıtındaki gün tipi kotası backend hedef modeline taşınır."""
+    personeller = [SolverPersonel(id=1, ad="A")]
+    parsed = parse_gorev_kisitlamalari({
+        "gorevKisitlamalari": [{
+            "personelId": 1,
+            "gorevAdi": "AMATEM",
+            "tasmaGorevi": "MAVI KOD",
+            "exclusive": "true",
+            "gunTipiDagilimi": {
+                "hici": 2,
+                "prs": -1,
+                "cum": 1,
+                "cmt": "bad",
+                "pzr": 0,
+            },
+        }]
+    }, personeller)
+    assert parsed == {
+        1: {
+            "gorevAdi": "AMATEM",
+            "tasmaGorevi": "MAVI KOD",
+            "gunTipiDagilimi": {
+                "hici": 2,
+                "prs": 0,
+                "cum": 1,
+                "cmt": 0,
+                "pzr": 0,
+            },
+            "exclusive": True,
+        }
+    }
+
+
+def test_final_solver_enforces_restricted_task_day_type_distribution():
+    """Final schedule must honor a restricted person's task/day-type cap."""
+    data = {
+        "personeller": [{"id": 1, "ad": "A", "hici": 1, "cum": 1}],
+        "gorevler": [
+            {"id": 1, "ad": "AMATEM", "baseName": "AMATEM"},
+            {"id": 2, "ad": "B", "baseName": "B"},
+        ],
+        "gorevKisitlamalari": [{
+            "personelId": 1,
+            "gorevAdi": "AMATEM",
+            "gunTipiDagilimi": {"hici": 0, "prs": 0, "cum": 1, "cmt": 0, "pzr": 0},
+        }],
+    }
+    gorevler = parse_solver_gorevler_nobet_coz(data, 2)
+    personeller = parse_solver_personeller_coz(data, gorevler)
+    assert personeller[0].gorev_gun_tipi_dagilimlari == {
+        "AMATEM": {"hici": 0, "prs": 0, "cum": 1, "cmt": 0, "pzr": 0}
+    }
+    solver = NobetSolver(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "cum"},
+        personeller=personeller,
+        gorevler=gorevler,
+        hedefler={1: {
+            "hedef_toplam": 2,
+            "hedef_tipler": {"hici": 1, "prs": 0, "cum": 1, "cmt": 0, "pzr": 0},
+            "gorev_kotalari": {"AMATEM": 1, "B": 1},
+        }},
+        ara_gun=0,
+        max_sure_saniye=2,
+    )
+    sonuc = solver.coz()
+    assert sonuc.basarili, sonuc.mesaj
+    amatem = [a for a in sonuc.atamalar if a.get("gorev_base") == "AMATEM"]
+    assert len(amatem) == 1
+    assert amatem[0]["gun"] == 2
+
 
 
 def test_backup_pool_principal_survives_solver_h10_filter():
@@ -3349,17 +3560,17 @@ def test_mesai_bazli_min_nobet_112_soft():
                             izin_turleri={1: "izin", 2: "izin", 3: "rapor", 10: "izin"})
     assert h._mesai_min_nobet(p_izin) == 2  # net 6 -> ceil(6/3)=2
 
-    # (c) resmi tatil (cum tipli) IS GUNU sayilmaz.
+    # (c) Cuma WE grubundadir, bu nedenle mesai gunu sayilmaz.
     gt = {g: "hici" for g in range(1, 10)}
     gt[10] = "cum"                                        # tip'e gore is gunu gibi
     h_tatilsiz = HedefHesaplayici(gun_sayisi=10, gun_tipleri=gt,
                                   personeller=[SolverPersonel(id=1, ad="A")], gorevler=gorev,
                                   ara_gun=0, kurum_profili="112")
-    assert h_tatilsiz._mesai_min_nobet(SolverPersonel(id=1, ad="A")) == 4  # 10 -> ceil(10/3)=4
+    assert h_tatilsiz._mesai_min_nobet(SolverPersonel(id=1, ad="A")) == 3  # 9 hici -> ceil(9/3)=3
     h_tatil = HedefHesaplayici(gun_sayisi=10, gun_tipleri=gt,
                                personeller=[SolverPersonel(id=1, ad="A")], gorevler=gorev,
                                ara_gun=0, kurum_profili="112", resmi_tatil_gunleri={10})
-    assert h_tatil._mesai_min_nobet(SolverPersonel(id=1, ad="A")) == 3  # gun10 haric -> 9 -> 3
+    assert h_tatil._mesai_min_nobet(SolverPersonel(id=1, ad="A")) == 3  # Cuma zaten WE, 9 hici -> 3
 
     # (d) genel profilde mesai hesabi 0 (mevcut min_nobet mekanizmasi gecerli).
     h_gen = HedefHesaplayici(gun_sayisi=11, gun_tipleri=is_gunu9,

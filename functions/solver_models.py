@@ -4,6 +4,7 @@ Tüm solver modülleri tarafından paylaşılan dataclass'lar burada tanımlıd�
 """
 
 from dataclasses import asdict, dataclass, field
+import re
 from typing import Any, Dict, List, Optional, Set
 
 
@@ -52,6 +53,45 @@ class SolverPersonel:
     yillik_gerceklesen: Dict[str, int] = field(default_factory=dict)
     gecmis_gorevler: Dict[str, int] = field(default_factory=dict)
     gecmis_donem: Dict[str, Any] = field(default_factory=dict)
+    # Kısıtlı görevlerin kişi bazında gün tipi üst sınırları.
+    # Örnek: {"AMATEM": {"hici": 2, "cum": 1, ...}}
+    gorev_gun_tipi_dagilimlari: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    kisitli_exclusive: bool = False
+
+
+def gorev_rol_adi(rol) -> str:
+    """Fiziksel sütun numarasını görev adından ayırır."""
+    return re.sub(r"\s+#\d+$", "", str(rol or "").strip())
+
+
+def yetkili_roller(personel: SolverPersonel) -> Set[str]:
+    return {
+        ad for rol in (personel.yetkili_gorevler or ()) if (ad := gorev_rol_adi(rol))
+    }
+
+
+def kapali_roller(personeller, kisitlamalar=None) -> Set[str]:
+    """Kişi bazında yalnız ana veya taşma grubuna ayrılan görevler."""
+    roller = {
+        gorev_rol_adi(p.kisitli_gorev)
+        for p in personeller if p.kisitli_exclusive and p.kisitli_gorev
+    }
+    for k in (kisitlamalar or {}).values():
+        if isinstance(k, dict) and k.get("exclusive") and k.get("gorevAdi"):
+            roller.add(gorev_rol_adi(k["gorevAdi"]))
+    return roller
+
+
+def kisitli_goreve_uygun(rol, ana, tasma, istisnalar):
+    return not ana or rol in (ana, tasma) or rol in istisnalar
+
+
+def exclusive_goreve_uygun(rol, ana, tasma, kapali, exclusive, yetkiler, havuz_uyesi):
+    if rol in (ana, tasma):
+        return True
+    if rol in kapali:
+        return False
+    return rol not in exclusive or rol in yetkiler or havuz_uyesi
 
 @dataclass
 class SolverGorev:
