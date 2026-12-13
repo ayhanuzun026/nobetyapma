@@ -326,7 +326,7 @@ def test_legacy_personel_ids_survive_preview_capacity_and_final_schedule():
     from flask import Flask, request
 
     app = Flask(__name__)
-    ids = [178000000000000030, "0012", "eski-3", 4]
+    ids = [178000000000000030, "0012", "eski-3", 1780000000000.1234]
     data = {
         "yil": 2026, "ay": 2, "slotSayisi": 1, "araGun": 2, "maxSure": 5,
         "personeller": [{"id": pid, "ad": "Aynı"} for pid in ids],
@@ -344,7 +344,7 @@ def test_legacy_personel_ids_survive_preview_capacity_and_final_schedule():
 
     with patch.object(main, "_authorized", return_value=True), patch.object(main, "log_session"):
         plan = call(main.nobet_hedef_hesapla)
-        expected = {str(ids[0]), "0012", "eski-3", 4}
+        expected = {str(ids[0]), "0012", "eski-3", ids[3]}
         assert {h["id"] for h in plan["hedefler"]} == expected
         assert set(plan["planKontrati"]["hedefler"]) == {str(normalize_id(pid)) for pid in ids}
         data.update(planHash=plan["planHash"], planKontrati=plan["planKontrati"])

@@ -209,6 +209,10 @@ def _istemci_kimliklerini_uygula(cikti, data):
             kimlikler[str(pid)] = ham
         elif isinstance(ham, int) and abs(ham) > JS_MAX_SAFE_INTEGER:
             kimlikler[str(pid)] = str(ham)
+        elif isinstance(ham, float) and ham != pid:
+            # Eski sürümde zaman damgasına kesir eklenerek üretilen
+            # kimlikleri aynı JSON sayısı olarak geri ver.
+            kimlikler[str(pid)] = ham
     if not kimlikler:
         return cikti
 
