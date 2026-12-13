@@ -1005,6 +1005,70 @@ def test_restricted_role_preview_capacity_and_final_schedule():
                 assert {a["personel_id"] for a in assignments if a["gorev_base"] == "A"} == set(ids)
 
 
+def test_tasma_kotalari_kisi_izinleri_ve_fiziksel_taleple_uyumlu():
+    # A'da 4 yer ve 6 hedef var. Kişi başına yuvarlama üç kişiye de
+    # birer B yazıyordu. İlk kişinin B yetkisi yok.
+    personeller = [
+        SolverPersonel(id=1, ad="P1", kisitli_gorev="A"),
+        SolverPersonel(id=2, ad="P2", kisitli_gorev="A", tasma_gorevi="B"),
+        SolverPersonel(id=3, ad="P3", kisitli_gorev="A", tasma_gorevi="B"),
+        SolverPersonel(id=4, ad="P4", kisitli_gorev="B"),
+    ]
+    veri = dict(
+        gun_sayisi=4, gun_tipleri={g: "hici" for g in range(1, 5)}, ara_gun=0,
+        personeller=personeller,
+        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0), SolverGorev(id=2, ad="B", slot_idx=1)],
+        manuel_atamalar=[SolverAtama(personel_id=2, gun=1, slot_idx=1)],
+    )
+    sonuc = HedefHesaplayici(
+        **veri,
+        kilitli_hedefler={p.id: {"hici": 2} for p in personeller},
+        gorev_kisitlamalari={
+            p.id: {"gorevAdi": p.kisitli_gorev, "tasmaGorevi": p.tasma_gorevi}
+            for p in personeller
+        },
+    ).hesapla()
+    assert sonuc.basarili, sonuc.mesaj
+    hedefler = {h["id"]: h for h in sonuc.hedefler}
+    kotalar = {pid: h["gorev_kotalari"] for pid, h in hedefler.items()}
+    assert kotalar[1] == {"A": 2}, kotalar
+    assert kotalar[2].get("B", 0) >= 1
+    assert sum(kotalar[i].get("A", 0) for i in (1, 2, 3)) == 4
+    assert sum(kotalar[i].get("B", 0) for i in (1, 2, 3)) == 2
+    assert kotalar[4] == {}
+    kapasite = kapasite_hesapla(
+        **veri, slot_sayisi=2, hedefler=hedefler,
+        plan_kontrati={"uygulama": {"yetkili": True, "toplam_hard": True,
+                                    "gorev_kota_toleransi": 0, "gun_tipi_toleransi": 0}},
+    )
+    assert kapasite["durum"] == "FEASIBLE", kapasite
+
+
+def test_tasma_kotalari_ayni_tipte_iki_farkli_gunu_ayirir():
+    # Her gün iki kişi var ve her birine bir görev düşmeli. İkinci gün
+    # yapılan manuel seçim diğer kişinin görevini de belirler.
+    personeller = [
+        SolverPersonel(id=i, ad=f"P{i}", kisitli_gorev="A", tasma_gorevi="B",
+                       mazeret_gunleri={2 if i <= 2 else 1})
+        for i in range(1, 5)
+    ]
+    sonuc = HedefHesaplayici(
+        gun_sayisi=2, gun_tipleri={1: "hici", 2: "hici"}, ara_gun=0,
+        personeller=personeller,
+        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0), SolverGorev(id=2, ad="B", slot_idx=1)],
+        manuel_atamalar=[SolverAtama(personel_id=3, gun=2, slot_idx=1)],
+        gorev_kisitlamalari={
+            p.id: {"gorevAdi": "A", "tasmaGorevi": "B"} for p in personeller
+        },
+    ).hesapla()
+    assert sonuc.basarili, sonuc.mesaj
+    kotalar = {h["id"]: h["gorev_kotalari"] for h in sonuc.hedefler}
+    assert kotalar[1]["A"] + kotalar[2]["A"] == 1
+    assert kotalar[1].get("B", 0) + kotalar[2].get("B", 0) == 1
+    assert kotalar[3] == {"A": 0, "B": 1}
+    assert kotalar[4] == {"A": 1}
+
+
 def test_task_restriction_preserves_day_type_distribution():
     """Görev kısıtındaki gün tipi kotası backend hedef modeline taşınır."""
     personeller = [SolverPersonel(id=1, ad="A")]
@@ -2381,6 +2445,30 @@ def test_kapasite_gorev_listesini_slot_sayisina_otorite_kabul_eder():
 
     assert sonuc["durum"] == "FEASIBLE"
     assert sonuc["toplam_slot"] == 2
+
+
+def test_kapasite_ve_cozum_soft_birlikte_grubunu_ayni_aileye_atar():
+    veri = dict(
+        gun_sayisi=1,
+        gun_tipleri={1: "hici"},
+        personeller=[SolverPersonel(id=1, ad="A"), SolverPersonel(id=2, ad="B")],
+        gorevler=[
+            SolverGorev(id=1, ad="Acil #1", slot_idx=0, base_name="Acil"),
+            SolverGorev(id=2, ad="Acil #2", slot_idx=1, base_name="Acil"),
+        ],
+        ara_gun=0,
+        kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2], politika="soft")],
+        hedefler={pid: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}} for pid in (1, 2)},
+    )
+    kapasite = kapasite_hesapla(slot_sayisi=2, **veri)
+    assert kapasite["durum"] == "FEASIBLE", kapasite
+
+    solver = NobetSolver(max_sure_saniye=2, **veri)
+    assert solver._birlikte_tercih_hedefi([1, 2]) == 1
+    sonuc = solver.coz()
+    assert sonuc.basarili, sonuc.mesaj
+    assert {a["personel_id"] for a in sonuc.atamalar} == {1, 2}
+    assert sonuc.istatistikler["birlikte_gruplar"][0]["uyumlu_gun_sayisi"] == 1
 
 
 def test_kapasite_soft_asla_gevsetme_birlikte_kuralini_hard_uygular():

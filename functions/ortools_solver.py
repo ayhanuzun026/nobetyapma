@@ -2763,7 +2763,7 @@ class NobetSolver:
                             continue
                         uye_atamalari = [kisi_gun_atama[pid, g] for pid in valid_ids]
                         grup_gun = model.NewBoolVar(
-                            f'birlikte_grup_gun_{kural.kisiler[0]}_{g}'
+                            f'birlikte_grup_gun_{valid_ids[0]}_{g}'
                         )
                         for uye_atama in uye_atamalari:
                             model.Add(grup_gun <= uye_atama)
@@ -2778,7 +2778,7 @@ class NobetSolver:
                                 for s in slot_list
                             )
                             aile_uyum = model.NewBoolVar(
-                                f'birlikte_grup_aile_{kural.kisiler[0]}_{g}_{family_idx}'
+                                f'birlikte_grup_aile_{valid_ids[0]}_{g}_{family_idx}'
                             )
                             model.Add(aile_atama == len(valid_ids)).OnlyEnforceIf(aile_uyum)
                             model.Add(aile_atama <= len(valid_ids) - 1).OnlyEnforceIf(aile_uyum.Not())
@@ -2787,7 +2787,7 @@ class NobetSolver:
                         if aile_uyumlari:
                             model.Add(sum(aile_uyumlari) <= 1)
                             uyumsuz = model.NewBoolVar(
-                                f'birlikte_grup_uyumsuz_{kural.kisileri[0]}_{g}'
+                                f'birlikte_grup_uyumsuz_{valid_ids[0]}_{g}'
                             )
                             model.Add(uyumsuz + sum(aile_uyumlari) == grup_gun)
                             penalties.append(uyumsuz * WEIGHT_BIRLIKTE_AILE)
@@ -2796,12 +2796,12 @@ class NobetSolver:
                     if birlikte_tercih_hedefi > 0 and grup_aile_uyumlari:
                         grup_eksik = model.NewIntVar(
                             0, birlikte_tercih_hedefi,
-                            f'birlikte_grup_hedef_eksik_{kural.kisileri[0]}'
+                            f'birlikte_grup_hedef_eksik_{valid_ids[0]}'
                         )
                         model.Add(
                             grup_eksik >= birlikte_tercih_hedefi - sum(grup_aile_uyumlari)
                         )
-                        oncelikli_penalties.append(grup_eksik * WEIGHT_BIRLIKTE_HEDEF)
+                        penalties.append(grup_eksik * WEIGHT_BIRLIKTE_HEDEF)
                     # SOFT: Birlikte çalışma tercihi - all-pairs karşılaştırma
                     for i in range(len(valid_ids)):
                         for j in range(i + 1, len(valid_ids)):
@@ -2827,6 +2827,11 @@ class NobetSolver:
                                 model.Add(p1_atama - p2_atama <= fark)
                                 model.Add(p2_atama - p1_atama <= fark)
                                 penalties.append(fark * WEIGHT_BIRLIKTE)
+
+                                # İki kişide grup zaten bu çiftin aile uyumunu
+                                # ve ortak hedefini hesaba kattı.
+                                if len(valid_ids) == 2:
+                                    continue
 
                                 same_day = model.NewBoolVar(f'birlikte_same_day_{p1_id}_{p2_id}_{g}')
                                 model.Add(p1_atama + p2_atama == 2).OnlyEnforceIf(same_day)

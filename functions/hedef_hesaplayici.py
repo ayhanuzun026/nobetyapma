@@ -309,7 +309,7 @@ class HedefHesaplayici:
                 kenarlar.setdefault(pid, set()).add(rol)
         return kenarlar
 
-    def _rol_transport_kisitlari_ekle(self, model, h) -> None:
+    def _rol_transport_kisitlari_ekle(self, model, h, kisi_gun, penalties) -> Dict:
         """Kişi-gün-görev BİRLEŞİK count-seviyesi transport fizibilitesi.
 
         ``h[pid,tip]`` hedeflerinin gerçek rollere (görev tiplerine)
@@ -326,11 +326,8 @@ class HedefHesaplayici:
           * ``x[pid,tip,rol]`` yalnız pid'in yapabildiği (havuz) VEYA manuel
             atandığı roller için > 0 olabilir.
 
-        Bu, transportasyon politopu (tamamen unimodüler) olduğundan count
-        seviyesinde tam Gale–Hoffman fizibilitesidir: güvenli bir yapıdır,
-        gerçekten fizibil hiçbir hedef dağılımını elemez. ``gorev_havuzlari``
-        yoksa tüm roller açık → transport trivial → hiç kurulmaz (davranış
-        değişmez, ek değişken üretilmez).
+        Taşma tanımlı grupların kotaları için gerçek günlere bağlı rol
+        değişkenlerini döndürür. Kısıt yoksa ek değişken üretilmez.
         """
         havuz = self._havuz_coz()
         manuel_kenarlar = self._manuel_rol_kenarlari()
@@ -396,25 +393,13 @@ class HedefHesaplayici:
             if 1 <= gun <= self.gun_sayisi and role:
                 exception_roles.setdefault((pid, gun), set()).add(role)
 
-        def _manual_role_days(pid):
-            result = {}
-            for atama in self.manuel_atamalar:
-                matched_pid = find_matching_id(atama.personel_id, self.personeller.keys())
-                if matched_pid != pid:
-                    continue
-                role = None
-                for gorev in self.gorevler:
-                    if gorev.slot_idx == getattr(atama, 'slot_idx', None):
-                        role = self._rol_adi(gorev)
-                        break
-                    if getattr(atama, 'gorev_adi', '') in (gorev.ad, gorev.base_name):
-                        role = self._rol_adi(gorev)
-                        break
-                if role:
-                    result.setdefault(int(atama.gun), set()).add(role)
-            return result
-
-        manual_role_days = {pid: _manual_role_days(pid) for pid in pids}
+        slot_rolleri = {g.slot_idx: self._rol_adi(g) for g in self.gorevler}
+        manual_role_days = {pid: {} for pid in pids}
+        for atama in self.manuel_atamalar:
+            pid = find_matching_id(atama.personel_id, self.personeller.keys())
+            role = slot_rolleri.get(atama.slot_idx) or _normalize_role(atama.gorev_adi)
+            if pid is not None and role:
+                manual_role_days[pid].setdefault(atama.gun, set()).add(role)
 
         def _role_allowed(pid, role, gun):
             p = self.personeller[pid]
@@ -468,7 +453,17 @@ class HedefHesaplayici:
             )
         )
         if not restrictions_present:
-            return
+            return {}
+
+        # Aynı ana göreve kısıtlı herkes kapasiteden pay alır. Taşma izni
+        # yalnız ilgili kişiye aittir. Tüm grup için tek izin kullanılamaz.
+        tasan_roller = {k['main'] for k in kisitli_map.values() if k['main'] and k['overflow']}
+        kota_gruplari = {
+            pid: k['main'] for pid, k in kisitli_map.items() if k['main'] in tasan_roller
+        }
+        kota_degiskenleri = {pid: {} for pid in kota_gruplari}
+        gunluk_roller = {}
+        kisi_rolleri = {}
 
         for tip in GUN_TIPLERI:
             tipteki_gun = self.tip_sayilari.get(tip, 0)
@@ -501,6 +496,20 @@ class HedefHesaplayici:
                         continue
                     x[pid, rol] = model.NewIntVar(0, upper, f'x_{pid}_{tip}_{rol}')
                     transport_rolleri.add(rol)
+                    if pid in kota_gruplari:
+                        # Aynı gün tipindeki farklı tarihlerde kişiler ve
+                        # kontenjanlar değişebilir. Kotayı seçilen günlere bağla.
+                        gun_atamalari = []
+                        for gun in eligible_days:
+                            manuel = manual_role_days[pid].get(gun)
+                            if manuel and rol not in manuel:
+                                continue
+                            atama = model.NewBoolVar(f'kota_{pid}_{gun}_{rol}')
+                            gun_atamalari.append(atama)
+                            gunluk_roller.setdefault((gun, rol), []).append(atama)
+                            kisi_rolleri.setdefault((pid, gun), []).append(atama)
+                        model.Add(x[pid, rol] == sum(gun_atamalari))
+                        kota_degiskenleri[pid].setdefault(rol, []).append(x[pid, rol])
                 # Kişinin bu tipteki yükü yapabildiği rollere dağılmalı.
                 # Uygun rolü yoksa toplam 0 → h[pid,tip] == 0 zorlanır.
                 model.Add(h[pid, tip] == sum(x[pid, rol] for rol in transport_rolleri))
@@ -510,6 +519,26 @@ class HedefHesaplayici:
                 talep = self.rol_slot_sayilari[rol] * tipteki_gun
                 katilanlar = [x[pid, rol] for pid in pids if (pid, rol) in x]
                 model.Add(sum(katilanlar) == talep)
+
+        for pid, ana in kota_gruplari.items():
+            for gun in self.gun_tipleri:
+                model.Add(sum(kisi_rolleri.get((pid, gun), [])) == kisi_gun[pid, gun])
+            # Aynı hedefleri karşılayan seçeneklerde taşmayı birkaç kişide
+            # toplamak yerine her ek taşmanın maliyetini artır.
+            tasma = kisitli_map[pid]['overflow']
+            if tasma and tasma != ana and tasma in kota_degiskenleri[pid]:
+                adet = model.NewIntVar(0, self.gun_sayisi, f'tasma_adet_{pid}')
+                model.Add(adet == sum(kota_degiskenleri[pid][tasma]))
+                kare = model.NewIntVar(0, self.gun_sayisi ** 2, f'tasma_kare_{pid}')
+                model.AddMultiplicationEquality(kare, [adet, adet])
+                penalties.append(kare)
+        for (gun, rol), atamalar in gunluk_roller.items():
+            diger_manuel = sum(
+                rol in gunler.get(gun, ()) for pid, gunler in manual_role_days.items()
+                if pid not in kota_gruplari
+            )
+            model.Add(sum(atamalar) + diger_manuel <= self.rol_slot_sayilari[rol])
+        return {pid: (ana, kota_degiskenleri[pid]) for pid, ana in kota_gruplari.items()}
 
     # Detay adalet geçişi taban/tavan süre bütçesi (saniye).
     DETAY_SURE_TABAN = 7
@@ -1154,7 +1183,7 @@ class HedefHesaplayici:
         # Kişi-gün-görev BİRLEŞİK transport fizibilitesi: hedeflerin gerçek
         # rollere dağıtılabilirliğini count seviyesinde garanti eder (confined
         # sınırın kaçırdığı kısmi-rol Hall ihlallerini yakalar).
-        self._rol_transport_kisitlari_ekle(model, h)
+        kota_degiskenleri = self._rol_transport_kisitlari_ekle(model, h, kisi_gun, penalties)
 
         # --- 4b. 112 MESAİ MİN NÖBETİ (SOFT) ---
         # Alt sınır olarak dayatılmaz: mesai borçlarının toplamı slot arzını
@@ -1795,7 +1824,7 @@ class HedefHesaplayici:
 
         # Kısıtlı kişiler için taşma kota dağıtımı
         # (hedef_tipler OR-Tools'tan geldikten sonra çalışmalı)
-        self._hesapla_kisitli_kisi_gorev_kotalari()
+        self._hesapla_kisitli_kisi_gorev_kotalari(solver, kota_degiskenleri)
 
         aylik_metrikler = {}
         for p in self.personel_listesi:
@@ -2137,106 +2166,21 @@ class HedefHesaplayici:
                 }
         return kotalari
 
-    def _hesapla_kisitli_kisi_gorev_kotalari(self) -> None:
-        """
-        Kısıtlı kişiler için kişi bazında gorev_kotalari üret.
+    def _hesapla_kisitli_kisi_gorev_kotalari(self, solver, kota_degiskenleri) -> None:
+        """Taşma gerektiğinde kişi kotalarını aynı çözümün rol sayılarından al."""
+        talepler = {}
+        for pid, (ana, _) in kota_degiskenleri.items():
+            talepler[ana] = talepler.get(ana, 0) + sum(self.personeller[pid].hedef_tipler.values())
 
-        Senaryo: KVC'ye 9 kişi kısıtlı, KVC kapasitesi 30 slot.
-        9 × hedef = 36 talep → 6 nöbet taşar → taşma görevine (MAVİ KOD) yaz.
-
-        Her kişi için:
-          ana_gorev_kota  = floor(ana_gorev_kapasitesi / kisitli_kisi_sayisi)
-          tasma_kota      = hedef_toplam - ana_gorev_kota  (>0 ise taşma görevine)
-        """
-        # gorev → kısıtlı kişi listesi ve taşma görevi
-        gorev_kisitli: Dict[str, list] = {}   # gorev_adi → [pid, ...]
-        gorev_tasma: Dict[str, str] = {}       # gorev_adi → tasma_gorev_adi
-
-        for pid, kisit_bilgi in self.gorev_kisitlamalari.items():
-            if isinstance(kisit_bilgi, dict):
-                ana_gorev = kisit_bilgi.get("gorevAdi", "")
-                tasma = kisit_bilgi.get("tasmaGorevi")
-            else:
-                ana_gorev = str(kisit_bilgi)
-                tasma = None
-            if not ana_gorev:
+        for pid, (ana, roller) in kota_degiskenleri.items():
+            kapasite = self.rol_slot_sayilari.get(ana, 0) * self.gun_sayisi
+            personel = self.personeller[pid]
+            if talepler[ana] <= kapasite or not any(personel.hedef_tipler.values()):
                 continue
-            matched_pid = find_matching_id(pid, {p.id: p for p in self.personel_listesi})
-            if matched_pid is None:
-                continue
-            gorev_kisitli.setdefault(ana_gorev, []).append(matched_pid)
-            if tasma:
-                gorev_tasma[ana_gorev] = tasma
-
-        for ana_gorev, pids in gorev_kisitli.items():
-            # Ana görevin slot sayısı (bir günde kaç slot)
-            ana_slot_gunluk = sum(
-                1 for g in self.gorevler
-                if g.base_name == ana_gorev or g.ad == ana_gorev
-            )
-            if ana_slot_gunluk == 0:
-                continue
-
-            # 30 günlük toplam kapasite
-            ana_kapasite = ana_slot_gunluk * self.gun_sayisi
-
-            # Taşma görevi slot sayısı
-            tasma_gorev = gorev_tasma.get(ana_gorev)
-            tasma_slot_gunluk = 0
-            if tasma_gorev:
-                tasma_slot_gunluk = sum(
-                    1 for g in self.gorevler
-                    if g.base_name == tasma_gorev or g.ad == tasma_gorev
-                )
-
-            # Her kısıtlı kişinin hedef toplamını topla
-            toplam_talep = 0
-            kisi_hedefler: Dict[int, int] = {}
-            for pid in pids:
-                p = self.personeller.get(pid)
-                if p is None:
-                    continue
-                hedef = sum(p.hedef_tipler.values()) if p.hedef_tipler else 0
-                kisi_hedefler[pid] = hedef
-                toplam_talep += hedef
-
-            if toplam_talep == 0:
-                continue
-
-            # Kapasite aşımı var mı?
-            tasma_toplam = max(0, toplam_talep - ana_kapasite)
-
-            for pid in pids:
-                p = self.personeller.get(pid)
-                if p is None:
-                    continue
-                hedef = kisi_hedefler.get(pid, 0)
-                if hedef == 0:
-                    continue
-
-                if tasma_toplam > 0 and tasma_gorev:
-                    # Bu kişinin taşma payı: hedefine orantılı
-                    kisi_tasma = round(tasma_toplam * hedef / toplam_talep)
-                    kisi_tasma = max(0, min(kisi_tasma, hedef - 1))  # En az 1 ana görev kalır
-                    ana_kota = hedef - kisi_tasma
-                else:
-                    kisi_tasma = 0
-                    ana_kota = hedef
-
-                # Taşma görevine de kapasite kontrolü: günlük slot × gün sayısı
-                if tasma_gorev and tasma_slot_gunluk > 0:
-                    maks_tasma_kapasite = tasma_slot_gunluk * self.gun_sayisi
-                    kisi_tasma = min(kisi_tasma, maks_tasma_kapasite)
-                    ana_kota = hedef - kisi_tasma
-
-                if not hasattr(p, 'gorev_kotalari') or p.gorev_kotalari is None:
-                    p.gorev_kotalari = {}
-
-                # Sadece gerçek taşma varsa kotaları yaz
-                # Taşma yoksa (tasma_toplam==0) mevcut kotaları bozma
-                if tasma_toplam > 0 and tasma_gorev:
-                    p.gorev_kotalari[ana_gorev] = ana_kota
-                    if kisi_tasma > 0:
-                        p.gorev_kotalari[tasma_gorev] = (
-                            p.gorev_kotalari.get(tasma_gorev, 0) + kisi_tasma
-                        )
+            # Arayüz ana görev kotası sıfır olan satırı da tamamlanmış saymalı.
+            kotalar = {ana: 0}
+            for rol, degiskenler in roller.items():
+                adet = sum(solver.Value(x) for x in degiskenler)
+                if adet:
+                    kotalar[rol] = adet
+            personel.gorev_kotalari = kotalar

@@ -1,5 +1,23 @@
 # NobetYap Test Proseduru
 
+## Canlı sürümde geçmiş ay doğrulaması
+
+Nöbet planlama değişikliklerini yayımladıktan sonra bu kontrolü yapın.
+
+1. Ayrı bir tarayıcı oturumunda yetkilendirilmiş gerçek hesapla giriş yapın.
+   Kayıtlı bir geçmiş ayı sunucudan okuyun. Ayın ve çalışma alanının kayıt
+   sürümlerini karşılaştırmak için saklayın. Bekleyen kayıt olmamalı.
+2. Deneme oturumunda otomatik kayıt, dönem kaydı ve geçmişe yazma yollarını
+   kapatın. Ayarları ve kuralları koruyun. Hedefleri yeniden hesaplayın,
+   ardından arayüzden liste oluşturun.
+3. Hedef, kapasite ve çözüm çağrılarının durumlarını ayrı ayrı doğrulayın.
+   Kişi hedefleri, görev kotaları, izinler, ara günler, birlikte ve ayrı
+   çalışma kuralları ile boş ya da tekrarlanan görevleri kontrol edin.
+   Kısmi sonuçları ve karşılanamayan tercihleri ayrıca bildirin.
+4. Ay ve çalışma alanı kayıtlarının sunucuda değişmediğini doğrulayın.
+   Test oturumunu kapatın. Personel ve giriş bilgilerini depoya eklemeyin.
+   Hata bulunduğunda kişisel veri içermeyen bir regresyon testi ekleyin.
+
 Bu prosedur Faz 5 refaktor ve Faz 6A unsat-core teshisi sonrasi sistemi kontrol etmek
 icin kullanilir.
 
