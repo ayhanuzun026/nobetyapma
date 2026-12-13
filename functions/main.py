@@ -15,7 +15,7 @@ from utils import (
     _safe_int, get_days_in_month,
     normalize_id,
     _find_duplicate_personel_ids,
-    GUN_TIPLERI,
+    GUN_TIPLERI, JS_MAX_SAFE_INTEGER,
 )
 from kapasite import kapasite_hesapla
 from http_helpers import _cors_preflight, _json_response, _error_response
@@ -195,6 +195,51 @@ def _parse_cozum_parametreleri(data: dict, slot_default: int, slot_raw=None):
     slot_sayisi = _safe_int(slot_value, slot_default)
     ara_gun = _safe_int(data.get("araGun", 2), 2)
     return yil, ay, slot_sayisi, ara_gun
+
+
+def _istemci_kimliklerini_uygula(cikti, data):
+    """Arayüzdeki satırları istek kimlikleriyle eşleştir. İmzalı planı koru."""
+    kimlikler = {}
+    for kisi in data.get("personeller") or []:
+        ham = kisi.get("id")
+        if not kisi.get("ad") or ham is None:
+            continue
+        pid = normalize_id(ham)
+        if isinstance(ham, str) and str(pid) != ham:
+            kimlikler[str(pid)] = ham
+        elif isinstance(ham, int) and abs(ham) > JS_MAX_SAFE_INTEGER:
+            kimlikler[str(pid)] = str(ham)
+    if not kimlikler:
+        return cikti
+
+    def esle(pid):
+        return kimlikler.get(str(pid), pid)
+
+    def satirlar(kayitlar, alan):
+        return [{**k, alan: esle(k[alan])} if alan in k else k for k in kayitlar]
+
+    # Aynı nesneler plan ve analiz içinde de bulunabilir. Yalnız arayüze
+    # dönen satırları kopyala, çözümde kullanılan kimlikleri değiştirme.
+    yanit = dict(cikti)
+    for alan, anahtar in (("hedefler", "id"), ("atamalar", "personel_id"), ("kapasiteler", "id")):
+        if isinstance(cikti.get(alan), list):
+            yanit[alan] = satirlar(cikti[alan], anahtar)
+    ist = dict(cikti.get("istatistikler") or {})
+    if "kisi_detay" in ist:
+        ist["kisi_detay"] = satirlar(ist["kisi_detay"], "personel_id")
+    if "birlikte_gruplar" in ist:
+        ist["birlikte_gruplar"] = [
+            {**grup, "personel_ids": list(map(esle, grup["personel_ids"]))}
+            if "personel_ids" in grup else grup for grup in ist["birlikte_gruplar"]
+        ]
+    yanit["istatistikler"] = ist
+    if isinstance(cikti.get("fizibilite"), dict):
+        yanit["fizibilite"] = dict(cikti["fizibilite"])
+    for zarf in (yanit, yanit.get("fizibilite") or {}):
+        kismi = zarf.get("kismi_cozum")
+        if kismi and kismi.get("atamalar"):
+            zarf["kismi_cozum"] = {**kismi, "atamalar": satirlar(kismi["atamalar"], "personel_id")}
+    return yanit
 
 
 def _cizelge_olustur(gun_sayisi: int, gorevler, atamalar):
@@ -778,7 +823,7 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
         sure_ms = int((time.time() - t0) * 1000)
         log_session("nobet_kapasite", data, cikti, sure_ms,
                     frontend_loglar=data.get("frontendLoglar"))
-        return _json_response(cikti)
+        return _json_response(_istemci_kimliklerini_uygula(cikti, data))
 
     except Exception as e:
         sure_ms = int((time.time() - t0) * 1000)
@@ -964,7 +1009,7 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
         sure_ms = int((time.time() - t0) * 1000)
         log_session("nobet_hedef_hesapla", data, cikti, sure_ms,
                     frontend_loglar=data.get("frontendLoglar"))
-        return _json_response(cikti)
+        return _json_response(_istemci_kimliklerini_uygula(cikti, data))
 
     except Exception as e:
         sure_ms = int((time.time() - t0) * 1000)
@@ -1324,7 +1369,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             aragun_istisnalari=aragun_istisnalari,
             kapasite_ayarlari=data.get('gorevKapasiteAyar'),
         )
-        return _json_response(cikti)
+        return _json_response(_istemci_kimliklerini_uygula(cikti, data))
 
     except Exception as e:
         sure_ms = int((time.time() - t0) * 1000)

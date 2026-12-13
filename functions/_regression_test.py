@@ -320,6 +320,48 @@ def test_js_safe_ids():
     assert normalize_id("abc") == text_id
 
 
+def test_legacy_personel_ids_survive_preview_capacity_and_final_schedule():
+    """Eski uzun numaralar ve metin kimlikleri aynı adlı kişileri ayırt eder."""
+    import main
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    ids = [178000000000000030, "0012", "eski-3", 4]
+    data = {
+        "yil": 2026, "ay": 2, "slotSayisi": 1, "araGun": 2, "maxSure": 5,
+        "personeller": [{"id": pid, "ad": "Aynı"} for pid in ids],
+        "gorevler": [{"ad": "Acil"}],
+        "adilDagitim": True,
+    }
+
+    def call(endpoint):
+        with app.test_request_context("/", method="POST", json=data):
+            res = endpoint.__wrapped__(request)
+            assert res.status_code == 200, res.get_data(as_text=True)
+            body = res.get_json()
+            assert body["basari"], body.get("mesaj")
+            return body
+
+    with patch.object(main, "_authorized", return_value=True), patch.object(main, "log_session"):
+        plan = call(main.nobet_hedef_hesapla)
+        expected = {str(ids[0]), "0012", "eski-3", 4}
+        assert {h["id"] for h in plan["hedefler"]} == expected
+        assert set(plan["planKontrati"]["hedefler"]) == {str(normalize_id(pid)) for pid in ids}
+        data.update(planHash=plan["planHash"], planKontrati=plan["planKontrati"])
+        capacity = call(main.nobet_kapasite)
+        assert {h["id"] for h in capacity["hedefler"]} == expected
+        result = call(main.nobet_coz)
+        assert {a["personel_id"] for a in result["atamalar"]} == expected
+        assert {str(k["personel_id"]) for k in result["istatistikler"]["kisi_detay"]} == set(map(str, ids))
+
+    raw = {"atamalar": [{"personel_id": normalize_id(ids[0])}]}
+    partial = {"kismi_cozum": raw, "fizibilite": {"kismi_cozum": raw}}
+    converted = main._istemci_kimliklerini_uygula(partial, data)
+    for envelope in (converted, converted["fizibilite"]):
+        assert envelope["kismi_cozum"]["atamalar"][0]["personel_id"] == str(ids[0])
+    assert raw["atamalar"][0]["personel_id"] == normalize_id(ids[0])
+
+
 def test_together_rule_without_policy_is_soft_but_explicit_hard_is_preserved():
     """Eski arayüz kayıtları birlikte kuralını günlük hard eşitliğe çevirmemeli."""
     personeller = [SolverPersonel(id=1, ad="A"), SolverPersonel(id=2, ad="B")]
