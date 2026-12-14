@@ -44,12 +44,15 @@ jobs:
           python -m compileall -q functions
           python functions/_smoke_test.py
           python functions/_regression_test.py
+          python functions/_diagnostics_test.py
+          python functions/_portal_test.py
+          python tests/test_target_exceptions.py
 
       - name: Frontend and config checks
         run: npm test
 
-      - name: Firebase rules emulator tests
-        run: firebase emulators:exec --project demo-nobetyap --only firestore,storage "npm run test:rules"
+      - name: Firebase rules and Python unit tests
+        run: firebase emulators:exec --project demo-nobetyap --only firestore,storage "npm run test:rules && python -m unittest discover -s tests -v"
 
       - name: Whitespace check
         run: git diff --check

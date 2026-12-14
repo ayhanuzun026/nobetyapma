@@ -57,20 +57,136 @@ function cloud(initial = {}) {
   return store;
 }
 
-function browser(store, local = {}) {
+function browser(store, local = {}, search = '') {
   const values = new Map(Object.entries(local)); const elements = new Map(); const timers = new Map(); const alerts = []; const statuses = [];
   const defaults = { 'inp-yil': '2025', 'inp-ay': '12', 'inp-gunluk': '8', 'inp-aragun': '2', 'inp-max-aragun': '5', 'inp-kurum-profili': 'genel' };
   function element(id) { if (!elements.has(id)) elements.set(id, { value: defaults[id] ?? '', style: {}, textContent: '', innerHTML: '', checked: false, classList: { add() {}, remove() {} }, addEventListener() {}, remove() {}, querySelector: selector => element(`${id} ${selector}`), querySelectorAll: () => [], appendChild() {}, insertBefore() {}, setAttribute() {}, click() {} }); return elements.get(id); }
   const auth = { currentUser: { uid: UID, isAnonymous: false }, getRedirectResult: async () => null, onAuthStateChanged() {}, signOut: async () => {} };
   const firestore = Object.assign(() => store.db, { FieldValue: { serverTimestamp: () => 200 } });
-  const context = vm.createContext({ firebase: { auth: () => auth, firestore }, document: { getElementById: element, querySelector: element, querySelectorAll: () => [], addEventListener() {}, createElement: element },
-    localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) }, window: { addEventListener() {} }, location: { reload() {} }, console: { log() {}, warn() {}, error() {} }, alert: text => alerts.push(text), confirm: () => true,
+  const context = vm.createContext({ AbortController, firebase: { auth: () => auth, firestore }, document: { getElementById: element, querySelector: element, querySelectorAll: () => [], addEventListener() {}, createElement: element },
+    localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) }, window: { location: { search }, addEventListener() {} }, URLSearchParams, location: { reload() {} }, console: { log() {}, warn() {}, error() {} }, alert: text => alerts.push(text), confirm: () => true,
     setTimeout(callback) { const id = timers.size + 1; timers.set(id, callback); return id; }, clearTimeout: id => timers.delete(id), URL, Blob, Date, _testStatuses: statuses });
   vm.runInContext(script, context, { filename: 'public/index.html' });
   const renderers = ['tatilListesiGuncelle', 'kuralListesiGuncelle', 'gorevKisitlamaListesiGuncelle', 'havuzMevcutListeGuncelle', 'manuelAtamaListesiGuncelle', 'gorevleriGuncelle', 'personelTablosuGuncelle', 'ozetTablosuGuncelle', 'selectleriGuncelle', 'mazeretGridOlustur', 'hedefTablosuGuncelle', 'ozelGorevSectionGuncelle', 'onizlemeGuncelle', 'solverTeshisGuncelle'];
   vm.runInContext(`${renderers.map(name => `${name} = () => {};`).join('\n')} updateSyncStatus = (status, detail) => _testStatuses.push({status, detail});`, context);
   return { run: expression => vm.runInContext(expression, context), element, local: values, timers, alerts, statuses, auth };
 }
+
+test('live verification suppresses debug payloads only for test runs and keeps calculation inputs', async () => {
+  for (const testMode of [true, false]) {
+    const app = browser(cloud(), {}, testMode ? '?canliTest=1' : '');
+    app.auth.currentUser.getIdToken = async () => 'synthetic';
+    app.run(`globalThis.fetch = async (url, opts) => ({ body: JSON.parse(opts.body), auth: opts.headers.Authorization });
+             console.log('[HEDEF] synthetic');
+             globalThis.opts = { method: 'POST', body: JSON.stringify({
+               frontendLoglar: ['private'], saatDegerleri: { cum: 0 }, tanilama: { istekId: 'test' }
+             }) }`);
+    assert.equal(app.run('_debugLogBuffer.length'), testMode ? 0 : 1);
+    for (const endpoint of ['BACKEND_URL_HEDEF', 'BACKEND_URL_KAPASITE', 'BACKEND_URL_ORTOOLS', 'BACKEND_URL']) {
+      const { body, auth } = await app.run(`authFetch(${endpoint}, opts)`);
+      assert.equal(auth, 'Bearer synthetic');
+      assert.equal(body.canliTest, testMode ? true : undefined);
+      assert.equal(body.frontendLoglar?.[0], testMode ? undefined : 'private');
+      assert.equal(body.saatDegerleri.cum, 0);
+      assert.equal(body.tanilama.istekId, 'test');
+    }
+    if (testMode) {
+      await assert.rejects(app.run('authFetch(BACKEND_URL_DEBUG_EVENT, opts)'), /Canlı test modunda/);
+      await assert.rejects(app.run('authFetch(BACKEND_URL_KADRO_YUKLE, opts)'), /Canlı test modunda/);
+    }
+    assert.equal(app.timers.size, 0);
+  }
+});
+
+test('October summary counts holiday hours and exempts a day only for groups allowing exceptions', () => {
+  const app = browser(cloud(), {}, '?canliTest=1');
+  app.element('inp-yil').value = '2026';
+  app.element('inp-ay').value = '10';
+  for (const [tip, hours] of Object.entries({ hici: 6, prs: 0, cum: 10, cmt: 14, pzr: 20 })) {
+    app.element('saat-' + tip).value = String(hours);
+  }
+  app.run(`
+    personelListesi = [12.5, 2, 3, 4, 5, 6, 7, 8, 9].map(id => ({ id, ad: 'P' + id }));
+    gorevler = [{ ad: 'Ameliyathane #1', baseName: 'Ameliyathane' }, { ad: 'Mavi Kod' }, { ad: 'KVC' }];
+    kurallar = [{ tur: 'birlikte', kisiler: ['12.5', 2, 3] }, { tur: 'birlikte', kisiler: [2, 12.5] }];
+    birlikteIstisnalari = [{ personelId: '3', gun: 1 }];
+    resmiTatiller = [{ gun: '5', tip: 'pzr' }];
+    const atamalar = Array.from({ length: 93 }, (_, i) => ({
+      gun: 1 + Math.floor(i / 3), slot_idx: i % 3, personel_id: personelListesi[i % 9].id
+    }));
+    const result = isleOrtoolsSonucu({ atamalar }, 31);
+    const counts = () => Object.values(hesaplaGercekBirlikteGunMap(result.atanan, gorevler)).map(g => g.gunler.length);
+  `);
+  assert.deepEqual(clone(app.run('counts()')), [10, 11]);
+  assert.deepEqual(clone(app.run("kurallar[0].politika = 'kullanici_onayli'; counts()")), [10, 11]);
+  assert.deepEqual(clone(app.run("kurallar[0].politika = 'hard'; counts()")), [11, 11]);
+  assert.deepEqual(clone(app.run("kurallar[0].politika = 'soft'; kurallar[0].aslaGevsetme = true; counts()")), [11, 11]);
+  const html = app.run('dagilimOzetHtml(result.kisiAtama)');
+  assert.match(html, /Ay geneli<\/th><td>10–11<\/td>\s*<td>858<\/td>/);
+  assert.match(html, /<td>92–102<\/td>\s*<td>95,33<\/td><td>%4,9<\/td>/);
+  assert.match(html, /Hafta içi [^<]+<\/th><td>[^<]+<\/td>\s*<td>198<\/td>/);
+  assert.match(html, /Hafta sonu [^<]+<\/th><td>[^<]+<\/td>\s*<td>660<\/td>/);
+  const input = { hici: '0', prs: 12, cum: -1, cmt: 7.5, pzr: null };
+  for (const [tip, hours] of Object.entries(input)) app.element('saat-' + tip).value = hours;
+  assert.deepEqual(clone(app.run('GUN_TIPLERI.map(getSaatDeger)')), [0, 12, 16, 24, 16]);
+});
+
+test('live verification reads the server month and never saves edits, history or workspace', async () => {
+  const next = `users/${UID}/months/2026_10`;
+  const server = cloud({
+    [MONTH]: monthData(), [WORKSPACE]: { lastPeriod: { yil: 2026, ay: 9 } },
+    [next]: { ...monthData(), ayarlar: { ...monthData().ayarlar, ay: '10' } }
+  });
+  const key = `nobet_v2_${UID}_2026_9`;
+  const local = {
+    [key]: JSON.stringify({ ...monthData(), personelListesi: [] }),
+    [`${key}_sync`]: JSON.stringify({ pending: true, revision: 4 })
+  };
+  const browserTest = browser(server, local, '?canliTest=1');
+  await browserTest.run('yukle()');
+  assert.equal(browserTest.run('personelListesi[0].id'), 'person-1');
+  browserTest.run("personelListesi[0].ad = 'Preview'; kaydetDebounced()");
+  assert.equal(await browserTest.run('kaydetDonem(2026, 9, true)'), false);
+  assert.equal(await browserTest.run(`firestoreKaydet({}, '${UID}', 2026, 9)`), false);
+  assert.equal(await browserTest.run(`aktifDonemiBuluttaIsaretle('${UID}', 2026, 9)`), false);
+  browserTest.run(`donemiYereleYaz({}, '${UID}', 2026, 9); firestoreKaydetDebounced({}, '${UID}', 2026, 9)`);
+  browserTest.run("authFetch = () => { throw new Error('Unexpected request'); }; _logFrontendEvent('test', {}); kadroDosyaYukle({})");
+  assert.match(browserTest.alerts.pop(), /test modunda kadro yüklenemez/);
+  await browserTest.run('kaydetVeBildir()');
+  assert.match(browserTest.alerts.pop(), /test modunda kayıt kapalıdır/);
+  for (const action of ['portalBildirimUygula(0)', 'portalBildirimReddet(0)']) {
+    await browserTest.run(action);
+    assert.match(browserTest.alerts.pop(), /test modunda portal kaydı kapalıdır/);
+  }
+  await assert.rejects(browserTest.run('portalKarariniYaz()'), /test modunda portal kaydı kapalıdır/);
+  await browserTest.run('cizelgeyiGecmiseKaydet()');
+  assert.match(browserTest.alerts.pop(), /test modunda geçmişe kayıt kapalıdır/);
+  await browserTest.run('buluttanYenidenYukle()');
+  assert.equal(browserTest.run('personelListesi[0].ad'), 'Test personel');
+  browserTest.element('inp-ay').value = '10';
+  await browserTest.run('donemDegisti()');
+  assert.deepEqual(clone(browserTest.run('aktifDonem')), { yil: 2026, ay: 10 });
+  assert.ok(server.reads.some(read => read.path === next && read.options?.source === 'server'));
+  let signedOut = false;
+  browserTest.auth.signOut = async () => { signedOut = true; };
+  await browserTest.run('cikisYap()');
+  assert.equal(signedOut, true);
+  assert.deepEqual(Object.fromEntries(browserTest.local), local);
+  assert.equal(browserTest.timers.size, 0);
+  assert.equal(server.writes.length, 0);
+});
+
+test('live verification never substitutes a stale local copy after a server read failure', async () => {
+  const server = cloud({ [MONTH]: monthData() });
+  server.failReads.add(MONTH);
+  const local = { [`nobet_v2_${UID}_2026_9`]: JSON.stringify(monthData()) };
+  const pc = browser(server, local, '?canliTest=1');
+  await pc.run('yukle({yil:2026, ay:9})');
+  assert.equal(pc.run('personelListesi.length'), 0);
+  assert.match(pc.alerts[0], /sunucu kaydı/);
+  assert.equal(server.writes.length, 0);
+  assert.deepEqual(Object.fromEntries(pc.local), local);
+});
 
 test('two computers resume the same cloud period despite different local periods', async () => {
   const server = cloud({ [MONTH]: monthData(), [WORKSPACE]: { lastPeriod: { yil: 2026, ay: 9 } } });

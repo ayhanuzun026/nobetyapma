@@ -10,8 +10,7 @@ import time
 import math
 
 from utils import (
-    GUN_TIPLERI, SAAT_DEGERLERI,
-    ESDEGER_TIP_GRUPLARI,
+    GUN_TIPLERI, normalize_saat_degerleri, esdeger_tip_gruplari,
     find_matching_id,
     birlikte_aile_anahtari,
     gorev_aile_anahtari,
@@ -23,7 +22,7 @@ from solver_models import (
     SolverSonuc,
     WEIGHT_GOREV_KOTA, WEIGHT_GUN_TIPI, WEIGHT_YILLIK,
     WEIGHT_HOMOJEN, WEIGHT_MAX_ARA, WEIGHT_IZIN_YERLESIM,
-    WEIGHT_PANIK, WEIGHT_TOPLAM, WEIGHT_BIRLIKTE,
+    WEIGHT_PANIK, WEIGHT_TOPLAM,
 )
 
 # Lazy import for ortools (Firebase deploy timeout fix) — thread-safe
@@ -66,6 +65,7 @@ class _SolveContext:
     kisi_gun_atama: Dict
     bos_slotlar: List
     penalties: List
+    birlikte_gunleri: List
     eliminated_vars: int
     unsat_registry: Any = None
 
@@ -154,7 +154,8 @@ class NobetSolver:
                  ignore_manual_conflicts: bool = False,
                  leksikografik: bool = True,
                  kurum_profili: str = "genel",
-                 max_ara_gun: int = 0):
+                 max_ara_gun: int = 0,
+                 saat_degerleri: Dict[str, int] = None):
         self.gun_sayisi = gun_sayisi
         # Kurum profili: "112" ise 112'ye ozel kurallar aktiflesir; "genel"
         # (default) mevcut davranis.
@@ -163,6 +164,10 @@ class NobetSolver:
         # SOFT ceza olarak uygulanir (H4 min-gap ile makas/dongu cakismasi olmaz).
         self.max_ara_gun = max(0, int(max_ara_gun or 0))
         self.gun_tipleri = gun_tipleri
+        # Kullanıcı saatleri kalite raporu ve hedeflerle aynı kaynaktan
+        # okunur. Eksik/geçersiz değerlerde varsayılanlar korunur.
+        self.saat = normalize_saat_degerleri(saat_degerleri)
+        self.esdeger_tipler = esdeger_tip_gruplari(self.saat)
         self.personeller = {p.id: p for p in personeller}
         self.personel_listesi = personeller
         self.gorevler = gorevler
@@ -177,8 +182,7 @@ class NobetSolver:
         self.max_sure = max_sure_saniye
         self.leksikografik = leksikografik
         self._leksikografik_kullanildi = False
-        # Tier 1 (minimum bosluk) ile Tier 2 (kalite/adalet) kanit
-        # seviyelerini birbirine karistirmadan disari tasimak icin tutulur.
+        # Doluluk, birlikte günler ve kalite için kanıt düzeyleri ayrılır.
         self._tier1_bosluk_istatistikleri = None
         self._kalite_solver_status = None
         self.slot_sayisi = len(gorevler)
@@ -391,7 +395,7 @@ class NobetSolver:
                 valid_ids.append(matched_id)
         return valid_ids
 
-    def _birlikte_uygun_gunleri(self, valid_ids: List[int]) -> Set[int]:
+    def _birlikte_uygun_gunleri(self, valid_ids: List[int], istisna_izinli=True) -> Set[int]:
         """Tüm grup üyelerinin aynı ailede atanabildiği gerçek günleri döndürür.
 
         Sadece ortak müsaitlik günlerini saymak, görev yetkisi, havuz, exclusive
@@ -405,19 +409,42 @@ class NobetSolver:
         exclusive_roles = self._exclusive_roles_without_pool()
         birlikte_uye_ids = set(valid_ids)
         uygun_gunler: Set[int] = set()
+        sabit_slot = {}
+        sabit_gunler = {pid: {} for pid in valid_ids}
+        for atama in self.manuel_atamalar:
+            pid = find_matching_id(atama.personel_id, self.personeller.keys())
+            if pid is not None and 0 <= atama.slot_idx < self.slot_sayisi:
+                sabit_slot[atama.gun, atama.slot_idx] = pid
+                if pid in sabit_gunler:
+                    sabit_gunler[pid][atama.gun] = atama.slot_idx
+
+        # H5 yalnız aynı binada kesişimi engeller. Aile tek binadaysa
+        # aralarında ayrı kuralı olan iki kişi o aileye birlikte giremez.
+        ayri_var = any(
+            k.tur == 'ayri' and (str(k.politika).strip().lower() != 'soft' or k.asla_gevsetme)
+            and len(birlikte_uye_ids.intersection(self._birlikte_gecerli_ids(k))) >= 2
+            for k in self.kurallar
+        )
 
         for gun in range(1, self.gun_sayisi + 1):
-            if any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids):
+            if istisna_izinli and any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids):
+                continue
+            if any(self._ara_gun_cakismasi_var_mi(pid, gun, sabit)
+                   for pid in valid_ids for sabit in sabit_gunler[pid]):
                 continue
 
             for slot_list in self.birlikte_family_slots.values():
                 if len(slot_list) < len(valid_ids):
                     continue
+                if ayri_var and len({self._bina_id_by_slot(s) for s in slot_list}) == 1:
+                    continue
 
                 aday_slotlar = {
                     pid: [
                         slot_idx for slot_idx in slot_list
-                        if self._person_can_take_slot_on_day(
+                        if sabit_slot.get((gun, slot_idx), pid) == pid
+                        and sabit_gunler[pid].get(gun, slot_idx) == slot_idx
+                        and self._person_can_take_slot_on_day(
                             pid, slot_idx, gun, exclusive_roles, birlikte_uye_ids
                         )
                     ]
@@ -446,42 +473,49 @@ class NobetSolver:
         return uygun_gunler
 
     def _birlikte_tercih_hedefi(self, valid_ids: List[int]) -> int:
+        """Kapasite tanısına ait üst sınır. Başarı oranının paydası üye hedefidir."""
         if len(valid_ids) < 2:
             return 0
 
-        hedef_toplamlar = [
-            int(self.hedefler.get(pid, {}).get('hedef_toplam', 0) or 0)
-            for pid in valid_ids
-        ]
-        hedef_toplamlar = [val for val in hedef_toplamlar if val > 0]
-        if not hedef_toplamlar:
+        hedef_toplamlar = self._birlikte_hedef_toplamlari(valid_ids)
+        # Grup hedefi tüm üyelerin aynı gün çalışmasını gerektirir. Herhangi
+        # bir üyenin hedefi sıfırsa grup için pozitif birlikte hedefi fiziksel
+        # olarak gerçekleştirilemez. Sıfırları filtrelemek, diğer üyelerin
+        # hedefinden yapay bir birlikte hedefi üretirdi.
+        if not hedef_toplamlar or any(val <= 0 for val in hedef_toplamlar):
             return 0
 
         min_hedef = min(hedef_toplamlar)
-        # Mümkün olduğunca beraber: ayrı binaya giden 1 nöbet hariç geri kalanı birlikte
         ortak_gunler = self._birlikte_uygun_gunleri(valid_ids)
         if not ortak_gunler:
             return 0
-        ortak_kapasite = min(
-            self._max_assignable_with_ara_gun(sorted(ortak_gunler), personel_id=pid)
-            for pid in valid_ids
-        )
+        ortak_kapasite = self._birlikte_maksimum_kapasite(valid_ids, ortak_gunler)
         if ortak_kapasite <= 0:
             return 0
 
-        plan_hedef = 0
-        planlanan_gunler_map = self._planlanan_gunler_map() if self._gun_iskeleti_aktif_mi() else {}
-        if planlanan_gunler_map:
-            ortak_planlar = []
-            for i in range(len(valid_ids)):
-                for j in range(i + 1, len(valid_ids)):
-                    p1_days = planlanan_gunler_map.get(valid_ids[i], set())
-                    p2_days = planlanan_gunler_map.get(valid_ids[j], set())
-                    ortak_planlar.append(len(p1_days & p2_days))
-            if ortak_planlar:
-                plan_hedef = min(ortak_planlar)
+        return min(min_hedef, ortak_kapasite)
 
-        return min(min_hedef, ortak_kapasite, plan_hedef or ortak_kapasite)
+    def _birlikte_hedef_toplamlari(self, valid_ids: List[int]) -> List[int]:
+        """Birlikte grubunun tüm üyeleri için mevcut ay hedeflerini döndürür."""
+        return [
+            int(self.hedefler.get(pid, {}).get('hedef_toplam', 0) or 0)
+            for pid in valid_ids
+        ]
+
+    def _birlikte_maksimum_kapasite(self, valid_ids: List[int], ortak_gunler: Set[int] = None) -> int:
+        """Ortak gün kesişiminde ara-gün kuralına uyan grup üst sınırı."""
+        if len(valid_ids) < 2:
+            return 0
+        ortak_gunler = (
+            set(ortak_gunler)
+            if ortak_gunler is not None
+            else self._birlikte_uygun_gunleri(valid_ids)
+        )
+        if not ortak_gunler:
+            return 0
+        # Yakın iki tarih, ancak tüm üyelerin o çifte istisnası varsa
+        # birlikte kullanılabilir. Kişisel maksimumların minimumu yanıltır.
+        return self._max_assignable_with_ara_gun(sorted(ortak_gunler), grup=valid_ids)
 
     def _planlanan_rol_gunleri_map(self) -> Dict[int, Dict[int, str]]:
         """Plan kontratından kişi-gün-rol mapping'ini al."""
@@ -678,9 +712,16 @@ class NobetSolver:
 
             uyumlu_gunler = []
             gun_detaylari = []
+            istisna_izinli = (
+                str(kural.politika).strip().lower() in ('soft', 'kullanici_onayli')
+                and not kural.asla_gevsetme
+            )
+            ortak_musait = set()
             for g in range(1, self.gun_sayisi + 1):
-                if any((pid, g) in self.birlikte_istisna_set for pid in valid_ids):
+                if istisna_izinli and any((pid, g) in self.birlikte_istisna_set for pid in valid_ids):
                     continue
+                if all(g in self.personeller[pid].musait_gunler for pid in valid_ids):
+                    ortak_musait.add(g)
                 gun_atamalari = daily_assignments.get(g, {})
                 entries = []
                 for pid in valid_ids:
@@ -722,10 +763,59 @@ class NobetSolver:
                     ]
                 })
 
+            ortak_uygun_gunler = self._birlikte_uygun_gunleri(valid_ids, istisna_izinli)
+            maksimum_ortak_gun_sayisi = self._birlikte_maksimum_kapasite(
+                valid_ids, ortak_uygun_gunler
+            )
+            hedef_toplamlari = self._birlikte_hedef_toplamlari(valid_ids)
+            hedef_minimumu = min(hedef_toplamlari) if hedef_toplamlari else 0
+            # Hedef, takvim veya iskelet tarafından kırpılmaz. Ortak
+            # günlere ait her zorunlu sınır ayrı bir gerekli koşuldur.
+            ortak = {
+                tip: len(ortak_uygun_gunler.intersection(self.gunler_by_tip[tip]))
+                for tip in GUN_TIPLERI
+            }
+            tip_sinirlari = ortak.copy()
+            for pid in valid_ids:
+                hedef = self.hedefler.get(pid, {})
+                if hedef.get('kapasite_kilitli_hedef'):
+                    tipler, tolerans = hedef.get('kilitli_hedef_tipler', {}), 0
+                elif self._plan_aktif_mi():
+                    tipler, tolerans = hedef.get('hedef_tipler', {}), self._plan_gun_tipi_toleransi()
+                else:
+                    continue
+                for tip in GUN_TIPLERI:
+                    tip_sinirlari[tip] = min(tip_sinirlari[tip], tipler.get(tip, 0) + tolerans)
+
+            sinirlar = [
+                (hedef_minimumu, ''),
+                (len(ortak_musait), 'Ortak müsait günler yetersiz.'),
+                (len(ortak_uygun_gunler), 'Görev ailesi, yetki, manuel atama veya ayrı tutma kuralı ortak günleri sınırlıyor.'),
+                (maksimum_ortak_gun_sayisi, 'Ara gün kuralı ortak nöbet sayısını sınırlıyor.'),
+                (sum(tip_sinirlari.values()), 'Üyelerin gün tipi kotaları ortak nöbet sayısını sınırlıyor.'),
+            ]
+            ust_sinir, neden = min(sinirlar, key=lambda satir: satir[0])
+            if len(uyumlu_gunler) < ust_sinir and not neden:
+                neden = 'Diğer atamalarla birlikte bu üst sınıra ulaşılabileceği kanıtlanmadı.'
             birlikte_gruplar.append({
                 'kisiler': [self.personeller[pid].ad for pid in valid_ids],
                 'personel_ids': valid_ids,
-                'hedef_gun_sayisi': self._birlikte_tercih_hedefi(valid_ids),
+                'hedef_gun_sayisi': hedef_minimumu,
+                'hedef_minimumu': hedef_minimumu,
+                'ortak_kapasite': ortak,
+                'ortak_musait_gun_sayisi': len(ortak_musait),
+                'aile_uygun_gun_sayisi': len(ortak_uygun_gunler),
+                'ust_sinir': ust_sinir,
+                'sinir_nedeni': neden,
+                'maksimum_kanitlandi': len(uyumlu_gunler) == ust_sinir,
+                'ortak_uygun_gun_sayisi': len(ortak_uygun_gunler),
+                'maksimum_ortak_gun_sayisi': ust_sinir,
+                'hedef_kapasiteyle_sinirlandi': False,
+                'hedef_kapasiteyi_asiyor': ust_sinir < hedef_minimumu,
+                'hedef_fiziksel_olarak_uygulanabilir': (
+                    True if len(uyumlu_gunler) == hedef_minimumu
+                    else False if ust_sinir < hedef_minimumu else None
+                ),
                 'gunler': uyumlu_gunler,
                 'uyumlu_gun_sayisi': len(uyumlu_gunler),
                 'gun_detaylari': gun_detaylari,
@@ -1034,7 +1124,7 @@ class NobetSolver:
         )
 
     def _max_assignable_with_ara_gun(self, gunler: List[int],
-                                      personel_id: int = None) -> int:
+                                      personel_id: int = None, grup=None) -> int:
         """Verilen günlerde H4'e uygun en yüksek kişi kapasitesini döndürür.
 
         İstisna yokken sıralı açgözlü seçim aralık grafiği için tamdır. Kişiye
@@ -1047,9 +1137,8 @@ class NobetSolver:
             return 0
         gunler = sorted(set(int(gun) for gun in gunler))
 
-        personel_istisnasi_var = personel_id is not None and any(
-            pid == personel_id for pid, _gun1, _gun2 in self.aragun_istisna_set
-        )
+        ids = grup or [personel_id]
+        personel_istisnasi_var = any(pid in ids for pid, _, _ in self.aragun_istisna_set)
         if personel_istisnasi_var:
             durumlar = {(): 0}
             max_durum = 50_000
@@ -1064,10 +1153,8 @@ class NobetSolver:
                         toplam, yeni_durumlar.get(etkin, -1)
                     )
                     if all(
-                        not self._ara_gun_cakismasi_var_mi(
-                            personel_id, onceki, gun
-                        )
-                        for onceki in etkin
+                        not self._ara_gun_cakismasi_var_mi(pid, onceki, gun)
+                        for onceki in etkin for pid in ids
                     ):
                         secili = etkin + (gun,)
                         yeni_durumlar[secili] = max(
@@ -2050,8 +2137,8 @@ class NobetSolver:
                 if len(valid_ids) < 2:
                     continue
                 ortak_gunler = self._birlikte_uygun_gunleri(valid_ids)
-                hedef = self._birlikte_tercih_hedefi(valid_ids)
-                if hedef > 0 and ortak_gunler is not None and len(ortak_gunler) < hedef:
+                hedef = min(self._birlikte_hedef_toplamlari(valid_ids))
+                if self._birlikte_maksimum_kapasite(valid_ids, ortak_gunler) < hedef:
                     dusuk_ortaklik.append({
                         'kisi_sayisi': len(valid_ids),
                         'ortak_gun': len(ortak_gunler),
@@ -2135,7 +2222,7 @@ class NobetSolver:
         saat_listesi = []
         for pid, sayac in kisi_sayac.items():
             toplam_saat = sum(
-                sayac['tipler'].get(tip, 0) * SAAT_DEGERLERI.get(tip, 8)
+                sayac['tipler'].get(tip, 0) * self.saat[tip]
                 for tip in GUN_TIPLERI
             )
             saat_listesi.append(toplam_saat)
@@ -2207,6 +2294,44 @@ class NobetSolver:
         )
 
 
+    def _hedef_ipuclarini_ekle(self, model, x):
+        """Önizlemenin gün/rol çözümünü CP-SAT başlangıç önerisine çevir."""
+        if not self._plan_aktif_mi():
+            return
+        iskelet = self.plan_kontrati.get('gun_iskeleti') or {}
+        ipuclari = iskelet.get('hedef_ipuclari')
+        if not isinstance(ipuclari, dict) or not ipuclari:
+            return
+
+        # Aynı rolün birden fazla sütunu olabilir. Önce manuel hücreleri
+        # ayır, kalan üyeleri farklı sütunlara yönlendir.
+        sabit = {
+            (find_matching_id(a.personel_id, self.personeller.keys()), a.gun): a.slot_idx
+            for a in self.manuel_atamalar
+        }
+        dolu = {(gun, slot) for (_, gun), slot in sabit.items()}
+        sifir = model.NewConstant(0).Index()
+        for pid in self.personeller:
+            gunler = ipuclari.get(str(pid))
+            if not isinstance(gunler, dict) or len(gunler) != self.hedefler.get(pid, {}).get('hedef_toplam'):
+                continue
+            for gun in range(1, self.gun_sayisi + 1):
+                slot = sabit.get((pid, gun))
+                if slot is None and str(gun) in gunler:
+                    rol = gorev_rol_adi(gunler[str(gun)])
+                    adaylar = self.role_slots.get(rol, [])
+                    slot = next((s for s in adaylar if (gun, s) not in dolu
+                                 and x[pid, gun, s].Index() != sifir), None)
+                    if slot is None:
+                        continue  # Rol bilinmiyorsa bu günün seçimini çözücüye bırak.
+                    dolu.add((gun, slot))
+                for s in range(self.slot_sayisi):
+                    degisken = x[pid, gun, s]
+                    # Elenen tüm değişkenler aynı sabit 0'ı paylaşır.
+                    # Aynı değişkene ikinci kez AddHint, MODEL_INVALID üretir.
+                    if degisken.Index() != sifir:
+                        model.AddHint(degisken, int(s == slot))
+
     def _build_model(self, cp: Any, collect_unsat_core: bool = False) -> _SolveContext:
         model = cp.CpModel()
         unsat_registry = _UnsatCoreRegistry(model) if collect_unsat_core else None
@@ -2250,6 +2375,9 @@ class NobetSolver:
                         eliminated_vars += 1
                     else:
                         x[p.id, g, s] = model.NewBoolVar(f'x_{p.id}_{g}_{s}')
+
+        if not collect_unsat_core:
+            self._hedef_ipuclarini_ekle(model, x)
 
         # H1. Her slot EN FAZLA 1 kişi olsun, boş kalırsa ceza (SOFT)
         bos_slotlar = []
@@ -2658,7 +2786,7 @@ class NobetSolver:
                 tip_hedef = hedef_tipler.get(tip, 0)
                 if tip_hedef <= 0:
                     continue
-                esdegerler = ESDEGER_TIP_GRUPLARI.get(tip, [])
+                esdegerler = self.esdeger_tipler[tip]
                 if not esdegerler:
                     continue
                 # Tekrar islemeyi onle (hici<->prs gibi ciftler)
@@ -2741,135 +2869,40 @@ class NobetSolver:
             model.Add(eksik >= hedef_toplam - toplam_atama)
             penalties.append(eksik * WEIGHT_TOPLAM * plan_penalty_multiplier)
 
-        # S4. Birlikte tutma (SOFT CONSTRAINT)
-        # 1) Biri atanıp diğeri boş kalmasın (eski aynı-gün tercihi korunur)
-        # 2) Aynı gün çalışıyorlarsa aynı/eşdeğer görev ailesinde olsunlar.
-        #    AMELİYATHANE / MAVİ KOD / KVC birlikte üyeleri için tek aile kabul edilir.
-        WEIGHT_BIRLIKTE_AILE = 2000
-        WEIGHT_BIRLIKTE_HEDEF = 6000
-        for kural in self.kurallar:
-            if (
-                kural.tur == 'birlikte'
-                and getattr(kural, 'politika', 'kullanici_onayli') == 'soft'
-                and not bool(getattr(kural, 'asla_gevsetme', False))
-            ):
-                valid_ids = self._birlikte_gecerli_ids(kural)
-                
-                if len(valid_ids) >= 2:
-                    birlikte_tercih_hedefi = self._birlikte_tercih_hedefi(valid_ids)
-                    grup_aile_uyumlari = []
-                    for g in range(1, self.gun_sayisi + 1):
-                        if any((pid, g) in self.birlikte_istisna_set for pid in valid_ids):
-                            continue
-                        uye_atamalari = [kisi_gun_atama[pid, g] for pid in valid_ids]
-                        grup_gun = model.NewBoolVar(
-                            f'birlikte_grup_gun_{valid_ids[0]}_{g}'
-                        )
-                        for uye_atama in uye_atamalari:
-                            model.Add(grup_gun <= uye_atama)
-                        model.Add(
-                            grup_gun >= sum(uye_atamalari) - (len(valid_ids) - 1)
-                        )
-                        aile_uyumlari = []
-                        for family_idx, slot_list in enumerate(self.birlikte_family_slots.values()):
-                            aile_atama = sum(
-                                x[pid, g, s]
-                                for pid in valid_ids
-                                for s in slot_list
-                            )
-                            aile_uyum = model.NewBoolVar(
-                                f'birlikte_grup_aile_{valid_ids[0]}_{g}_{family_idx}'
-                            )
-                            model.Add(aile_atama == len(valid_ids)).OnlyEnforceIf(aile_uyum)
-                            model.Add(aile_atama <= len(valid_ids) - 1).OnlyEnforceIf(aile_uyum.Not())
-                            model.Add(aile_uyum <= grup_gun)
-                            aile_uyumlari.append(aile_uyum)
-                        if aile_uyumlari:
-                            model.Add(sum(aile_uyumlari) <= 1)
-                            uyumsuz = model.NewBoolVar(
-                                f'birlikte_grup_uyumsuz_{valid_ids[0]}_{g}'
-                            )
-                            model.Add(uyumsuz + sum(aile_uyumlari) == grup_gun)
-                            penalties.append(uyumsuz * WEIGHT_BIRLIKTE_AILE)
-                            grup_aile_uyumlari.extend(aile_uyumlari)
-
-                    if birlikte_tercih_hedefi > 0 and grup_aile_uyumlari:
-                        grup_eksik = model.NewIntVar(
-                            0, birlikte_tercih_hedefi,
-                            f'birlikte_grup_hedef_eksik_{valid_ids[0]}'
-                        )
-                        model.Add(
-                            grup_eksik >= birlikte_tercih_hedefi - sum(grup_aile_uyumlari)
-                        )
-                        penalties.append(grup_eksik * WEIGHT_BIRLIKTE_HEDEF)
-                    # SOFT: Birlikte çalışma tercihi - all-pairs karşılaştırma
-                    for i in range(len(valid_ids)):
-                        for j in range(i + 1, len(valid_ids)):
-                            p1_id = valid_ids[i]
-                            p2_id = valid_ids[j]
-                            p1_obj = self.personeller[p1_id]
-                            p2_obj = self.personeller[p2_id]
-                            # Her iki kişinin de müsait olduğu günleri bul
-                            ortak_gunler = p1_obj.musait_gunler & p2_obj.musait_gunler
-                            uyumlu_gunler = []
-
-                            for g in ortak_gunler:
-                                if (
-                                    (p1_id, g) in self.birlikte_istisna_set
-                                    or (p2_id, g) in self.birlikte_istisna_set
-                                ):
-                                    continue
-                                p1_atama = sum(x[p1_id, g, s] for s in range(self.slot_sayisi))
-                                p2_atama = sum(x[p2_id, g, s] for s in range(self.slot_sayisi))
-
-                                # Eski davranışı koru: biri atanıp diğeri boş kalıyorsa ceza
-                                fark = model.NewIntVar(0, 1, f'birlikte_fark_{p1_id}_{p2_id}_{g}')
-                                model.Add(p1_atama - p2_atama <= fark)
-                                model.Add(p2_atama - p1_atama <= fark)
-                                penalties.append(fark * WEIGHT_BIRLIKTE)
-
-                                # İki kişide grup zaten bu çiftin aile uyumunu
-                                # ve ortak hedefini hesaba kattı.
-                                if len(valid_ids) == 2:
-                                    continue
-
-                                same_day = model.NewBoolVar(f'birlikte_same_day_{p1_id}_{p2_id}_{g}')
-                                model.Add(p1_atama + p2_atama == 2).OnlyEnforceIf(same_day)
-                                model.Add(p1_atama + p2_atama <= 1).OnlyEnforceIf(same_day.Not())
-
-                                same_family_vars = []
-                                for family_idx, slot_list in enumerate(self.birlikte_family_slots.values()):
-                                    p1_family_atama = sum(x[p1_id, g, s] for s in slot_list)
-                                    p2_family_atama = sum(x[p2_id, g, s] for s in slot_list)
-                                    same_family = model.NewBoolVar(
-                                        f'birlikte_aile_{p1_id}_{p2_id}_{g}_{family_idx}'
-                                    )
-                                    model.Add(p1_family_atama + p2_family_atama == 2).OnlyEnforceIf(same_family)
-                                    model.Add(p1_family_atama + p2_family_atama <= 1).OnlyEnforceIf(same_family.Not())
-                                    same_family_vars.append(same_family)
-
-                                birlikte_uyumlu = model.NewBoolVar(f'birlikte_uyumlu_{p1_id}_{p2_id}_{g}')
-                                if same_family_vars:
-                                    model.Add(sum(same_family_vars) == birlikte_uyumlu)
-                                else:
-                                    model.Add(birlikte_uyumlu == 0)
-
-                                # Aynı gün çalışıp farklı aileye düşerlerse ekstra ceza
-                                uyumsuz_ayni_gun = model.NewBoolVar(f'birlikte_uyumsuz_{p1_id}_{p2_id}_{g}')
-                                model.Add(birlikte_uyumlu <= same_day)
-                                model.Add(uyumsuz_ayni_gun >= same_day - birlikte_uyumlu)
-                                model.Add(uyumsuz_ayni_gun <= same_day)
-                                model.Add(uyumsuz_ayni_gun + birlikte_uyumlu <= 1)
-                                penalties.append(uyumsuz_ayni_gun * WEIGHT_BIRLIKTE_AILE)
-                                uyumlu_gunler.append(birlikte_uyumlu)
-
-                            if birlikte_tercih_hedefi > 0 and uyumlu_gunler:
-                                birlikte_eksik = model.NewIntVar(
-                                    0, birlikte_tercih_hedefi,
-                                    f'birlikte_hedef_eksik_{p1_id}_{p2_id}'
-                                )
-                                model.Add(birlikte_eksik >= birlikte_tercih_hedefi - sum(uyumlu_gunler))
-                                penalties.append(birlikte_eksik * WEIGHT_BIRLIKTE_HEDEF)
+        # S4. Bir grup ve gün için yalnız tüm üyelerin aynı ailedeki
+        # farklı slotlara atanması başarıdır. H1 ve H3 nedeniyle bir günde
+        # aynı grup için en fazla bir aile eşleşebilir. Kısmi çiftler puan almaz.
+        birlikte_gunleri = []
+        for idx, kural in enumerate(self.kurallar):
+            if (kural.tur != 'birlikte' or str(kural.politika).strip().lower() != 'soft'
+                    or kural.asla_gevsetme):
+                continue
+            grup = self._birlikte_gecerli_ids(kural)
+            if len(grup) < 2:
+                continue
+            hedef = min(self._birlikte_hedef_toplamlari(grup))
+            if hedef <= 0:
+                continue
+            eslesmeler = []
+            for gun in range(1, self.gun_sayisi + 1):
+                if any((pid, gun) in self.birlikte_istisna_set for pid in grup):
+                    continue
+                for aile, slotlar in enumerate(self.birlikte_family_slots.values()):
+                    if len(slotlar) < len(grup):
+                        continue
+                    eslesme = model.NewBoolVar(f'birlikte_grup_aile_{idx}_{gun}_{aile}')
+                    uyeler = [sum(x[pid, gun, s] for s in slotlar) for pid in grup]
+                    for uye in uyeler:
+                        model.Add(eslesme <= uye)
+                    model.Add(eslesme >= sum(uyeler) - len(grup) + 1)
+                    eslesmeler.append(eslesme)
+            if eslesmeler:
+                birlikte_gunleri.extend(eslesmeler)
+                # S3'ten gelen geçerli üst sınır aramada da görünür olsun.
+                if not collect_unsat_core:
+                    model.Add(sum(eslesmeler) <= hedef)
+                # Tek geçişli modda da aynı grup başarısı değerlendirilir.
+                penalties.append((hedef - sum(eslesmeler)) * 6000)
         
         # S5. Homojen dağılım - Nöbetleri ay geneline yay (haftada ~1 nöbet hedefi)
         # Mazeretler izin veriyorsa yay, vermiyorsa sıkışık tutulabilir
@@ -3100,6 +3133,7 @@ class NobetSolver:
         context = _SolveContext(
             cp=cp, model=model, x=x, kisi_gun_atama=kisi_gun_atama,
             bos_slotlar=bos_slotlar, penalties=penalties,
+            birlikte_gunleri=birlikte_gunleri,
             eliminated_vars=eliminated_vars,
             unsat_registry=unsat_registry,
         )
@@ -3200,74 +3234,82 @@ class NobetSolver:
             'minimum_bosluk_solver_wall_time_s': round(solver.WallTime(), 3),
         }
 
-    def _solve(self, context: _SolveContext):
-        """Leksikografik (çok geçişli) çözüm.
+    def _solve(self, context: _SolveContext, deadline=None):
+        """Sırayla boşlukları, tam grup günlerini ve diğer tercihleri iyileştir.
 
-        Tier 1 boş slot sayısını KESİN öncelikle minimize eder; Tier 2 bu
-        minimumu sabitleyip (``Σ bos ≤ en_az_bos``) tam ağırlıklı amacı
-        (adalet/kota/plan) minimize eder. Böylece hiçbir yumuşak ceza bir boş
-        slot pahasına iyileştirilemez — bu, ağırlık büyüklüğünden (WEIGHT_BOS_SLOT)
-        bağımsız YAPISAL bir garantidir. Zaman bütçesi iki geçişe paylaştırılır;
-        herhangi bir geçiş çözülemezse tek geçişli ağırlıklı çözüme düşülür.
+        Geçişler tek bir zaman bütçesini paylaşır. Her aşamada son geçerli
+        çözüm korunur. Hiçbir gruba ayrı bir zorunlu alt sınır eklenmez.
         """
-        cp = context.cp
-        model = context.model
-        toplam_sure = max(1, int(self.max_sure))
+        cp, model = context.cp, context.model
+        if deadline is None:
+            deadline = time.monotonic() + self.max_sure
         self._leksikografik_kullanildi = False
         self._tier1_bosluk_istatistikleri = None
         self._kalite_solver_status = None
 
-        # 1 saniyelik bütçe ikiye bölünemez → tek geçiş (davranış değişmez).
-        leksikografik_aktif = (
-            self.leksikografik
-            and toplam_sure >= 2
-            and bool(context.penalties)
-            and bool(context.bos_slotlar)
-        )
+        def solve(share=1.0, previous=None):
+            if previous is not None:
+                # Geçişler yalnızca amacı ve önceki çözümün sağladığı sınırları
+                # değiştirir. Tam çözüm ipucu bütün değişkenleri bir kez içerir.
+                model.ClearHints()
+                hint = model.Proto().solution_hint
+                values = previous.ResponseProto().solution
+                hint.vars.extend(range(len(values)))
+                hint.values.extend(values)
+            solver = cp.CpSolver()
+            solver.parameters.num_search_workers = 4
+            solver.parameters.max_time_in_seconds = max(0.0, deadline - time.monotonic()) * share
+            return solver, solver.Solve(model)
 
-        if leksikografik_aktif:
-            tier1_solver = cp.CpSolver()
-            tier1_solver.parameters.num_search_workers = 4
-            tier1_solver.parameters.max_time_in_seconds = max(
-                1, min(toplam_sure - 1, (toplam_sure * 2) // 5)
-            )
-            model.Minimize(sum(context.bos_slotlar))
-            tier1_status = tier1_solver.Solve(model)
-            tier1_bulunan_bosluk = (
-                int(round(tier1_solver.ObjectiveValue()))
-                if tier1_status in (cp.OPTIMAL, cp.FEASIBLE)
-                else None
-            )
-            self._tier1_bosluk_istatistikleri = self._minimum_bosluk_istatistikleri(
-                context, tier1_solver, tier1_status, tier1_bulunan_bosluk
-            )
+        if not (self.leksikografik and context.penalties and context.bos_slotlar):
+            return solve()
 
-            if tier1_status in (cp.OPTIMAL, cp.FEASIBLE):
-                en_az_bos = tier1_bulunan_bosluk
-                model.Add(sum(context.bos_slotlar) <= en_az_bos)
+        # Bir boşluğu bile grup puanıyla takas etme. Tam doluluk bulunduğunda
+        # sıfır doğal alt sınırdır ve CP-SAT bu geçişi hemen tamamlayabilir.
+        self._leksikografik_kullanildi = True
+        bosluk = sum(context.bos_slotlar)
+        model.Minimize(bosluk)
+        best, status = solve()
+        valid = (cp.OPTIMAL, cp.FEASIBLE)
+        count = int(best.Value(bosluk)) if status in valid else None
+        stats = self._minimum_bosluk_istatistikleri(context, best, status, count)
+        stats['cozum_asamasi'] = 'doluluk'
+        self._tier1_bosluk_istatistikleri = stats
+        self._kalite_solver_status = 'SKIPPED'
+        if context.birlikte_gunleri:
+            stats['birlikte_solver_status'] = 'SKIPPED'
+        if status not in valid or (count and status != cp.OPTIMAL):
+            return best, status
+        model.Add(bosluk == count)
 
-                tier2_solver = cp.CpSolver()
-                tier2_solver.parameters.num_search_workers = 4
-                tier2_solver.parameters.max_time_in_seconds = max(
-                    1, toplam_sure - (int(tier1_solver.WallTime()) + 1)
-                )
-                model.Minimize(sum(context.penalties))
-                tier2_status = tier2_solver.Solve(model)
-                self._kalite_solver_status = tier2_solver.StatusName(tier2_status)
-                self._leksikografik_kullanildi = True
-                if tier2_status in (cp.OPTIMAL, cp.FEASIBLE):
-                    return tier2_solver, tier2_status
-                # Tier 2 sonuç veremedi → boş slotu minimal olan Tier 1 çözümü.
-                return tier1_solver, tier1_status
-            # Tier 1 çözülemedi → tek geçişli çözüme düş.
+        if context.birlikte_gunleri and time.monotonic() < deadline:
+            # Eşit dolulukta her tam grup-gün tam bir puan alır. Kalan
+            # sürenin en az yarısı iskelet, dağılım ve diğer tercihlere kalır.
+            birlikte = sum(context.birlikte_gunleri)
+            model.Maximize(birlikte)
+            candidate, code = solve(share=0.5, previous=best)
+            stats.update({
+                'birlikte_solver_status': candidate.StatusName(code),
+                'birlikte_solver_wall_time_s': round(candidate.WallTime(), 3),
+                'birlikte_ust_sinir': (
+                    math.floor(candidate.BestObjectiveBound() + 1e-6) if code in valid else None
+                ),
+            })
+            if code in valid and candidate.Value(birlikte) >= best.Value(birlikte):
+                best, status = candidate, code
+                stats['cozum_asamasi'] = 'birlikte'
+            # Tek bir grubun hangi günlerde çalışacağı serbest kalır.
+            model.Add(birlikte >= best.Value(birlikte))
 
-        solver = cp.CpSolver()
-        solver.parameters.max_time_in_seconds = toplam_sure
-        solver.parameters.num_search_workers = 4
-        if context.penalties:
+        if time.monotonic() < deadline:
             model.Minimize(sum(context.penalties))
-        status = solver.Solve(model)
-        return solver, status
+            candidate, code = solve(previous=best)
+            self._kalite_solver_status = candidate.StatusName(code)
+            stats['kalite_solver_wall_time_s'] = round(candidate.WallTime(), 3)
+            if code in valid:
+                stats['cozum_asamasi'] = 'kalite'
+                return candidate, code
+        return best, status
 
     def diagnose_with_unsat_core(self, max_sure_saniye: int = 10) -> Dict:
         """INFEASIBLE durumda CP-SAT assumptions ile cakisabilecek kural gruplarini raporlar.
@@ -3482,9 +3524,7 @@ class NobetSolver:
         minimum_bosluk_status = (
             (self._tier1_bosluk_istatistikleri or {}).get('minimum_bosluk_status')
         )
-        # Leksikografik çözümün bütünü ancak her iki katman da optimumsa
-        # OPTIMAL olabilir. Tier 1 FEASIBLE iken Tier 2'nin OPTIMAL olması,
-        # minimum boşluğun kanıtlandığı anlamına gelmez.
+        # Tüm geçişlerin ayrı ayrı optimum kanıtına sahip olması gerekir.
         if self._tier1_bosluk_istatistikleri is None:
             # Tam-doluluk, minimum_bosluk_coz ve leksikografik olmayan normal
             # geçişlerde ikinci bir kanıt katmanı yoktur: CP-SAT statüsü aynen
@@ -3496,6 +3536,7 @@ class NobetSolver:
                 if (
                     status == cp.OPTIMAL
                     and minimum_bosluk_status == 'OPTIMAL'
+                    and self._tier1_bosluk_istatistikleri.get('birlikte_solver_status', 'OPTIMAL') == 'OPTIMAL'
                     and kalite_solver_status == 'OPTIMAL'
                 )
                 else 'FEASIBLE'
@@ -3598,8 +3639,8 @@ class NobetSolver:
             'gorev_listesi': [{'idx': i, 'ad': g.ad, 'base_name': g.base_name} for i, g in enumerate(self.gorevler)]
         }
         if self._tier1_bosluk_istatistikleri is not None:
-            # Dış ``status`` iki katmanın ortak kanıt düzeyidir; kalite
-            # solver'ının kendi statüsü ve minimum-boşluk statüsü ayrıca korunur.
+            if context.birlikte_gunleri:
+                istatistikler['birlikte_bulunan'] = int(solver.Value(sum(context.birlikte_gunleri)))
             istatistikler['kalite_solver_status'] = kalite_solver_status
             istatistikler.update(self._tier1_bosluk_istatistikleri)
         return SolverSonuc(basarili=True, atamalar=atamalar, istatistikler=istatistikler,
@@ -3631,6 +3672,9 @@ class NobetSolver:
         feasibility_debug = self._build_feasibility_diagnostics(limit_preview=40)
         return SolverSonuc(basarili=False, atamalar=[],
                           istatistikler={
+                              **(self._tier1_bosluk_istatistikleri or {}),
+                              **({'kalite_solver_status': self._kalite_solver_status}
+                                 if self._tier1_bosluk_istatistikleri else {}),
                               'status': normalized_status,
                               'solver_status_name': status_name,
                               'ara_gun': self.ara_gun,
@@ -3751,13 +3795,14 @@ class NobetSolver:
 
     def coz(self) -> SolverSonuc:
         baslangic = time.time()
+        deadline = time.monotonic() + self.max_sure
         manual_conflicts = self._manual_hard_conflict_diagnostics()
         if manual_conflicts:
             return self._manual_conflict_result(baslangic, manual_conflicts)
 
         cp = _get_cp_model()
         context = self._build_model(cp)
-        solver, status = self._solve(context)
+        solver, status = self._solve(context, deadline=deadline)
         sure_ms = int((time.time() - baslangic) * 1000)
 
         if status in [cp.OPTIMAL, cp.FEASIBLE]:

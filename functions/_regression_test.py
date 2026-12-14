@@ -29,6 +29,7 @@ from parsers import (
 from planlayici import (
     frontend_kilitli_hedefleri_topla, plan_kontrati_hash_yenile, plan_girdi_hash,
     _hedef_hizli_on_kontrolu, plan_uygulama_override_from_data,
+    ortak_plan_uret, plan_kontrati_snapshot_hazirla,
 )
 from main import _gorev_talep_raporu
 from main import _gun_tipleri_kapsam_hatasi
@@ -64,6 +65,60 @@ def test_talep_raporu_ayar_ve_gercek_slot_farkini_aciklar():
     assert rapor['ayar_farki'] == -10
     assert rapor['gorevler'][0]['gercek_talep'] == 60
     assert rapor['uyari']
+
+
+def test_kalite_skoru_kullanici_saat_degerlerini_kullanir():
+    """Final kalite raporu hedef aşamasındaki kullanıcı saatleriyle eşleşir."""
+    p1 = SolverPersonel(id=1, ad="A")
+    p2 = SolverPersonel(id=2, ad="B")
+    gorev = SolverGorev(id=1, ad="Acil", slot_idx=0, base_name="Acil")
+    solver = NobetSolver(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "cmt"},
+        personeller=[p1, p2],
+        gorevler=[gorev],
+        hedefler={1: {"hedef_toplam": 1}, 2: {"hedef_toplam": 1}},
+        saat_degerleri={"hici": 12, "prs": 8, "cum": 8, "cmt": 4, "pzr": 8},
+    )
+    assert solver.saat["hici"] == 12
+    kalite = solver._hesapla_kalite_skoru(
+        {
+            1: {"toplam": 1, "tipler": {"hici": 1}},
+            2: {"toplam": 1, "tipler": {"cmt": 1}},
+        },
+        [],
+        toplam_atama=2,
+        toplam_slot=2,
+    )
+    assert kalite["saat_adaleti"] == 50.0, kalite
+
+
+def test_birlikte_hedefi_gun_iskeleti_kesisimiyle_yapay_dusmez():
+    """Soft gün iskeleti, fiziksel birlikte kapasiteyi hedef üst sınırı yapamaz."""
+    p1 = SolverPersonel(id=1, ad="A")
+    p2 = SolverPersonel(id=2, ad="B")
+    gorevler = [
+        SolverGorev(id=1, ad="Acil #1", slot_idx=0, base_name="Acil"),
+        SolverGorev(id=2, ad="Acil #2", slot_idx=1, base_name="Acil"),
+    ]
+    solver = NobetSolver(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "hici"},
+        personeller=[p1, p2],
+        gorevler=gorevler,
+        kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2], politika="soft")],
+        hedefler={1: {"hedef_toplam": 2}, 2: {"hedef_toplam": 2}},
+        ara_gun=0,
+        plan_kontrati={
+            "uygulama": {"yetkili": True, "gun_iskeleti_kullan": True},
+            "gun_iskeleti": {
+                "aktif": True,
+                "personel_gunleri": {"1": [1, 2], "2": [1]},
+            },
+        },
+    )
+    # Greedy iskelet kesişimi yalnızca 1 gün. Fiziksel ortak kapasite 2 gündür.
+    assert solver._birlikte_tercih_hedefi([1, 2]) == 2
 
 
 def test_ekim_modeli_8_gorev_30_gun_240_fiziksel_slotu_ve_220_ayar_farkini_aciklar():
@@ -1232,6 +1287,209 @@ def test_backup_pool_principal_survives_solver_h10_filter():
     assert yedek_debug["aday_profilleri"] == []
 
 
+def _dort_kisilik_aylik_hedefler(gecmis, gun_tipleri, manuel=(), ay_sayilari=(8, 8, 8, 8)):
+    personeller = [
+        SolverPersonel(
+            id=i, ad=f"P{i}", gecmis_veri_durumu=durum,
+            yillik_gerceklesen=tipler,
+            gecmis_donem={"aylar": list(range(1, ay_sayilari[i - 1] + 1))}
+            if durum in {"tam", "kismi"} else {},
+        )
+        for i, (durum, tipler) in enumerate(gecmis, 1)
+    ]
+    sonuc = HedefHesaplayici(
+        gun_sayisi=len(gun_tipleri),
+        gun_tipleri=dict(enumerate(gun_tipleri, 1)),
+        personeller=personeller,
+        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0, base_name="A")],
+        ara_gun=2,
+        manuel_atamalar=[SolverAtama(personel_id=1, gun=gun, slot_idx=0) for gun in manuel],
+    ).hesapla()
+    assert sonuc.basarili, sonuc.mesaj
+    assert sum(h["hedef_toplam"] for h in sonuc.hedefler) == len(gun_tipleri)
+    return {h["id"]: h for h in sonuc.hedefler}
+
+
+def test_aylik_yuk_gecmisi_tek_ayda_kapatmaz():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("tam", {"hici": n}) for n in (16, 12, 10, 5)], ["hici"] * 17,
+    )
+    toplamlar = [hedefler[i]["hedef_toplam"] for i in range(1, 5)]
+    # Aynı müsaitlik ve katsayıda fazla nöbet, tarihsel açığı olan kişiye gider.
+    assert toplamlar == [4, 4, 4, 5], toplamlar
+
+
+def test_gecmis_aylik_ortalamanin_kesri_ek_nobeti_belirler():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("tam", {"hici": n}) for n in (40, 39, 40, 40)], ["hici"] * 17,
+    )
+    # 39 / 8 ile 40 / 8 arasındaki açık tam sayıya yuvarlanırsa kaybolur.
+    assert hedefler[2]["adalet"]["gecmis_aylik_ortalama"]["toplam"] == 4.875
+    assert [hedefler[i]["hedef_toplam"] for i in range(1, 5)] == [4, 5, 4, 4]
+
+
+def test_uc_ayda_bir_cumartesi_sifira_yuvarlanmaz():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("tam", {"cmt": 1})] + [("tam", {"hici": 1})] * 3,
+        ["hici"] * 15 + ["cmt"], ay_sayilari=(3, 3, 3, 3),
+    )
+    gecmis = hedefler[1]["adalet"]
+    assert abs(gecmis["gecmis_aylik_ortalama"]["cmt"] - 1 / 3) < 1e-6
+    assert gecmis["devir_once"]["cmt"] == 0.25
+    assert hedefler[1]["hedef_cmt"] == 0
+    assert sum(h["hedef_cmt"] for h in hedefler.values()) == 1
+    assert all(h["hedef_toplam"] == 4 for h in hedefler.values())
+
+
+def test_bos_ay_listesi_ile_kayitli_sifir_nobet_ayri_degerlendirilir():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("kismi", {"hici": n}) for n in (0, 0, 4, 4)], ["hici"] * 17,
+        ay_sayilari=(0, 1, 1, 1),
+    )
+    assert not hedefler[1]["adalet"]["gecmis_kullanildi"]
+    assert hedefler[2]["adalet"]["gecmis_kullanildi"]
+    assert [hedefler[i]["hedef_toplam"] for i in range(1, 5)] == [4, 5, 4, 4]
+
+
+def test_eksik_gecmis_sifir_calismis_ay_sayilmaz():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("tam", {"hici": 16})] * 3 + [("kismi", {"hici": 5})], ["hici"] * 17,
+        ay_sayilari=(8, 8, 8, 1),
+    )
+    toplamlar = sorted(h["hedef_toplam"] for h in hedefler.values())
+    assert toplamlar == [4, 4, 4, 5], toplamlar
+    assert hedefler[4]["hedef_toplam"] == 4
+
+
+def test_gecmis_ay_sayisi_farkliysa_aylik_ortalama_kullanilir():
+    """Aynı aylık geçmiş yükü, kayıtlı ay sayısına göre karşılaştırılır."""
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [
+            ("tam", {"hici": 40}),  # 8 ay × 5 nöbet
+            ("kismi", {"hici": 5}),   # 1 ay × 5 nöbet
+            ("kismi", {"hici": 5}),
+            ("kismi", {"hici": 5}),
+        ],
+        ["hici"] * 17, ay_sayilari=(8, 1, 1, 1),
+    )
+    for h in hedefler.values():
+        assert h["adalet"]["gecmis_kullanildi"]
+        assert h["adalet"]["gecmis_aylik_ortalama"]["toplam"] == 5
+        assert h["adalet"]["devir_once"]["toplam"] == 0
+    toplamlar = sorted(h["hedef_toplam"] for h in hedefler.values())
+    assert toplamlar == [4, 4, 4, 5], toplamlar
+
+
+def test_manuel_nobetler_aylik_yuke_dahildir():
+    sabit = [1, 5, 9, 13]
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("bilinmiyor", {})] * 4, ["hici"] * 16, manuel=sabit,
+    )
+    assert [h["hedef_toplam"] for h in hedefler.values()] == [4] * 4
+    assert hedefler[1]["adalet"]["hedef_gunler"] == sabit
+
+
+def test_tek_rol_gun_tipi_tavani_kalan_nobetleri_dengeli_dagitir():
+    # 17 / 4 = 4,25. Sadece bir kişinin tür bazında üç nöbet sınırı var.
+    gun_tipleri = {g: "cmt" if g in (4, 8, 12, 16) else "hici" for g in range(1, 18)}
+    sonuc = HedefHesaplayici(
+        gun_sayisi=17, gun_tipleri=gun_tipleri, ara_gun=2,
+        personeller=[SolverPersonel(id=i, ad=f"P{i}") for i in range(1, 5)],
+        gorevler=[SolverGorev(id=1, ad="A", slot_idx=0, base_name="A")],
+        gorev_kisitlamalari={
+            1: {"gorevAdi": "A", "gunTipiDagilimi": {"hici": 2, "cmt": 1}},
+        },
+    ).hesapla()
+    assert sonuc.basarili, sonuc.mesaj
+    hedefler = {h["id"]: h for h in sonuc.hedefler}
+    assert hedefler[1]["hedef_hici"] == 2 and hedefler[1]["hedef_cmt"] == 1
+    assert sorted(hedefler[i]["hedef_toplam"] for i in (2, 3, 4)) == [4, 5, 5]
+    assert sorted(g for h in hedefler.values() for g in h["adalet"]["hedef_gunler"]) == list(gun_tipleri)
+
+
+def test_kullanici_kotasi_ve_manuel_hucre_hedef_ve_son_planda_korunur():
+    veri = dict(
+        gun_sayisi=6, gun_tipleri={g: "hici" for g in range(1, 7)}, ara_gun=2,
+        personeller=[SolverPersonel(id=i, ad=f"P{i}") for i in range(1, 7)],
+        gorevler=[SolverGorev(id=i + 1, ad=rol, base_name=rol, slot_idx=i)
+                  for i, rol in enumerate(("A", "B"))],
+        manuel_atamalar=[SolverAtama(personel_id=1, gun=1, slot_idx=1, gorev_adi="B")],
+    )
+    plan = ortak_plan_uret(**veri, gorev_kota_overrides={1: {"A": 1, "B": 1}})
+    assert plan["basarili"], plan["mesaj"]
+    # Her gün iki kişi ve arada iki boş gün olduğundan P1'in ikinci günü 4.
+    beklenen = {"1": "B", "4": "A"}
+    hedef = next(h for h in plan["hedef_sonuc"].hedefler if h["id"] == 1)
+    assert hedef["adalet"]["hedef_rol_gunleri"] == beklenen
+    snapshot = json.loads(json.dumps(plan["plan_kontrati"].to_dict()))
+    hazir = plan_kontrati_snapshot_hazirla(snapshot, veri["personeller"], ara_gun=2)
+    assert hazir is not None
+    assert hazir["gun_iskeleti"]["hedef_ipuclari"]["1"] == beklenen
+    assert hazir["hedefler"][1]["gorev_kotalari"] == {"A": 1, "B": 1}
+    sonuc = NobetSolver(
+        **veri, hedefler=hazir["hedefler"], plan_kontrati=hazir, max_sure_saniye=3,
+    ).coz()
+    assert sonuc.basarili and len(sonuc.atamalar) == 12, sonuc.mesaj
+    assert {(a["gun"], a["slot_idx"]) for a in sonuc.atamalar if a["personel_id"] == 1} == {(1, 1), (4, 0)}
+    snapshot["gun_iskeleti"]["hedef_ipuclari"]["1"]["4"] = "B"
+    assert plan_kontrati_snapshot_hazirla(snapshot, veri["personeller"], ara_gun=2) is None
+
+    # B'yi sıfırlamak ilk günkü manuel hücreyle çelişir. İkisi de korunmalı.
+    celiski = ortak_plan_uret(**veri, gorev_kota_overrides={1: {"B": 0}})
+    assert not celiski["basarili"]
+    assert celiski["hedef_sonuc"].istatistikler["karar_durumu"] == "INFEASIBLE"
+
+
+def test_esdeger_uc_farkli_rolde_uclu_ayni_gun_calistirilir():
+    roller = ("Ameliyathane", "KVC", "Mavi Kod")
+    sonuc = HedefHesaplayici(
+        gun_sayisi=6, gun_tipleri={g: "hici" for g in range(1, 7)}, ara_gun=2,
+        personeller=[
+            SolverPersonel(id=i + 1, ad=f"P{i + 1}", yetkili_gorevler={roller[i % 3]})
+            for i in range(9)
+        ],
+        gorevler=[SolverGorev(id=i + 1, ad=rol, base_name=rol, slot_idx=i)
+                  for i, rol in enumerate(roller)],
+        birlikte_kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2, 3], politika="soft")],
+    ).hesapla()
+    assert sonuc.basarili, sonuc.mesaj
+    hedefler = {h["id"]: h["adalet"]["hedef_rol_gunleri"] for h in sonuc.hedefler}
+    ortak = set(hedefler[1]) & set(hedefler[2]) & set(hedefler[3])
+    assert len(ortak) == 2, hedefler
+    assert all(tuple(hedefler[i][g] for i in (1, 2, 3)) == roller for g in ortak)
+    assert sonuc.istatistikler["adalet"]["birlikte_tam_gun"] == 2
+
+
+def test_tek_slotta_birlikte_tercihi_dolulugu_engellemez_zorunlu_kural_korunur():
+    def hesapla(politika):
+        return HedefHesaplayici(
+            gun_sayisi=6, gun_tipleri={g: "hici" for g in range(1, 7)}, ara_gun=2,
+            personeller=[SolverPersonel(id=i, ad=f"P{i}") for i in range(1, 4)],
+            gorevler=[SolverGorev(id=1, ad="A", slot_idx=0, base_name="A")],
+            birlikte_kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2], politika=politika)],
+        ).hesapla()
+
+    esnek = hesapla("soft")
+    assert esnek.basarili, esnek.mesaj
+    assert [h["hedef_toplam"] for h in esnek.hedefler] == [2, 2, 2]
+    assert esnek.istatistikler["adalet"]["birlikte_tam_gun"] == 0
+    assert esnek.istatistikler["birlikte_gruplar"][0]["hedef_minimumu"] == 2
+    zorunlu = hesapla("hard")
+    assert not zorunlu.basarili
+    assert zorunlu.istatistikler["karar_durumu"] == "INFEASIBLE"
+
+
+def test_gecmis_saat_farki_tum_cumartesileri_tek_kisiye_yigmaz():
+    hedefler = _dort_kisilik_aylik_hedefler(
+        [("tam", {"hici": 12})] + [("tam", {"hici": 8, "cmt": 4})] * 3,
+        ["hici", "hici", "hici", "cmt"] * 4,
+    )
+    # Herkesin bir cumartesi ve üç hafta içi alması mümkün.
+    assert [h["hedef_toplam"] for h in hedefler.values()] == [4] * 4
+    assert [h["saat"] for h in hedefler.values()] == [48] * 4
+    assert [h["hedef_cmt"] for h in hedefler.values()] == [1] * 4
+
+
 def test_historical_saturday_debt_changes_target():
     gun_tipleri = {1: "cmt", 2: "cmt"}
     personeller = [
@@ -1926,6 +2184,31 @@ def test_together_soft_target_requires_a_slot_for_every_group_member():
         {"gun": 1, "slot_idx": 1, "personel_id": 2, "gorev_base": "Mavi Kod"},
     ])
     assert rapor[0]["uyumlu_gun_sayisi"] == 0
+
+
+def test_together_target_is_zero_when_one_member_has_no_target():
+    """Birlikte hedef, sıfır hedefli üyeyi pozitif hedefe zorlamaz."""
+    personeller = [
+        SolverPersonel(id=1, ad="A"),
+        SolverPersonel(id=2, ad="B"),
+    ]
+    solver = NobetSolver(
+        gun_sayisi=2,
+        gun_tipleri={1: "hici", 2: "hici"},
+        personeller=personeller,
+        gorevler=[
+            SolverGorev(id=1, ad="A #1", slot_idx=0, base_name="A"),
+            SolverGorev(id=2, ad="A #2", slot_idx=1, base_name="A"),
+        ],
+        kurallar=[SolverKural(tur="birlikte", kisiler=[1, 2], politika="soft")],
+        hedefler={
+            1: {"hedef_toplam": 2, "hedef_tipler": {"hici": 2}},
+            2: {"hedef_toplam": 0, "hedef_tipler": {"hici": 0}},
+        },
+        ara_gun=0,
+        max_sure_saniye=1,
+    )
+    assert solver._birlikte_tercih_hedefi([1, 2]) == 0
 
 
 def test_manuel_aragun_tanisi_istisnali_zincirde_tum_ciftleri_kontrol_eder():
@@ -4089,6 +4372,101 @@ def test_fizibilite_detaylari_insan_diline_cevrilir():
         ayri_kurallar=[SolverKural(tur="ayri", kisiler=[1, 2], politika="soft")],
     )
     assert s2["durum"] == "FEASIBLE", s2
+
+
+def _birlikte_iskelet_ornegi():
+    # İskelet iki çifti ayırıyor. Tam dolulukta [1,2] bir araya gelebilir.
+    return NobetSolver(
+        gun_sayisi=2, gun_tipleri={1: 'hici', 2: 'hici'}, ara_gun=2,
+        personeller=[SolverPersonel(i, str(i)) for i in range(1, 5)],
+        gorevler=[SolverGorev(i, f'Acil #{i+1}', i, 'Acil') for i in range(2)],
+        kurallar=[SolverKural('birlikte', [1, 2], 'soft')],
+        hedefler={i: {'hedef_toplam': 1, 'hedef_tipler': {'hici': 1}} for i in range(1, 5)},
+        plan_kontrati={
+            'uygulama': {'yetkili': True, 'toplam_hard': True, 'gun_tipi_toleransi': 0,
+                         'gun_iskeleti_kullan': True, 'gun_iskeleti_hard': False},
+            'gun_iskeleti': {'aktif': True, 'uygulanabilir_personeller': [1, 2, 3, 4],
+                             'personel_gunleri': {'1': [1], '2': [2], '3': [1], '4': [2]}},
+        },
+        max_sure_saniye=3,
+    )
+
+
+def test_together_pass_beats_conflicting_soft_skeleton_and_preserves_coverage():
+    # Eski ağırlıklı amaç iki iskelet değişimi (8000) yerine tek grup
+    # kaybını (6100) tercih ediyordu.
+    r = _birlikte_iskelet_ornegi().coz()
+    s = r.istatistikler
+    assert r.basarili and s['status'] == 'OPTIMAL', s
+    assert s['bos_slot_sayisi'] == 0
+    assert s['birlikte_solver_status'] == 'OPTIMAL'
+    assert s['birlikte_bulunan'] == s['birlikte_ust_sinir'] == 1
+    assert s['birlikte_gruplar'][0]['uyumlu_gun_sayisi'] == 1
+
+
+def test_together_pass_handles_full_triples_and_never_credits_partial_pairs():
+    solver = NobetSolver(
+        gun_sayisi=2, gun_tipleri={1: 'hici', 2: 'hici'}, ara_gun=2,
+        personeller=[SolverPersonel(i, str(i)) for i in range(1, 7)],
+        gorevler=[SolverGorev(i, ad, i, ad) for i, ad in enumerate(('Ameliyathane', 'KVC', 'Mavi Kod'))],
+        kurallar=[SolverKural('birlikte', [1, 2, 3], 'soft')],
+        hedefler={i: {'hedef_toplam': 1, 'hedef_tipler': {'hici': 1}} for i in range(1, 7)},
+        max_sure_saniye=3,
+    )
+    r = solver.coz()
+    assert r.basarili and r.istatistikler['birlikte_bulunan'] == 1
+    # Zorunlu ayrı tutma, üç üyeden yalnız iki tanesinin birleşmesine izin verir.
+    solver.kurallar.append(SolverKural('ayri', [1, 3], 'hard'))
+    r = solver.coz()
+    assert r.basarili and r.istatistikler['bos_slot_sayisi'] == 0
+    assert r.istatistikler['birlikte_bulunan'] == 0
+    g = r.istatistikler['birlikte_gruplar'][0]
+    assert g['hedef_gun_sayisi'] == 1 and g['ortak_musait_gun_sayisi'] == 2
+    assert g['ust_sinir'] == g['uyumlu_gun_sayisi'] == 0 and g['sinir_nedeni']
+
+
+def test_together_pass_type_limits_explain_shortfall_without_lowering_goal():
+    solver = _birlikte_iskelet_ornegi()
+    solver.gun_tipleri[2] = 'prs'
+    solver.gunler_by_tip.update({'hici': [1], 'prs': [2]})
+    for pid in (2, 4):
+        solver.hedefler[pid]['hedef_tipler'] = {'prs': 1}
+    r = solver.coz()
+    assert r.basarili and r.istatistikler['bos_slot_sayisi'] == 0
+    g = r.istatistikler['birlikte_gruplar'][0]
+    assert g['hedef_gun_sayisi'] == 1 and g['aile_uygun_gun_sayisi'] == 2
+    assert g['ust_sinir'] == g['uyumlu_gun_sayisi'] == 0
+    assert 'gün tipi' in g['sinir_nedeni']
+
+
+def test_together_pass_exhausted_budget_stops_after_first_pass():
+    solver = _birlikte_iskelet_ornegi()
+    solver.max_sure = 0
+    r = solver.coz()
+    assert not r.basarili and r.istatistikler['minimum_bosluk_status'] == 'UNKNOWN'
+    assert r.istatistikler['birlikte_solver_status'] == r.istatistikler['kalite_solver_status'] == 'SKIPPED'
+
+
+def test_together_pass_never_reports_optimal_after_timeout():
+    from ortools.sat.python import cp_model as cp
+    real_solve = cp.CpSolver.Solve
+    for stop_at, key in ((2, 'birlikte_solver_status'), (3, 'kalite_solver_status')):
+        calls = []
+
+        def timed_solve(self, model):
+            calls.append(self.parameters.max_time_in_seconds)
+            if len(calls) == stop_at:
+                self.parameters.max_time_in_seconds = 0.0
+            return real_solve(self, model)
+
+        with patch.object(cp.CpSolver, 'Solve', timed_solve):
+            r = _birlikte_iskelet_ornegi().coz()
+        assert r.basarili and r.istatistikler['bos_slot_sayisi'] == 0
+        assert r.istatistikler[key] == 'UNKNOWN' and r.istatistikler['status'] == 'FEASIBLE'
+        if stop_at == 3:
+            assert r.istatistikler['birlikte_bulunan'] == 1
+            assert r.istatistikler['cozum_asamasi'] == 'birlikte'
+        assert len(calls) == 3 and calls[1] <= calls[0] / 2 and calls[2] <= calls[0]
 
 
 if __name__ == "__main__":

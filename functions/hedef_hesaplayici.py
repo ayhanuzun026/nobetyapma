@@ -7,9 +7,8 @@ import math
 from typing import List, Dict
 
 from utils import (
-    GUN_TIPLERI, SAAT_DEGERLERI,
+    GUN_TIPLERI, normalize_saat_degerleri,
     find_matching_id,
-    birlikte_aile_anahtari,
     gorev_aile_anahtari,
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
 )
@@ -42,17 +41,9 @@ ADALET_AYLIK_AGIRLIKLARI = {
     'pzr': 35,
 }
 
-ADALET_TARIHSEL_AGIRLIKLARI = {
-    'toplam': 800,
-    'saat': 20,
-    'we': 400,
-    'wd': 400,
-    'hici': 350,
-    'prs': 350,
-    'cum': 350,
-    'cmt': 350,
-    'pzr': 350,
-}
+# Geçmiş kıyaslamalarında kesirli aylık yükleri koru.
+ADALET_HASSASIYET = 100
+
 
 def _get_cp_model():
     global _cp_model_module
@@ -78,7 +69,8 @@ class HedefHesaplayici:
                  kisitlama_istisnalari: List[dict] = None,
                  birlikte_istisnalari: List[dict] = None,
                  aragun_istisnalari: List[dict] = None,
-                 kurallar: List[SolverKural] = None):
+                 kurallar: List[SolverKural] = None,
+                 gorev_kota_overrides: Dict = None):
         self.gun_sayisi = gun_sayisi
         # Kurum profili: "112" ise 112'ye ozel domain kurallari aktiflesir;
         # "genel" (default) mevcut davranis.
@@ -94,7 +86,8 @@ class HedefHesaplayici:
         self.gorev_kisitlamalari = gorev_kisitlamalari or {}
         self.manuel_atamalar = manuel_atamalar or []
         self.ara_gun = ara_gun
-        self.saat = saat_degerleri or SAAT_DEGERLERI
+        self.saat = normalize_saat_degerleri(saat_degerleri)
+        self.gorev_kota_overrides = gorev_kota_overrides or {}
         self.slot_sayisi = len(gorevler) if gorevler else 6
         self.kilitli_hedefler = kilitli_hedefler or {}
         self.gorev_havuzlari = {
@@ -283,55 +276,14 @@ class HedefHesaplayici:
             sonuc[rol] = (confined, arz_tipleri)
         return sonuc
 
-    def _manuel_rol_kenarlari(self) -> Dict[int, set]:
-        """Manuel atamaların hangi rollere yapıldığını çıkarır.
-
-        Transport modelinde uygunluk kenarı olarak kullanılır: kullanıcı bir
-        kişiyi havuz dışı bir role manuel atadıysa (bilinçli override), bu
-        kenar eklenerek transport modelinin o atamayı yanlışlıkla infeasible
-        yapması önlenir. Kenar eklemek yalnızca KAPASITE ekler → hiçbir geçerli
-        çözümü elemez. Rol, önce ``slot_idx`` ile, olmazsa görev adıyla eşlenir.
-        Dönen: ``{personel_id: {rol, ...}}``.
-        """
-        slot_rol = {g.slot_idx: self._rol_adi(g) for g in self.gorevler}
-        kenarlar: Dict[int, set] = {}
-        for atama in self.manuel_atamalar:
-            pid = find_matching_id(atama.personel_id, self.personeller.keys())
-            if pid is None:
-                continue
-            rol = slot_rol.get(getattr(atama, 'slot_idx', None))
-            if rol is None and getattr(atama, 'gorev_adi', ''):
-                for g in self.gorevler:
-                    if atama.gorev_adi in (g.ad, g.base_name):
-                        rol = self._rol_adi(g)
-                        break
-            if rol is not None:
-                kenarlar.setdefault(pid, set()).add(rol)
-        return kenarlar
-
     def _rol_transport_kisitlari_ekle(self, model, h, kisi_gun, penalties) -> Dict:
-        """Kişi-gün-görev BİRLEŞİK count-seviyesi transport fizibilitesi.
+        """Rolü, aileyi ve binayı aynı gün seç. Eş slotlar tek kapasiteyi paylaşır.
 
-        ``h[pid,tip]`` hedeflerinin gerçek rollere (görev tiplerine)
-        dağıtılabilir olmasını garanti eder. Kısmi-rol (ör. 3 rolden 2'sini
-        yapabilen) kişilerde, confined-tekil üst sınırın KAÇIRDIĞI Hall-tipi
-        çapraz uygunluğu yakalar: bir rolü yalnız az sayıda/kısıtlı-müsait kişi
-        yapabiliyorsa ve o rolün talebi count seviyesinde karşılanamıyorsa model
-        INFEASIBLE olur — çizelge modelinin dolduramayacağı hedef üretip boş
-        slot bırakmak yerine kökten engeller.
-
-        Transport değişkeni ``x[pid,tip,rol]``:
-          * ``Σ_rol x[pid,tip,rol] == h[pid,tip]`` (kişinin tipteki yükü rollere dağılır)
-          * ``Σ_pid x[pid,tip,rol] == rol_slot_sayısı[rol] × o_tipteki_gün_sayısı``
-          * ``x[pid,tip,rol]`` yalnız pid'in yapabildiği (havuz) VEYA manuel
-            atandığı roller için > 0 olabilir.
-
-        Taşma tanımlı grupların kotaları için gerçek günlere bağlı rol
-        değişkenlerini döndürür. Kısıt yoksa ek değişken üretilmez.
+        Ay toplamları tek başına aynı güne yığılan talepleri yakalayamaz.
+        Birlikte tercihleri, bina ayrılığı ve taşma kotaları bu atamaların
+        üzerinden hesaplanır. Son çizelgeye yalnız başlangıç önerisi aktarılır.
         """
         havuz = self._havuz_coz()
-        manuel_kenarlar = self._manuel_rol_kenarlari()
-        tum_roller = sorted(self.rol_slot_sayilari.keys())
         pids = [p.id for p in self.personel_listesi]
 
         # Person-level role restrictions must be reflected in the target
@@ -393,14 +345,6 @@ class HedefHesaplayici:
             if 1 <= gun <= self.gun_sayisi and role:
                 exception_roles.setdefault((pid, gun), set()).add(role)
 
-        slot_rolleri = {g.slot_idx: self._rol_adi(g) for g in self.gorevler}
-        manual_role_days = {pid: {} for pid in pids}
-        for atama in self.manuel_atamalar:
-            pid = find_matching_id(atama.personel_id, self.personeller.keys())
-            role = slot_rolleri.get(atama.slot_idx) or _normalize_role(atama.gorev_adi)
-            if pid is not None and role:
-                manual_role_days[pid].setdefault(atama.gun, set()).add(role)
-
         def _role_allowed(pid, role, gun):
             p = self.personeller[pid]
             role = _normalize_role(role)
@@ -426,103 +370,87 @@ class HedefHesaplayici:
                 yetkili, pid in havuz.get(role, ()),
             )
 
-        def _eligible_days(pid, role, tip):
-            manual_days = manual_role_days.get(pid, {})
-            eligible = []
-            for gun, gun_tip in self.gun_tipleri.items():
-                if gun_tip != tip:
-                    continue
-                p = self.personeller[pid]
-                if gun not in p.musait_gunler and role not in manual_days.get(gun, set()):
-                    continue
-                if _role_allowed(pid, role, gun):
-                    eligible.append(gun)
-            return eligible
-
-        restrictions_present = bool(
-            havuz
-            or self.exclusive_roller
-            or manuel_kenarlar
-            or exception_roles
-            or kisitli_map
-            or any(
-                getattr(p, 'yetkili_gorevler', None)
-                or getattr(p, 'kisitli_gorev', None)
-                or getattr(p, 'tasma_gorevi', None)
-                for p in self.personel_listesi
-            )
-        )
-        if not restrictions_present:
+        # Aynı rol farklı binalarda veya ailelerde bulunabilir.
+        bolmeler = {}
+        slot_bolme = {}
+        for g in self.gorevler:
+            key = (self._rol_adi(g), gorev_aile_anahtari(g), str(g.bina_id or 'ANA_BINA'))
+            bolmeler[key] = bolmeler.get(key, 0) + 1
+            slot_bolme[g.slot_idx] = key
+        self.rol_tip_tavanlari = {
+            pid: k['gun_tipleri'] for pid, k in kisitli_map.items()
+            if k['gun_tipleri'] is not None and not k['overflow']
+            and not any(kisi == pid for kisi, _ in exception_roles)
+        }
+        self.gun_rolleri = {}
+        self.gun_aileleri = {}
+        if not bolmeler:
             return {}
+        manuel = {}
+        for atama in self.manuel_atamalar:
+            pid = find_matching_id(atama.personel_id, self.personeller.keys())
+            if pid is not None and atama.slot_idx in slot_bolme:
+                manuel[pid, atama.gun] = slot_bolme[atama.slot_idx]
 
-        # Aynı ana göreve kısıtlı herkes kapasiteden pay alır. Taşma izni
-        # yalnız ilgili kişiye aittir. Tüm grup için tek izin kullanılamaz.
         tasan_roller = {k['main'] for k in kisitli_map.values() if k['main'] and k['overflow']}
         kota_gruplari = {
             pid: k['main'] for pid, k in kisitli_map.items() if k['main'] in tasan_roller
         }
-        kota_degiskenleri = {pid: {} for pid in kota_gruplari}
-        gunluk_roller = {}
-        kisi_rolleri = {}
-
-        for tip in GUN_TIPLERI:
-            tipteki_gun = self.tip_sayilari.get(tip, 0)
-            if tipteki_gun == 0:
+        kota_degiskenleri = {pid: {} for pid in pids}
+        ayri_gruplar = []
+        for k in self.kurallar:
+            if k.tur != 'ayri' or (k.politika == 'soft' and not k.asla_gevsetme):
                 continue
-
-            x = {}
+            grup = {find_matching_id(raw, pids) for raw in k.kisiler} - {None}
+            if len(grup) >= 2:
+                ayri_gruplar.append(grup)
+        binalar = {key[2] for key in bolmeler}
+        tip_atamalari = {}
+        for gun, tip in self.gun_tipleri.items():
+            kapasite = {key: [] for key in bolmeler}
+            bina_atamalari = {}
             for pid in pids:
-                uygun = {
-                    role for role in tum_roller
-                    if _eligible_days(pid, role, tip)
-                }
-                # A manually placed role is kept as an explicit edge. The
-                # day-level model still decides whether it can be used.
-                uygun |= manuel_kenarlar.get(pid, set()) & set(tum_roller)
-                transport_rolleri = set()
-                for rol in uygun:
-                    eligible_days = _eligible_days(pid, rol, tip)
-                    upper = min(tipteki_gun, len(eligible_days))
-                    restriction = kisitli_map.get(pid, {})
-                    if (
-                        restriction.get('gun_tipleri') is not None
-                        and rol == restriction.get('main')
-                    ):
-                        # A task day-type distribution is a per-person cap for
-                        # the restricted main role. Overflow roles remain
-                        # available for the person's remaining target.
-                        upper = min(upper, restriction['gun_tipleri'].get(tip, 0))
-                    if upper <= 0:
-                        continue
-                    x[pid, rol] = model.NewIntVar(0, upper, f'x_{pid}_{tip}_{rol}')
-                    transport_rolleri.add(rol)
-                    if pid in kota_gruplari:
-                        # Aynı gün tipindeki farklı tarihlerde kişiler ve
-                        # kontenjanlar değişebilir. Kotayı seçilen günlere bağla.
-                        gun_atamalari = []
-                        for gun in eligible_days:
-                            manuel = manual_role_days[pid].get(gun)
-                            if manuel and rol not in manuel:
-                                continue
-                            atama = model.NewBoolVar(f'kota_{pid}_{gun}_{rol}')
-                            gun_atamalari.append(atama)
-                            gunluk_roller.setdefault((gun, rol), []).append(atama)
-                            kisi_rolleri.setdefault((pid, gun), []).append(atama)
-                        model.Add(x[pid, rol] == sum(gun_atamalari))
-                        kota_degiskenleri[pid].setdefault(rol, []).append(x[pid, rol])
-                # Kişinin bu tipteki yükü yapabildiği rollere dağılmalı.
-                # Uygun rolü yoksa toplam 0 → h[pid,tip] == 0 zorlanır.
-                model.Add(h[pid, tip] == sum(x[pid, rol] for rol in transport_rolleri))
+                secenekler = []
+                sabit = manuel.get((pid, gun))
+                if gun in self.personeller[pid].musait_gunler:
+                    for key in bolmeler:
+                        rol, aile, bina = key
+                        if sabit and key != sabit:
+                            continue
+                        if not _role_allowed(pid, rol, gun):
+                            continue
+                        secenekler.append(key)
+                roller = []
+                for key in secenekler:
+                    rol, aile, bina = key
+                    x = (kisi_gun[pid, gun] if len(secenekler) == 1
+                         else model.NewBoolVar(f'rol_{pid}_{gun}_{rol}_{bina}'))
+                    roller.append((rol, x))
+                    self.gun_aileleri.setdefault((pid, gun, aile), []).append(x)
+                    bina_atamalari.setdefault((pid, bina), []).append(x)
+                    kapasite[key].append(x)
+                    kota_degiskenleri[pid].setdefault(rol, []).append(x)
+                    tip_atamalari.setdefault((pid, tip, rol), []).append(x)
+                self.gun_rolleri[pid, gun] = roller
+                if len(secenekler) != 1:
+                    model.Add(sum(x for _, x in roller) == kisi_gun[pid, gun])
+            for key, adet in bolmeler.items():
+                model.Add(sum(kapasite[key]) == adet)
+            for grup in ayri_gruplar:
+                for bina in binalar:
+                    model.Add(sum(x for pid in grup for x in bina_atamalari.get((pid, bina), ())) <= 1)
 
-            # Her rolün bu tipteki talebi tam karşılanmalı.
-            for rol in tum_roller:
-                talep = self.rol_slot_sayilari[rol] * tipteki_gun
-                katilanlar = [x[pid, rol] for pid in pids if (pid, rol) in x]
-                model.Add(sum(katilanlar) == talep)
-
+        for pid, kisit in kisitli_map.items():
+            if kisit['gun_tipleri'] is not None:
+                for tip, adet in kisit['gun_tipleri'].items():
+                    model.Add(sum(tip_atamalari.get((pid, tip, kisit['main']), ())) <= adet)
+        for raw_pid, kotalar in self.gorev_kota_overrides.items():
+            pid = find_matching_id(raw_pid, pids)
+            if pid is None:
+                continue
+            for rol, adet in kotalar.items():
+                model.Add(sum(kota_degiskenleri[pid].get(_normalize_role(rol), ())) == adet)
         for pid, ana in kota_gruplari.items():
-            for gun in self.gun_tipleri:
-                model.Add(sum(kisi_rolleri.get((pid, gun), [])) == kisi_gun[pid, gun])
             # Aynı hedefleri karşılayan seçeneklerde taşmayı birkaç kişide
             # toplamak yerine her ek taşmanın maliyetini artır.
             tasma = kisitli_map[pid]['overflow']
@@ -532,12 +460,6 @@ class HedefHesaplayici:
                 kare = model.NewIntVar(0, self.gun_sayisi ** 2, f'tasma_kare_{pid}')
                 model.AddMultiplicationEquality(kare, [adet, adet])
                 penalties.append(kare)
-        for (gun, rol), atamalar in gunluk_roller.items():
-            diger_manuel = sum(
-                rol in gunler.get(gun, ()) for pid, gunler in manual_role_days.items()
-                if pid not in kota_gruplari
-            )
-            model.Add(sum(atamalar) + diger_manuel <= self.rol_slot_sayilari[rol])
         return {pid: (ana, kota_degiskenleri[pid]) for pid, ana in kota_gruplari.items()}
 
     # Detay adalet geçişi taban/tavan süre bütçesi (saniye).
@@ -579,18 +501,18 @@ class HedefHesaplayici:
                     p.musait_tipler[tip] += 1
                     p.musait_gunler.add(g)
 
-    def _birlikte_ortak_musait_tipler(self, grup_ids: List) -> Dict[str, int]:
-        """Grubun aynı ailede gerçekten eşleşebildiği ortak gün tiplerini hesapla.
+    def _birlikte_ortak_musait_gunler_detay(self, grup_ids: List) -> List[tuple]:
+        """Grubun aynı ailede gerçekten eşleşebildiği günleri ve tipleri döndür.
 
         Sadece takvim kesişimini saymak, görev yetkisi veya tek ailedeki fiziksel
         slot sayısı yetersiz olduğu halde birlikte kapasite varmış gibi görünür.
         Her gün için grup üyelerini aynı görev ailesindeki farklı slotlara
         eşleyen küçük bir bipartite matching uygulanır.
         """
-        ortak = {t: 0 for t in GUN_TIPLERI}
         valid_ids = [pid for pid in grup_ids if pid in self.personeller]
         if len(valid_ids) < 2:
-            return ortak
+            return []
+        ortak_gunler = []
 
         havuz = self._havuz_coz()
         exclusive_roller = set(self.exclusive_roller)
@@ -673,7 +595,7 @@ class HedefHesaplayici:
 
         for gun, tip in self.gun_tipleri.items():
             if (
-                tip not in ortak
+                tip not in GUN_TIPLERI
                 or any(gun not in self.personeller[pid].musait_gunler for pid in valid_ids)
                 or any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids)
             ):
@@ -712,8 +634,16 @@ class HedefHesaplayici:
                     return False
 
                 if all(eslestir(pid, set()) for pid in valid_ids):
-                    ortak[tip] += 1
+                    ortak_gunler.append((gun, tip))
                     break
+        return ortak_gunler
+
+    def _birlikte_ortak_musait_tipler(self, grup_ids: List) -> Dict[str, int]:
+        """Grubun aynı ailede gerçekten eşleşebildiği ortak gün tiplerini hesapla."""
+        ortak = {t: 0 for t in GUN_TIPLERI}
+        for _gun, tip in self._birlikte_ortak_musait_gunler_detay(grup_ids):
+            if tip in ortak:
+                ortak[tip] += 1
         return ortak
 
     @staticmethod
@@ -729,6 +659,9 @@ class HedefHesaplayici:
         if durum not in {'tam', 'kismi'}:
             return False
         if bool(getattr(personel, 'esitlemeden_muaf', False)):
+            return False
+        donem = getattr(personel, 'gecmis_donem', None)
+        if isinstance(donem, dict) and 'aylar' in donem and not donem['aylar']:
             return False
         return bool(getattr(personel, 'yillik_gerceklesen', None))
 
@@ -778,6 +711,26 @@ class HedefHesaplayici:
             'we': we,
             'wd': wd,
         }
+
+    @staticmethod
+    def _gecmis_ay_sayisi(personel: SolverPersonel) -> int:
+        """Geçmiş yükünün kaç kayıtlı aya ait olduğunu döndürür.
+
+        Arayüz, eksik ayları ``gecmis_donem.aylar`` ile açıkça taşır. Eski
+        kayıtlar bu alanı içermiyorsa tek dönem varsayımı geriye dönük davranışı
+        korur. Bu sayı geçmiş yükünün mevcut ay adaletini bastırmaması için
+        tarihsel objective'te kullanılır.
+        """
+        donem = getattr(personel, 'gecmis_donem', None)
+        aylar = donem.get('aylar') if isinstance(donem, dict) else None
+        if isinstance(aylar, (list, tuple, set)):
+            try:
+                sayi = len({int(ay) for ay in aylar if 1 <= int(ay) <= 12})
+            except (TypeError, ValueError, OverflowError):
+                sayi = 0
+            if sayi > 0:
+                return sayi
+        return 1
 
     def _max_assignable_with_ara_gun(self, gunler, zorunlu_gunler=None, personel_id=None) -> int:
         uygun_gunler = sorted({int(gun) for gun in gunler})
@@ -912,11 +865,21 @@ class HedefHesaplayici:
         katsayi_map = {}
         agirlik_map = {}
         gecmis_metrikleri = {}
+        gecmis_karsilastirma_metrikleri = {}
         for p in self.personel_listesi:
             katsayi, agirlik = self._adalet_katsayisi(p, adalet_uyarilari)
             katsayi_map[p.id] = katsayi
             agirlik_map[p.id] = agirlik
             gecmis_metrikleri[p.id] = self._gecmis_metrikleri(p, adalet_uyarilari)
+            # Kayıtlı ay sayıları farklıysa mutlak yıllık toplamları doğrudan
+            # karşılaştırmak eksik geçmişi olan kişiyi yapay biçimde avantajlı
+            # veya dezavantajlı yapar. Tarihsel objective ay başına ortalama
+            # üzerinden çalışır. Ham toplamlar raporlama için korunur.
+            ay_sayisi = max(1, self._gecmis_ay_sayisi(p))
+            gecmis_karsilastirma_metrikleri[p.id] = {
+                boyut: deger / ay_sayisi
+                for boyut, deger in gecmis_metrikleri[p.id].items()
+            }
 
         # Başlangıç hedefleri + kilitli hedef uygulaması
         kilitli_ids = set()
@@ -1156,20 +1119,6 @@ class HedefHesaplayici:
         for tip in GUN_TIPLERI:
             model.Add(sum(h[pid, tip] for pid in pids) == self.tip_slotlari[tip])
 
-        # Necessary daily bound for hard separate groups.
-        bina_sayisi = max(1, len({str(getattr(g, 'bina_id', '') or 'ANA_BINA') for g in self.gorevler}))
-        for kural in self.kurallar:
-            if getattr(kural, 'tur', None) != 'ayri':
-                continue
-            politika = str(getattr(kural, 'politika', 'kullanici_onayli') or '').lower()
-            if politika == 'soft' and not bool(getattr(kural, 'asla_gevsetme', False)):
-                continue
-            grup = [find_matching_id(raw, self.personeller.keys()) for raw in getattr(kural, 'kisiler', [])]
-            grup = list(dict.fromkeys(pid for pid in grup if pid is not None))
-            if len(grup) > bina_sayisi:
-                for gun in gunler:
-                    model.Add(sum(kisi_gun[pid, gun] for pid in grup) <= bina_sayisi)
-
         # Kişi-gün-görev birleşik kapasite: role hapsedilmiş kişilerin gün tipi
         # bazındaki hedefi, rolün o tipteki fiziksel slot arzını aşamaz
         # (güvenli üst sınır kesidi; gün tipi sınırları toplamı da kapsar).
@@ -1180,9 +1129,6 @@ class HedefHesaplayici:
             for tip, arz_tip in arz_tipleri.items():
                 model.Add(sum(h[pid, tip] for pid in uygun_uyeler) <= arz_tip)
 
-        # Kişi-gün-görev BİRLEŞİK transport fizibilitesi: hedeflerin gerçek
-        # rollere dağıtılabilirliğini count seviyesinde garanti eder (confined
-        # sınırın kaçırdığı kısmi-rol Hall ihlallerini yakalar).
         kota_degiskenleri = self._rol_transport_kisitlari_ekle(model, h, kisi_gun, penalties)
 
         # --- 4b. 112 MESAİ MİN NÖBETİ (SOFT) ---
@@ -1271,7 +1217,7 @@ class HedefHesaplayici:
                 tarihsel_gruplar.setdefault(grup, []).append(p.id)
                 if str(getattr(p, 'gecmis_veri_durumu', '')).strip().lower() == 'kismi':
                     adalet_uyarilari.append(
-                        f"{p.ad}: kısmi geçmiş veri ölçeklenmeden tarihsel kıyaslamaya dahil edildi"
+                        f"{p.ad}: yalnız kayıtlı aylar tarihsel kıyaslamaya dahil edildi"
                     )
 
         tarihsel_karsilastirilan_ids = set()
@@ -1293,82 +1239,82 @@ class HedefHesaplayici:
         ]
         aylik_aktif_toplam_agirlik = sum(agirlik_map[pid] for pid in aylik_aktif_ids)
 
-        # Zorunlu manuel/min yükü çıktıktan sonra kalan gerçek değişken toplamı,
-        # kalan kapasitesi olan aktif personellere katsayı oranında dağıtılır.
+        # Aylık pay sabit toplamdan hesaplanır. Manuel nöbetlerin hem sayısı
+        # hem saati bu paya dahildir. Kilitli paylar kalan arzdan düşülür.
+        aylik_ids = list(aylik_aktif_ids)
         aylik_esnek_ids = [
-            pid for pid in aylik_aktif_ids
+            pid for pid in aylik_ids
             if person_dimension_bounds[pid]['toplam'] > person_dimension_lower[pid]['toplam']
         ]
         aylik_esnek_agirlik = sum(agirlik_map[pid] for pid in aylik_esnek_ids)
-        if aylik_esnek_ids and aylik_esnek_agirlik > 0:
-            kalan_toplam = sum(
-                t[pid] - person_dimension_lower[pid]['toplam']
-                for pid in aylik_esnek_ids
-            )
-            kalan_ust_toplam = sum(
-                person_dimension_bounds[pid]['toplam'] - person_dimension_lower[pid]['toplam']
-                for pid in aylik_esnek_ids
-            )
-            for pid in aylik_esnek_ids:
-                kisi_kalan = t[pid] - person_dimension_lower[pid]['toplam']
-                kisi_kalan_ust = (
-                    person_dimension_bounds[pid]['toplam']
-                    - person_dimension_lower[pid]['toplam']
-                )
-                ifade = kisi_kalan * aylik_esnek_agirlik - kalan_toplam * agirlik_map[pid]
-                fark_ust_sinir = max(
-                    kisi_kalan_ust * aylik_esnek_agirlik,
-                    kalan_ust_toplam * agirlik_map[pid],
-                )
-                ceza = add_abs_penalty(
-                    f'adalet_aylik_kalan_toplam_{pid}',
-                    ifade,
-                    fark_ust_sinir,
-                    ADALET_AYLIK_AGIRLIKLARI['toplam'],
-                )
-                if ceza is not None:
-                    oncelikli_penalties.append(ceza)
+        aylik_arz = dict(self.tip_slotlari, toplam=self.toplam_slot,
+                        saat=total_hours_needed, we=total_we_slots, wd=total_wd_slots)
+        saat_adimi = math.gcd(*(self.saat[tip] for tip in GUN_TIPLERI if self.tip_slotlari[tip])) or 1
+        bantlar = {}
+        # Yüksek geçmiş yükü için tek ayda tüm farkı kapatmak yerine,
+        # aylık ortalamadan sapmayı bir kayıtlı ay ölçeğinde dengele.
+        gecmis_sapma = {}
+        for grup_ids in tarihsel_gruplar.values():
+            if len(grup_ids) < 2:
+                continue
+            for boyut in current_dimensions:
+                uygun = [pid for pid in grup_ids if person_dimension_bounds[pid][boyut] > 0]
+                if len(uygun) < 2:
+                    continue
+                toplam = sum(gecmis_karsilastirma_metrikleri[pid][boyut] for pid in uygun)
+                agirlik = sum(agirlik_map[pid] for pid in uygun)
+                for pid in uygun:
+                    gecmis_sapma[pid, boyut] = (
+                        gecmis_karsilastirma_metrikleri[pid][boyut]
+                        - toplam * agirlik_map[pid] / agirlik
+                    )
 
-        # Geçmişi güvenle kıyaslanabilen kişilerde birleşik tarihsel objective
-        # aylık objective'in yerini alır. Bilinmeyen/yeni kişiler aylık katsayıyla
-        # dengelenmeye devam eder.
-        aylik_ids = [pid for pid in aylik_aktif_ids if pid not in tarihsel_karsilastirilan_ids]
-        if aylik_ids:
-            for boyut, ifadeler in current_dimensions.items():
-                if boyut == 'toplam':
-                    continue
-                esnek_boyut_ids = [
-                    pid for pid in aylik_ids
-                    if person_dimension_bounds[pid][boyut] > person_dimension_lower[pid][boyut]
-                ]
-                if not esnek_boyut_ids:
-                    continue
-                esnek_boyut_agirlik = sum(agirlik_map[pid] for pid in esnek_boyut_ids)
-                kalan_boyut_toplam = sum(
-                    ifadeler[pid] - person_dimension_lower[pid][boyut]
-                    for pid in esnek_boyut_ids
+        for boyut, ifadeler in current_dimensions.items():
+            katilan = [pid for pid in aylik_ids if pid not in kilitli_ids
+                       and person_dimension_bounds[pid][boyut] > 0]
+            agirlik = sum(agirlik_map[pid] for pid in katilan)
+            kalan = aylik_arz[boyut] - sum(
+                person_dimension_lower[pid][boyut] for pid in pids if pid not in katilan
+            )
+            if boyut == 'toplam' and agirlik:
+                # Tek rolün tavanıyla sınırlı kalan payı diğerlerine aktar.
+                sinirli = {pid: sum(self.rol_tip_tavanlari[pid].values()) for pid in katilan
+                           if pid in self.rol_tip_tavanlari and
+                           sum(self.rol_tip_tavanlari[pid].values()) * agirlik < kalan * agirlik_map[pid]}
+                if len(sinirli) < len(katilan):
+                    kalan -= sum(sinirli.values())
+                    agirlik -= sum(agirlik_map[pid] for pid in sinirli)
+            adim = saat_adimi if boyut == 'saat' else 1
+            for pid in katilan:
+                pay = max(0, kalan) * agirlik_map[pid] / agirlik
+                alt, ust = math.floor(pay / adim) * adim, math.ceil(pay / adim) * adim
+                # Bir kişinin tek yetkili rolündeki açık gün tipi tavanı,
+                # arzu edilen aylık paya erişmesini imkânsız kılabilir.
+                if pid in self.rol_tip_tavanlari:
+                    tipler = self.rol_tip_tavanlari[pid]
+                    if boyut == 'toplam':
+                        alt = min(alt, sum(tipler.values()))
+                        ust = min(ust, sum(tipler.values()))
+                    elif sum(tipler.values()) <= bantlar.get((pid, 'toplam'), (0,))[0]:
+                        continue
+                # Ortalama bir nöbeti aşmayan kısa dönemlerde aynı gün tipinin
+                # geçmiş borcunu kapatmak için komşu tam sayılara da izin ver.
+                kisa = (self.toplam_slot <= len(aylik_ids)
+                        and pid in tarihsel_karsilastirilan_ids)
+                if not kisa:
+                    bantlar[pid, boyut] = (alt, ust)
+                devir = gecmis_sapma.get((pid, boyut), 0)
+                hedef = round((pay - devir) * ADALET_HASSASIYET)
+                add_abs_penalty(
+                    f'adalet_{boyut}_{pid}', ifadeler[pid] * ADALET_HASSASIYET - hedef,
+                    person_dimension_bounds[pid][boyut] * ADALET_HASSASIYET + abs(hedef),
+                    ADALET_AYLIK_AGIRLIKLARI[boyut],
                 )
-                kalan_boyut_ust = sum(
-                    person_dimension_bounds[pid][boyut] - person_dimension_lower[pid][boyut]
-                    for pid in esnek_boyut_ids
-                )
-                for pid in esnek_boyut_ids:
-                    kisi_kalan = ifadeler[pid] - person_dimension_lower[pid][boyut]
-                    kisi_kalan_ust = (
-                        person_dimension_bounds[pid][boyut]
-                        - person_dimension_lower[pid][boyut]
-                    )
-                    ifade = kisi_kalan * esnek_boyut_agirlik - kalan_boyut_toplam * agirlik_map[pid]
-                    fark_ust_sinir = max(
-                        kisi_kalan_ust * esnek_boyut_agirlik,
-                        kalan_boyut_ust * agirlik_map[pid],
-                    )
-                    add_abs_penalty(
-                        f'adalet_aylik_{boyut}_{pid}',
-                        ifade,
-                        fark_ust_sinir,
-                        ADALET_AYLIK_AGIRLIKLARI[boyut],
-                    )
+                if boyut == 'toplam' and not kisa:
+                    disinda = model.NewIntVar(0, max(alt, HARD_CAP), f'aylik_asim_{pid}')
+                    model.Add(disinda >= alt - t[pid])
+                    model.Add(disinda >= t[pid] - ust)
+                    oncelikli_penalties.append(disinda)
 
         # Eşitlemeden muaf veya katsayısı sıfır kişiler, ancak kapasite zorunlu
         # kılıyorsa alt sınırlarının üzerine çıkar.
@@ -1422,54 +1368,11 @@ class HedefHesaplayici:
             penalties.append(we_eksik * 1500)
             penalties.append(wd_eksik * 1500)
 
-        for grup_idx, (grup, grup_ids) in enumerate(sorted(tarihsel_gruplar.items())):
-            if len(grup_ids) < 2:
-                continue
-            for boyut, ifadeler in current_dimensions.items():
-                boyut_ids = [
-                    pid for pid in grup_ids
-                    if person_dimension_bounds[pid][boyut] > 0
-                ]
-                if len(boyut_ids) < 2:
-                    continue
-                grup_agirlik = sum(agirlik_map[pid] for pid in boyut_ids)
-                birlesik_toplam = sum(
-                    ifadeler[pid] + gecmis_metrikleri[pid][boyut]
-                    for pid in boyut_ids
-                )
-                birlesik_ust_toplam = sum(
-                    person_dimension_bounds[pid][boyut] + gecmis_metrikleri[pid][boyut]
-                    for pid in boyut_ids
-                )
-                for pid in boyut_ids:
-                    ifade = (
-                        (ifadeler[pid] + gecmis_metrikleri[pid][boyut]) * grup_agirlik
-                        - birlesik_toplam * agirlik_map[pid]
-                    )
-                    kisi_birlesik_ust = (
-                        gecmis_metrikleri[pid][boyut]
-                        + person_dimension_bounds[pid][boyut]
-                    )
-                    fark_ust_sinir = max(
-                        kisi_birlesik_ust * grup_agirlik,
-                        birlesik_ust_toplam * agirlik_map[pid],
-                    )
-                    ceza = add_abs_penalty(
-                        f'adalet_tarih_{grup_idx}_{boyut}_{pid}',
-                        ifade,
-                        fark_ust_sinir,
-                        ADALET_TARIHSEL_AGIRLIKLARI[boyut],
-                    )
-                    if boyut == 'toplam' and ceza is not None:
-                        oncelikli_penalties.append(ceza)
-
-        tip_esdeger_gruplari = []
-        saat_gruplari = {}
-        for tip in GUN_TIPLERI:
-            saat_gruplari.setdefault(self.saat.get(tip, 0), []).append(tip)
-        for tipler in saat_gruplari.values():
-            if len(tipler) >= 2:
-                tip_esdeger_gruplari.append(sorted(tipler))
+        birlikte_gunler = []
+        grup_sayilari = []
+        aileler = sorted({gorev_aile_anahtari(g) for g in self.gorevler})
+        aile_kapasite = {a: sum(gorev_aile_anahtari(g) == a for g in self.gorevler)
+                         for a in aileler}
 
         # --- 5. BİRLİKTE KURALLARI ---
         for kural in self.birlikte_kurallar:
@@ -1491,282 +1394,153 @@ class HedefHesaplayici:
             politika = str(getattr(kural, 'politika', 'kullanici_onayli') or 'kullanici_onayli').strip().lower()
             birlikte_debug.append(f"Grup: {grup_adlar} / politika={politika}")
 
-            if politika != 'soft' or bool(getattr(kural, 'asla_gevsetme', False)):
-                for idx, referans_id in enumerate(grup):
-                    for diger_id in grup[idx + 1:]:
-                        for gun in gunler:
-                            if politika == 'kullanici_onayli' and not bool(getattr(kural, 'asla_gevsetme', False)) and ((referans_id, gun) in self.birlikte_istisna_set or (diger_id, gun) in self.birlikte_istisna_set):
-                                continue
-                            model.Add(kisi_gun[referans_id, gun] == kisi_gun[diger_id, gun])
+            grup = list(dict.fromkeys(grup))
+            if len(grup) < 2:
                 continue
-
-            # All-pairs: tüm çiftleri karşılaştır — SOFT constraint
-            for i in range(len(grup)):
-                for j in range(i + 1, len(grup)):
-                    p1_id, p2_id = grup[i], grup[j]
-                    diff = model.NewIntVar(-HARD_CAP, HARD_CAP, f'birlikte_diff_{p1_id}_{p2_id}')
-                    model.Add(t[p1_id] - t[p2_id] == diff)
-                    abs_diff = model.NewIntVar(0, HARD_CAP, f'abs_birlikte_{p1_id}_{p2_id}')
-                    model.AddAbsEquality(abs_diff, diff)
-                    penalties.append(abs_diff * 500)
-
-                    for tip in GUN_TIPLERI:
-                        tip_diff = model.NewIntVar(-HARD_CAP, HARD_CAP, f'birlikte_tip_diff_{p1_id}_{p2_id}_{tip}')
-                        model.Add(h[p1_id, tip] - h[p2_id, tip] == tip_diff)
-                        abs_tip_diff = model.NewIntVar(0, HARD_CAP, f'abs_birlikte_tip_{p1_id}_{p2_id}_{tip}')
-                        model.AddAbsEquality(abs_tip_diff, tip_diff)
-                        penalties.append(abs_tip_diff * 250)
-
-                    for grup_idx, tipler in enumerate(tip_esdeger_gruplari):
-                        grup_diff = model.NewIntVar(-HARD_CAP, HARD_CAP, f'birlikte_esdeger_diff_{p1_id}_{p2_id}_{grup_idx}')
-                        model.Add(
-                            sum(h[p1_id, tip] for tip in tipler) -
-                            sum(h[p2_id, tip] for tip in tipler) == grup_diff
-                        )
-                        abs_grup_diff = model.NewIntVar(0, HARD_CAP, f'abs_birlikte_esdeger_{p1_id}_{p2_id}_{grup_idx}')
-                        model.AddAbsEquality(abs_grup_diff, grup_diff)
-                        penalties.append(abs_grup_diff * 175)
+            zorunlu = politika != 'soft' or kural.asla_gevsetme
+            grup_gunleri = []
+            grup_tipler = {}
+            gun_eslesmeleri = {}
+            for gun in gunler:
+                aktif = [pid for pid in grup if not (
+                    (pid, gun) in self.birlikte_istisna_set
+                    and politika in ('kullanici_onayli', 'soft') and not kural.asla_gevsetme
+                )]
+                if len(aktif) < 2 or (not zorunlu and len(aktif) != len(grup)):
+                    continue
+                for aile in aileler:
+                    roller = [self.gun_aileleri.get((pid, gun, aile), ()) for pid in aktif]
+                    if zorunlu:
+                        for diger in roller[1:]:
+                            model.Add(sum(roller[0]) == sum(diger))
+                    elif aile_kapasite[aile] >= len(grup) and all(roller):
+                        # Tek bir puan için her üye aynı gün aynı ailede olmalı.
+                        eslesme = model.NewBoolVar(f'ortak_{grup[0]}_{gun}_{aile}')
+                        for secenekler in roller:
+                            model.Add(eslesme <= sum(secenekler))
+                        model.Add(eslesme >= sum(sum(r) for r in roller) - len(grup) + 1)
+                        grup_gunleri.append(eslesme)
+                        gun_eslesmeleri.setdefault(gun, []).append(eslesme)
+                        grup_tipler.setdefault(self.gun_tipleri[gun], []).append(eslesme)
+            if grup_gunleri:
+                sayi = model.NewIntVar(0, self.gun_sayisi, f'grup_toplam_{grup[0]}')
+                model.Add(sayi == sum(grup_gunleri))
+                for pid in grup:
+                    model.Add(sayi <= t[pid])
+                    tam = model.NewBoolVar(f'tam_{pid}_{grup[0]}')
+                    model.Add(sayi == t[pid]).OnlyEnforceIf(tam)
+                    model.Add(sayi < t[pid]).OnlyEnforceIf(tam.Not())
+                    for gun in gunler:
+                        model.Add(kisi_gun[pid, gun] <= sum(gun_eslesmeleri.get(gun, ()))).OnlyEnforceIf(tam)
+                    model.AddHint(tam, 1)
+                    for tip, eslesmeler in grup_tipler.items():
+                        model.Add(sum(eslesmeler) <= h[pid, tip])
+                grup_sayilari.append((grup, sayi))
+                birlikte_gunler.append(sayi)
 
         # --- 6. ÇÖZÜM ---
+        # Önce en yakın tam sayılarda fizibiliteyi dene. Bantlar kullanıcı
+        # kısıtı değildir. Her başarısız denemede temel model korunur.
+        sure = self._detay_cozum_sure_saniye()
+        basarili = (cp.OPTIMAL, cp.FEASIBLE)
+
+        def coz(aday, saniye):
+            motor = cp.CpSolver()
+            motor.parameters.max_time_in_seconds = saniye
+            motor.parameters.num_search_workers = 4
+            durum = motor.Solve(aday)
+            return motor, durum
+
+        def ipucu_aktar(aday, onceki):
+            aday.ClearHints()
+            ipucu = aday.Proto().solution_hint
+            degerler = onceki.ResponseProto().solution
+            ipucu.vars.extend(range(len(degerler)))
+            ipucu.values.extend(degerler)
+
         oncelikli_objective = sum(oncelikli_penalties)
         adalet_objective = sum(penalties)
-        model.Minimize(adalet_objective)
-
-        # MODEL VALIDATE — hangi kısıt geçersiz?
         validation_err = model.Validate()
         if validation_err:
             return HedefSonuc(False, [], [], {}, {},
-                f"MODEL_INVALID validate: {validation_err}")
+                              f"MODEL_INVALID validate: {validation_err}")
 
-        projection_model = cp.CpModel()
-        projection_t = {
-            pid: projection_model.NewIntVar(
-                person_dimension_lower[pid]['toplam'],
-                person_dimension_bounds[pid]['toplam'],
-                f'projection_t_{pid}',
-            )
-            for pid in pids
-        }
-        projection_model.Add(sum(projection_t.values()) == self.toplam_slot)
-        projection_penalties = []
-
-        def projection_add_abs(name, expression, upper_bound, multiplier):
-            if upper_bound <= 0 or multiplier <= 0:
-                return
-            fark = projection_model.NewIntVar(0, int(upper_bound), name)
-            projection_model.Add(fark >= expression)
-            projection_model.Add(fark >= -expression)
-            projection_penalties.append(fark * multiplier)
-
-        # 112 mesai min cezası projeksiyona da girer: ana modelde bu ceza
-        # oncelikli_objective'in parçası ve aşağıda `oncelikli_objective <=
-        # projection_objective_degeri` ile sınırlanıyor. Projeksiyonda karşılığı
-        # olmazsa o sınır gerçekte ulaşılamaz bir değere iner.
-        for pid, mesai_min in mesai_min_hedefleri.items():
-            if mesai_min <= 0 or pid not in projection_t:
-                continue
-            p_eksik = projection_model.NewIntVar(
-                0, mesai_min, f'projection_mesai_min_eksik_{pid}'
-            )
-            projection_model.Add(p_eksik >= mesai_min - projection_t[pid])
-            projection_penalties.append(p_eksik * WEIGHT_MESAI_MIN)
-
-        if aylik_esnek_ids and aylik_esnek_agirlik > 0:
-            projection_kalan_toplam = sum(
-                projection_t[pid] - person_dimension_lower[pid]['toplam']
-                for pid in aylik_esnek_ids
-            )
-            projection_kalan_ust = sum(
-                person_dimension_bounds[pid]['toplam']
-                - person_dimension_lower[pid]['toplam']
-                for pid in aylik_esnek_ids
-            )
-            for pid in aylik_esnek_ids:
-                kisi_kalan = projection_t[pid] - person_dimension_lower[pid]['toplam']
-                kisi_kalan_ust = (
-                    person_dimension_bounds[pid]['toplam']
-                    - person_dimension_lower[pid]['toplam']
-                )
-                ifade = (
-                    kisi_kalan * aylik_esnek_agirlik
-                    - projection_kalan_toplam * agirlik_map[pid]
-                )
-                fark_ust_sinir = max(
-                    kisi_kalan_ust * aylik_esnek_agirlik,
-                    projection_kalan_ust * agirlik_map[pid],
-                )
-                projection_add_abs(
-                    f'projection_aylik_toplam_{pid}',
-                    ifade,
-                    fark_ust_sinir,
-                    ADALET_AYLIK_AGIRLIKLARI['toplam'],
-                )
-
-        for p in self.personel_listesi:
-            pid = p.id
-            if bool(getattr(p, 'esitlemeden_muaf', False)) or agirlik_map[pid] == 0:
-                alt_sinir = person_dimension_lower[pid]['toplam']
-                ust_sinir = person_dimension_bounds[pid]['toplam']
-                if ust_sinir > alt_sinir:
-                    projection_penalties.append(
-                        (projection_t[pid] - alt_sinir) * 200_000
-                    )
-
-        for grup_idx, (grup, grup_ids) in enumerate(sorted(tarihsel_gruplar.items())):
-            boyut_ids = [
-                pid for pid in grup_ids
-                if person_dimension_bounds[pid]['toplam'] > 0
-            ]
-            if len(boyut_ids) < 2:
-                continue
-            grup_agirlik = sum(agirlik_map[pid] for pid in boyut_ids)
-            birlesik_toplam = sum(
-                projection_t[pid] + gecmis_metrikleri[pid]['toplam']
-                for pid in boyut_ids
-            )
-            birlesik_ust_toplam = sum(
-                person_dimension_bounds[pid]['toplam']
-                + gecmis_metrikleri[pid]['toplam']
-                for pid in boyut_ids
-            )
-            for pid in boyut_ids:
-                ifade = (
-                    (projection_t[pid] + gecmis_metrikleri[pid]['toplam']) * grup_agirlik
-                    - birlesik_toplam * agirlik_map[pid]
-                )
-                kisi_birlesik_ust = (
-                    gecmis_metrikleri[pid]['toplam']
-                    + person_dimension_bounds[pid]['toplam']
-                )
-                fark_ust_sinir = max(
-                    kisi_birlesik_ust * grup_agirlik,
-                    birlesik_ust_toplam * agirlik_map[pid],
-                )
-                projection_add_abs(
-                    f'projection_tarih_{grup_idx}_{pid}',
-                    ifade,
-                    fark_ust_sinir,
-                    ADALET_TARIHSEL_AGIRLIKLARI['toplam'],
-                )
-
-        for kural in self.birlikte_kurallar:
-            if kural.tur != 'birlikte':
-                continue
-            politika = str(
-                getattr(kural, 'politika', 'kullanici_onayli') or 'kullanici_onayli'
-            ).strip().lower()
-            if politika == 'soft' and not bool(getattr(kural, 'asla_gevsetme', False)):
-                continue
-            grup = []
-            for pid in kural.kisiler:
-                matched_id = find_matching_id(pid, self.personeller.keys())
-                if matched_id is not None:
-                    grup.append(matched_id)
-            if len(grup) < 2:
-                continue
-            grup_istisnasi = politika == 'kullanici_onayli' and not bool(getattr(kural, 'asla_gevsetme', False)) and any(
-                (pid, gun) in self.birlikte_istisna_set for pid in grup for gun in gunler
-            )
-            if not grup_istisnasi:
-                for diger_id in grup[1:]:
-                    projection_model.Add(projection_t[grup[0]] == projection_t[diger_id])
-
-        projection_model.Minimize(sum(projection_penalties))
-        projection_solver = cp.CpSolver()
-        projection_solver.parameters.max_time_in_seconds = 1
-        projection_solver.parameters.num_search_workers = 4
-        projection_status = projection_solver.Solve(projection_model)
-        projection_uygulanabilir = projection_status in [cp.OPTIMAL, cp.FEASIBLE]
-        projection_objective_degeri = (
-            int(round(projection_solver.ObjectiveValue()))
-            if projection_uygulanabilir
-            else None
-        )
-        projection_wall_time = round(projection_solver.WallTime(), 3)
-
-        solver = cp.CpSolver()
-        status = cp.UNKNOWN
-        optimizasyon_status = cp.UNKNOWN
-        optimizasyon_objective_degeri = None
-        optimizasyon_wall_time = 0.0
-        projection_siniri_kullanildi = False
-        if projection_uygulanabilir:
-            projection_sinirli_model = model.Clone()
-            if oncelikli_penalties:
-                projection_sinirli_model.Add(
-                    oncelikli_objective <= projection_objective_degeri
-                )
-            for pid in pids:
-                projection_sinirli_model.AddHint(
-                    t[pid], int(projection_solver.Value(projection_t[pid]))
-                )
-            projection_sinirli_model.Minimize(adalet_objective)
-            solver.parameters.max_time_in_seconds = self._detay_cozum_sure_saniye()
-            solver.parameters.num_search_workers = 4
-            status = solver.Solve(projection_sinirli_model)
-            optimizasyon_status = status
-            optimizasyon_objective_degeri = (
-                round(solver.ObjectiveValue(), 3)
-                if status in [cp.OPTIMAL, cp.FEASIBLE]
-                else None
-            )
-            optimizasyon_wall_time = round(solver.WallTime(), 3)
-            projection_siniri_kullanildi = status in [cp.OPTIMAL, cp.FEASIBLE]
-
-        ilk_solver = cp.CpSolver()
-        ilk_status = cp.UNKNOWN
-        ilk_uygulanabilir = False
+        projection = model.Clone()
+        for (pid, boyut), (alt, ust) in bantlar.items():
+            projection.AddLinearConstraint(current_dimensions[boyut][pid], alt, ust)
+        if oncelikli_penalties:
+            projection.Add(oncelikli_objective == 0)
+        if birlikte_gunler:
+            projection.Maximize(sum(birlikte_gunler))
+            for grup, sayi in grup_sayilari:
+                tahmin = min(bantlar.get((pid, 'toplam'), (0, HARD_CAP))[1] for pid in grup)
+                projection.AddHint(sayi, tahmin)
+        else:
+            projection.Minimize(adalet_objective)
+        solver, status = coz(projection, sure * 0.65 if birlikte_gunler else sure)
+        bant_durumu = 'tum_boyutlar'
+        ilk_bant_suresi = 0.0
+        if status not in basarili:
+            # Örneğin kilitli cumartesi sayısı gün tipi aralığına sığmasa
+            # bile sayıyı, saati ve hafta sonu dengesini korumayı dene.
+            ilk_bant_suresi = solver.WallTime()
+            projection = model.Clone()
+            for (pid, boyut), (alt, ust) in bantlar.items():
+                if boyut not in GUN_TIPLERI:
+                    projection.AddLinearConstraint(current_dimensions[boyut][pid], alt, ust)
+            projection.Add(oncelikli_objective == 0)
+            if birlikte_gunler:
+                projection.Maximize(sum(birlikte_gunler))
+            else:
+                projection.Minimize(adalet_objective)
+            solver, status = coz(projection, sure * 0.5)
+            bant_durumu = 'toplam_saat_we_wd' if status in basarili else 'esnek'
+        projection_siniri_kullanildi = status in basarili
+        projection_status_name = solver.StatusName(status)
+        projection_objective_degeri = solver.ObjectiveValue() if status in basarili else None
+        projection_wall_time = round(ilk_bant_suresi + solver.WallTime(), 3)
+        ilk_status_name = 'SKIPPED'
         ilk_objective_degeri = None
         ilk_wall_time = 0.0
         feasibility_fallback_kullanildi = False
-        if status not in [cp.OPTIMAL, cp.FEASIBLE]:
-            model.Minimize(oncelikli_objective)
-            ilk_solver.parameters.max_time_in_seconds = 3
-            ilk_solver.parameters.num_search_workers = 4
-            ilk_status = ilk_solver.Solve(model)
-            ilk_uygulanabilir = ilk_status in [cp.OPTIMAL, cp.FEASIBLE]
-            ilk_objective_degeri = (
-                int(round(ilk_solver.ObjectiveValue()))
-                if ilk_uygulanabilir
-                else None
-            )
-            ilk_wall_time = round(ilk_solver.WallTime(), 3)
-            if ilk_uygulanabilir:
-                for degisken in list(h.values()) + list(t.values()) + list(kisi_gun.values()):
-                    model.AddHint(degisken, int(ilk_solver.Value(degisken)))
-                if oncelikli_penalties:
-                    model.Add(oncelikli_objective <= ilk_objective_degeri)
+        adalet_optimal = status == cp.OPTIMAL
+        birlikte_durumu = 'SKIPPED'
+        if projection_siniri_kullanildi:
+            aday = projection
+            if birlikte_gunler:
+                birlikte_durumu = projection_status_name
+        else:
+            aday = model
+            aday.Minimize(oncelikli_objective)
+            solver, status = coz(aday, sure)
+            ilk_status_name = solver.StatusName(status)
+            ilk_wall_time = round(solver.WallTime(), 3)
+            if status in basarili:
+                ilk_objective_degeri = round(solver.ObjectiveValue())
+                aday.Add(oncelikli_objective <= ilk_objective_degeri)
+                if birlikte_gunler:
+                    ipucu_aktar(aday, solver)
+                    aday.Maximize(sum(birlikte_gunler))
+                    grup_solver, grup_status = coz(aday, sure * 0.5)
+                    birlikte_durumu = grup_solver.StatusName(grup_status)
+                    if grup_status in basarili:
+                        solver, status = grup_solver, grup_status
 
-            model.Minimize(adalet_objective)
-            solver = cp.CpSolver()
-            solver.parameters.max_time_in_seconds = self._detay_cozum_sure_saniye()
-            solver.parameters.num_search_workers = 4
-            status = solver.Solve(model)
-            optimizasyon_status = status
-            optimizasyon_objective_degeri = (
-                round(solver.ObjectiveValue(), 3)
-                if status in [cp.OPTIMAL, cp.FEASIBLE]
-                else None
-            )
-            optimizasyon_wall_time = round(solver.WallTime(), 3)
-            if status not in [cp.OPTIMAL, cp.FEASIBLE] and ilk_uygulanabilir:
-                solver = ilk_solver
-                status = ilk_status
+        if status in basarili and (birlikte_gunler or not projection_siniri_kullanildi):
+            if birlikte_gunler:
+                aday.Add(sum(birlikte_gunler) >= solver.Value(sum(birlikte_gunler)))
+            ipucu_aktar(aday, solver)
+            aday.Minimize(adalet_objective)
+            detay, detay_status = coz(aday, max(2, sure * 0.35))
+            if detay_status in basarili:
+                solver, status = detay, detay_status
+            else:
                 feasibility_fallback_kullanildi = True
-
-        solver_status_name = solver.StatusName(status)
-        projection_status_name = projection_solver.StatusName(projection_status)
-        ilk_status_name = ilk_solver.StatusName(ilk_status)
-        optimizasyon_status_name = cp.CpSolver().StatusName(optimizasyon_status)
-        adalet_optimal = (
-            projection_siniri_kullanildi
-            and projection_status == cp.OPTIMAL
-            and optimizasyon_status == cp.OPTIMAL
-        ) or (
-            not projection_siniri_kullanildi
-            and ilk_status == cp.OPTIMAL
-            and optimizasyon_status == cp.OPTIMAL
-        )
+            adalet_optimal = adalet_optimal and detay_status == cp.OPTIMAL
+        optimizasyon_status_name = solver.StatusName(status)
+        optimizasyon_wall_time = round(solver.WallTime(), 3)
+        optimizasyon_objective_degeri = solver.Value(adalet_objective) if status in basarili else None
+        solver_status_name = 'FEASIBLE' if status in basarili and not adalet_optimal else solver.StatusName(status)
 
         if status not in [cp.OPTIMAL, cp.FEASIBLE]:
             debug_msg = build_hedef_infeasible_debug(
@@ -1905,21 +1679,27 @@ class HedefHesaplayici:
                 if len(boyut_ids) < 2:
                     continue
                 grup_agirlik = sum(agirlik_map[pid] for pid in boyut_ids)
-                gecmis_toplam = sum(gecmis_metrikleri[pid][boyut] for pid in boyut_ids)
-                aylik_toplam = sum(aylik_metrikler[pid][boyut] for pid in boyut_ids)
-                birlesik_toplam = gecmis_toplam + aylik_toplam
+                # Sonraki ortalamada bu ay her kişi için bir yeni kayıttır.
+                gecmis_toplam = sum(
+                    gecmis_karsilastirma_metrikleri[pid][boyut]
+                    for pid in boyut_ids
+                )
+                birlesik = {
+                    pid: (gecmis_metrikleri[pid][boyut] + aylik_metrikler[pid][boyut])
+                    / (self._gecmis_ay_sayisi(self.personeller[pid]) + 1)
+                    for pid in boyut_ids
+                }
+                birlesik_toplam = sum(birlesik.values())
                 for pid in boyut_ids:
                     once_beklenen = gecmis_toplam * agirlik_map[pid] / grup_agirlik
                     sonra_beklenen = birlesik_toplam * agirlik_map[pid] / grup_agirlik
                     tarihsel_beklenen_once[pid][boyut] = round(once_beklenen, 3)
                     tarihsel_beklenen_sonra[pid][boyut] = round(sonra_beklenen, 3)
                     devir_once[pid][boyut] = round(
-                        gecmis_metrikleri[pid][boyut] - once_beklenen, 3
+                        gecmis_karsilastirma_metrikleri[pid][boyut] - once_beklenen, 3
                     )
                     devir_sonra[pid][boyut] = round(
-                        gecmis_metrikleri[pid][boyut]
-                        + aylik_metrikler[pid][boyut]
-                        - sonra_beklenen,
+                        birlesik[pid] - sonra_beklenen,
                         3,
                     )
 
@@ -1941,7 +1721,7 @@ class HedefHesaplayici:
                 aciklama = "Pozitif devir fazla yükü, negatif devir nöbet alacağını gösterir."
 
             adalet_detaylari[pid] = {
-                'model_versiyonu': 2,
+                'model_versiyonu': 3,
                 'is_yuku_katsayisi': katsayi_map[pid],
                 'katsayi_agirligi': agirlik_map[pid],
                 'adalet_grubu': str(getattr(p, 'adalet_grubu', 'normal') or 'normal'),
@@ -1953,12 +1733,23 @@ class HedefHesaplayici:
                     if bool(getattr(p, 'yillik_gerceklesen', None))
                     else {}
                 ),
+                'gecmis_aylik_ortalama': (
+                    gecmis_karsilastirma_metrikleri[pid]
+                    if bool(getattr(p, 'yillik_gerceklesen', None))
+                    else {}
+                ),
+                'devir_olcegi': 'aylik_ortalama',
                 'aylik_gerceklesen_hedef': aylik_metrikler[pid],
                 'aylik_beklenen': aylik_beklenen[pid],
                 'aylik_sapma': aylik_sapma[pid],
                 'aylik_kalan_gerceklesen': aylik_kalan_gerceklesen[pid],
                 'aylik_kalan_beklenen': aylik_kalan_beklenen[pid],
                 'aylik_kalan_sapma': aylik_kalan_sapma[pid],
+                'hedef_rol_gunleri': {
+                    str(gun): rol for gun in gunler
+                    for rol, x in self.gun_rolleri.get((pid, gun), ())
+                    if solver.Value(x)
+                },
                 'hedef_gunler': [
                     gun for gun in gunler
                     if int(solver.Value(kisi_gun[pid, gun])) == 1
@@ -2024,7 +1815,25 @@ class HedefHesaplayici:
                         grup_adlar.append(p.ad)
                         gecerli_pids.append(p.id)
                 if len(grup_adlar) >= 2:
-                    ortak = self._birlikte_ortak_musait_tipler(gecerli_pids)
+                    ortak_gun_detaylari = self._birlikte_ortak_musait_gunler_detay(gecerli_pids)
+                    ortak = {tip: 0 for tip in GUN_TIPLERI}
+                    for _gun, tip in ortak_gun_detaylari:
+                        if tip in ortak:
+                            ortak[tip] += 1
+                    ortak_toplam = sum(ortak.values())
+                    # Ortak tip kapasitesi, ara-gün kuralı uygulandığında
+                    # gerçek gün üst sınırından daha yüksek görünebilir.
+                    # Gün bazlı DP ile bu üst sınırı raporda ayrıca göster.
+                    ortak_gunler = [gun for gun, _tip in ortak_gun_detaylari]
+                    ortak_ara_gun_ust_siniri = min(
+                        (
+                            self._max_assignable_with_ara_gun(
+                                ortak_gunler, personel_id=pid
+                            )
+                            for pid in gecerli_pids
+                        ),
+                        default=0,
+                    )
                     esdeger_aile_toplamlari = {}
                     for pid in gecerli_pids:
                         p = self.personeller.get(pid)
@@ -2037,6 +1846,31 @@ class HedefHesaplayici:
                     birlikte_bilgi.append({
                         'kisiler': grup_adlar,
                         'ortak_kapasite': ortak,
+                        'ortak_kapasite_toplam': ortak_toplam,
+                        'ortak_ara_gun_ust_siniri': ortak_ara_gun_ust_siniri,
+                        'hedef_minimumu': min(
+                            (
+                                sum(
+                                    int(self.personeller[pid].hedef_tipler.get(tip, 0) or 0)
+                                    for tip in GUN_TIPLERI
+                                )
+                                for pid in gecerli_pids
+                            ),
+                            default=0,
+                        ),
+                        'hedef_kapasiteyle_sinirlandi': False,
+                        'hedef_kapasiteyi_asiyor': (
+                            min(
+                                (
+                                    sum(
+                                        int(self.personeller[pid].hedef_tipler.get(tip, 0) or 0)
+                                        for tip in GUN_TIPLERI
+                                    )
+                                    for pid in gecerli_pids
+                                ),
+                                default=0,
+                            ) > ortak_ara_gun_ust_siniri
+                        ),
                         'esdeger_gorevler': ['AMELİYATHANE', 'MAVİ KOD', 'KVC'],
                         'esdeger_aile_toplamlari': esdeger_aile_toplamlari,
                     })
@@ -2102,13 +1936,16 @@ class HedefHesaplayici:
             'gorev_kisitlamalari': kisitlama_bilgi,
             'kisitli_kapasite': {str(k): v for k, v in kisitli_kapasite.items()},
             'adalet': {
-                'model_versiyonu': 2,
+                'model_versiyonu': 3,
                 'katsayi_olcegi': ADALET_KATSAYI_OLCEGI,
                 'cozucu_durumu': solver_status_name,
                 'oncelikli_gecis_durumu': projection_status_name,
                 'oncelikli_gecis_objective_degeri': projection_objective_degeri,
                 'oncelikli_gecis_suresi_saniye': projection_wall_time,
                 'projeksiyon_siniri_kullanildi': projection_siniri_kullanildi,
+                'adalet_bantlari': bant_durumu,
+                'birlikte_durumu': birlikte_durumu,
+                'birlikte_tam_gun': solver.Value(sum(birlikte_gunler)),
                 'exact_fallback_gecis_durumu': ilk_status_name,
                 'exact_fallback_objective_degeri': ilk_objective_degeri,
                 'exact_fallback_suresi_saniye': ilk_wall_time,

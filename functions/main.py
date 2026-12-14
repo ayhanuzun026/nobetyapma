@@ -467,6 +467,7 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             ara_gun=ara_gun, max_sure=max_sure,
             yil=yil, ay=ay, resmi_tatiller=resmi_tatiller, data=data,
             plan_kontrati=plan_kontrati.to_dict() if plan_kontrati else None,
+            saat_degerleri=saat_degerleri,
         )
         son_plan_kontrati, aktif_hedefler = _sonuc_plan_ve_hedefler(sonuc, hedefler)
 
@@ -1300,6 +1301,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             yil=yil, ay=ay, resmi_tatiller=resmi_tatiller, data=data,
             plan_kontrati=plan_solver_dict if plan_solver_dict else None,
             plan_yenileyici=_plan_yenileyici,
+            saat_degerleri=saat_degerleri,
         )
         son_plan_kontrati, aktif_hedefler = _sonuc_plan_ve_hedefler(sonuc, hedefler)
 

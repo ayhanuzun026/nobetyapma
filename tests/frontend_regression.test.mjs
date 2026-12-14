@@ -237,7 +237,7 @@ test('same-name staff remain distinct by ID and ambiguous legacy responses are r
 test('history confirmation replaces one month idempotently and rejects partial or stale schedules', async () => {
   const types = ['hici', 'prs', 'cum', 'cmt', 'pzr'];
   const context = vm.createContext({
-    GUN_TIPLERI: types, gorevler: [{ ad: 'Acil #1', baseName: 'Acil' }],
+    CANLI_TEST_MODU: false, GUN_TIPLERI: types, gorevler: [{ ad: 'Acil #1', baseName: 'Acil' }],
     personelListesi: [{ id: 1, yillikGecmis: { 2026: { 1: { cmt: 7 }, 2: { hici: 40 } } } }],
     hesaplananListe: { atanan: { 1: { 0: 1 }, 2: { 0: 1 } } },
     getYilAy: () => ({ yil: 2026, ay: 2 }), getGunSayisi: () => 2,
@@ -278,6 +278,78 @@ test('historical summary includes only earlier months of the selected year', () 
   } }, 2026, 3);
   assert.equal(summary.yillikGerceklesen.cmt, 4);
   assert.equal(summary.gecmisGorevler.Acil, 2);
+  assert.equal(summary.gecmisVeriDurumu, 'tam');
+  const person = { yillikGecmis: {
+    2025: { 1: { cmt: 100 } },
+    2026: { 1: { cmt: '2' }, 2: { gorevler: { Acil: 3 } }, 3: { cmt: 50 } }
+  } };
+  assert.equal(context.gecmisOzetOlustur(person, 2026, 3).gecmisVeriDurumu, 'kismi');
+  const declared = context.gecmisOzetOlustur({ ...person, gecmisVeriDurumu: 'yeni' }, 2026, 4);
+  assert.equal(declared.gecmisVeriDurumu, 'yeni');
+  assert.deepEqual([...declared.gecmisDonem.aylar], [1, 3]);
+  assert.deepEqual([...context.gecmisOzetOlustur(person, 2026, 1).gecmisDonem.aylar], []);
+  assert.equal(context.gecmisOzetOlustur({ yillikGecmis: { 2026: { 1: { gorevler: { Acil: 5 } } } } }, 2026, 2).gecmisVeriDurumu, 'bilinmiyor');
+  context.getYilAy = () => ({ yil: 2026, ay: 3 });
+  context.getSaatDeger = () => 13;
+  vm.runInContext(functionSource('yillikToplamHesapla'), context);
+  const displayed = context.yillikToplamHesapla(person);
+  assert.equal(displayed.saat, 26);
+  assert.equal(displayed.toplam, 2);
+  assert.equal(displayed.gorevler.Acil, 3);
+  assert.equal(displayed.aySayisi, 1);
+});
+
+test('joint duties require the entire group and respect exceptions and explicit families', () => {
+  const context = vm.createContext({
+    escapeHtml: String,
+    BIRLIKTE_ESDEGER_AILE_ADI: 'AMELIYATHANE_MAVI_KOD_KVC',
+    BIRLIKTE_ESDEGER_GOREVLER: new Set(['AMELIYATHANE', 'MAVI KOD', 'KVC']),
+    getYilAy: () => ({ yil: 2026, ay: 10 }), getGunSayisi: () => 5,
+    kurallar: [{ tur: 'birlikte', kisiler: [1, 2] }, { tur: 'birlikte', kisiler: [1, 2, 3] }],
+    personelListesi: [1, 2, 3].map(id => ({ id, ad: 'P' + id })),
+    birlikteIstisnalari: [{ personelId: '1', gun: 3 }],
+    window: { ortoolsIstatistikler: { birlikte_gruplar: [
+      { personel_ids: [3, 1, 2], hedef_gun_sayisi: 2, ust_sinir: 1,
+        ortak_musait_gun_sayisi: 3, aile_uygun_gun_sayisi: 1, sinir_nedeni: 'Görev aileleri' },
+      { personel_ids: [2, 1], hedef_gun_sayisi: 4 }
+    ] } }
+  });
+  for (const name of ['normalizeGorevAdi', 'turkceyiAsciiYap', 'canonicalizeBirlikteGorevAdi',
+    'birlikteAileAnahtari', 'birlikteGrupAnahtari', 'birlikteKuralUyeIds', 'grupGunBirlikteDetayi',
+    'hesaplaGercekBirlikteGunMap', 'birlikteOzetHtml']) {
+    vm.runInContext(functionSource(name), context);
+  }
+  const slots = [{ ad: 'Ameliyathane #1' }, { ad: 'Mavi Kod' }, { ad: 'KVC' },
+    { ad: 'Servis', gorevAilesi: 'Ortak' }, { ad: 'Acil', gorevAilesi: 'Ortak' },
+    { ad: 'KVC', gorevAilesi: 'Özel' }];
+  const result = context.hesaplaGercekBirlikteGunMap({
+    1: { 0: 1, 1: 2, 2: 3 },
+    2: { 0: 1, 1: 2 },
+    3: { 0: 1, 1: 2, 2: 3 },
+    4: { 0: 1, 1: 2, 5: 3 },
+    5: { 3: 1, 4: 2 }
+  }, slots);
+  assert.deepEqual([...result['1|2|3'].gunler], [1]);
+  assert.deepEqual([...result['1|2'].gunler], [1, 2, 4, 5]);
+  const report = context.birlikteOzetHtml(result);
+  assert.match(report, /5\/6 gün/);
+  assert.match(report, /Ortak müsait gün 3 .*Aynı görev ailesine uygun gün 1 .*Üst sınır 1 gün .*Görev aileleri/);
+});
+
+test('hour report uses custom hours including zero and counts Friday with weekends', () => {
+  const context = vm.createContext({
+    GUN_TIPLERI: ['hici', 'prs', 'cum', 'cmt', 'pzr'],
+    WD_TIPLERI: ['hici', 'prs'], WE_TIPLERI: ['cum', 'cmt', 'pzr'],
+    SAAT_DEGER: { hici: 8, prs: 8, cum: 16, cmt: 24, pzr: 16 },
+    document: { getElementById: id => ({ value: { 'saat-hici': '12', 'saat-prs': '0', 'saat-cum': '4' }[id] }) }
+  });
+  vm.runInContext(functionSource('getSaatDeger') + functionSource('dagilimOzetHtml'), context);
+  const rendered = context.dagilimOzetHtml({
+    1: { tipSayilari: { hici: 1, prs: 1, cum: 0, cmt: 0, pzr: 0 } },
+    2: { tipSayilari: { hici: 0, prs: 0, cum: 1, cmt: 0, pzr: 0 } }
+  });
+  assert.match(rendered, /Ay geneli[\s\S]*?<td>16<\/td><td>4–12<\/td>\s*<td>8<\/td><td>%50<\/td>/);
+  assert.match(rendered, /Hafta sonu [^<]+<\/th><td>0–1<\/td>\s*<td>4<\/td>/);
 });
 
 test('backend requests have abortable timeouts', () => {

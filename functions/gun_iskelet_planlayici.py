@@ -18,9 +18,9 @@ from solver_models import (
 )
 from utils import (
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
-    ESDEGER_TIP_GRUPLARI,
+    esdeger_tip_gruplari,
     GUN_TIPLERI,
-    SAAT_DEGERLERI,
+    normalize_saat_degerleri,
     birlikte_aile_anahtari,
     gorev_aile_anahtari,
     find_matching_id,
@@ -44,6 +44,7 @@ class GunIskeletPlanlayici:
         kisitlama_istisnalari: Optional[List[Dict]] = None,
         birlikte_istisnalari: Optional[List[Dict]] = None,
         aragun_istisnalari: Optional[List[Dict]] = None,
+        saat_degerleri: Optional[Dict[str, int]] = None,
     ):
         self.gun_sayisi = gun_sayisi
         self.gun_tipleri = gun_tipleri
@@ -54,6 +55,8 @@ class GunIskeletPlanlayici:
         self.kurallar = kurallar or []
         self.manuel_atamalar = manuel_atamalar or []
         self.ara_gun = ara_gun
+        self.saat = normalize_saat_degerleri(saat_degerleri)
+        self.esdeger_tipler = esdeger_tip_gruplari(self.saat)
         self.gorev_kisitlamalari = gorev_kisitlamalari or {}
         self.gorev_havuzlari = gorev_havuzlari or {}
         # Hazırlık iskeleti, hedef ve gerçek solver ile aynı onaylı
@@ -402,7 +405,7 @@ class GunIskeletPlanlayici:
             for kaynak_tip in GUN_TIPLERI:
                 if self.kalan_tipler[pid].get(kaynak_tip, 0) <= 0:
                     continue
-                if gun_tipi in ESDEGER_TIP_GRUPLARI.get(kaynak_tip, []):
+                if gun_tipi in self.esdeger_tipler[kaynak_tip]:
                     return kaynak_tip
 
         if allow_total_fallback and self.kalan_toplam.get(pid, 0) > 0:
@@ -478,6 +481,16 @@ class GunIskeletPlanlayici:
             # Esdeger gecis varsa kaynak tipin kotasini dus, yoksa gunun kendi tipi
             dusulen_tip = kaynak_tip if kaynak_tip and kaynak_tip != tip else tip
             if self.kalan_tipler[pid].get(dusulen_tip, 0) > 0:
+                if tip in self.esdeger_tipler[dusulen_tip]:
+                    self.esdeger_gecisler.append({
+                        "personel_id": pid,
+                        "personel_ad": self.personeller[pid].ad,
+                        "gun": gun,
+                        "kaynak_tip": dusulen_tip,
+                        "hedef_tip": tip,
+                        "kaynak_saat": self.saat[dusulen_tip],
+                        "hedef_saat": self.saat[tip],
+                    })
                 self.kalan_tipler[pid][dusulen_tip] -= 1
             elif self.kalan_tipler[pid].get(tip, 0) > 0:
                 self.kalan_tipler[pid][tip] -= 1
@@ -551,7 +564,6 @@ class GunIskeletPlanlayici:
                 tipler = self._tip_onceligi(pid)
                 secilen = None
                 secilen_kaynak_tip = None
-                secilen_hedef_tip = None
 
                 # 1. Asil tip: kalan kotasi olan tiplerden uygun gun ara
                 for tip in tipler:
@@ -561,7 +573,6 @@ class GunIskeletPlanlayici:
                     if adaylar:
                         secilen = adaylar[0]
                         secilen_kaynak_tip = tip
-                        secilen_hedef_tip = tip
                         break
 
                 # 2. Esdeger tip fallback: asil tip bulunamadiysa
@@ -570,13 +581,12 @@ class GunIskeletPlanlayici:
                     for tip in tipler:
                         if self.kalan_tipler[pid].get(tip, 0) <= 0:
                             continue
-                        esdegerler = ESDEGER_TIP_GRUPLARI.get(tip, [])
+                        esdegerler = self.esdeger_tipler[tip]
                         for esdeger_tip in esdegerler:
                             adaylar = self._adaya_gunler(pid, tip=esdeger_tip)
                             if adaylar:
                                 secilen = adaylar[0]
                                 secilen_kaynak_tip = tip
-                                secilen_hedef_tip = esdeger_tip
                                 break
                         if secilen is not None:
                             break
@@ -588,7 +598,6 @@ class GunIskeletPlanlayici:
                         if adaylar:
                             secilen = adaylar[0]
                             secilen_kaynak_tip = tip
-                            secilen_hedef_tip = tip
                             break
 
                 # 4. Son fallback: tip filtresi olmadan
@@ -599,19 +608,6 @@ class GunIskeletPlanlayici:
 
                 if secilen is None:
                     continue
-
-                # Esdeger gecis mi? Kaynak tip ile hedef tip farkli ise kaydet
-                if (secilen_kaynak_tip and secilen_hedef_tip
-                        and secilen_kaynak_tip != secilen_hedef_tip):
-                    self.esdeger_gecisler.append({
-                        "personel_id": pid,
-                        "personel_ad": self.personeller[pid].ad,
-                        "gun": secilen,
-                        "kaynak_tip": secilen_kaynak_tip,
-                        "hedef_tip": secilen_hedef_tip,
-                        "kaynak_saat": SAAT_DEGERLERI.get(secilen_kaynak_tip, 0),
-                        "hedef_saat": SAAT_DEGERLERI.get(secilen_hedef_tip, 0),
-                    })
 
                 if self._gune_ata(pid, secilen, kaynak_tip=secilen_kaynak_tip):
                     ilerleme = True

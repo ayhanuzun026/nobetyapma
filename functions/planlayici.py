@@ -26,7 +26,7 @@ from solver_models import (
     SolverKural,
     SolverPersonel,
 )
-from utils import GUN_TIPLERI, canonicalize_role_name, normalize_id
+from utils import GUN_TIPLERI, canonicalize_role_name, normalize_id, normalize_saat_degerleri
 
 
 def _safe_capacity_int(value, default=0):
@@ -219,6 +219,7 @@ def _hedef_hizli_on_kontrolu(
     personeller: List[SolverPersonel],
     gorevler: List[SolverGorev],
     manuel_atamalar: Optional[List[SolverAtama]] = None,
+    saat_degerleri: Optional[Dict[str, int]] = None,
 ) -> Optional[HedefSonuc]:
     """Hedef CP-SAT modelinden önce kesin, ucuz kapasite çelişkilerini bulur.
 
@@ -237,6 +238,26 @@ def _hedef_hizli_on_kontrolu(
 
     slot_sayisi = len(gorevler)
     gun_tipleri = gun_tipleri or {}
+    saatler = normalize_saat_degerleri(saat_degerleri)
+
+    def cuma_onerisi_ekle(tani, gunler):
+        if not gunler or saatler["cum"] != saatler["pzr"] or "pzr" not in gun_tipleri.values():
+            return
+        mesaj = (
+            f"Cuma ve Pazar nöbetleri {saatler['cum']} saat sürüyor. "
+            "Takas için personelin uygunluğu, hedefleri ve ara günleri yeniden kontrol edilmeli. "
+            "Otomatik takas yapılmadı."
+        )
+        tani["esdeger_gun_notu"] = {
+            "kaynak_tip": "cum",
+            "aday_tipler": ["pzr"],
+            "saat_esit": True,
+            "otomatik_uygulanabilir": False,
+            "gunler": gunler,
+            "mesaj": mesaj,
+        }
+        tani["oneriler"].append(mesaj)
+
     onayli_mazeretler = set()
     for atama in manuel_atamalar or []:
         if not getattr(atama, "mazeret_onayli", False):
@@ -286,21 +307,7 @@ def _hedef_hizli_on_kontrolu(
             ],
             "debug": {"gun_aciklari": gun_aciklari[:20], "kaynak": "hizli_on_kontrol"},
         }
-        cuma_aciklari = [a for a in gun_aciklari if a.get("gun_tipi") == "cum"]
-        if tip == "cum" or cuma_aciklari:
-            tani["esdeger_gun_notu"] = {
-                "kaynak_tip": "cum",
-                "aday_tipler": ["pzr"],
-                "saat_esit": True,
-                "otomatik_uygulanabilir": False,
-                "gunler": [a.get("gun") for a in cuma_aciklari],
-                "mesaj": (
-                    "Cuma günlerinde aday açığı var. Pazar da 16 saatlik eşdeğer "
-                    "sınıftadır; ancak kişi, hedef ve ara-gün uygunluğu yeniden "
-                    "doğrulanmadan otomatik Cuma→Pazar takası yapılmaz."
-                ),
-            }
-            tani["oneriler"].append(tani["esdeger_gun_notu"]["mesaj"])
+        cuma_onerisi_ekle(tani, [a["gun"] for a in gun_aciklari if a["gun_tipi"] == "cum"])
         stats = {
             "status": "INFEASIBLE",
             "solver_status": "PRECHECK_INFEASIBLE",
@@ -356,22 +363,8 @@ def _hedef_hizli_on_kontrolu(
             ],
             "debug": {"tip_aciklari": tip_aciklari, "kaynak": "hizli_on_kontrol"},
         }
-        # Cuma ve Pazar aynı 16 saatlik sınıftadır; ancak bu yalnızca
-        # kullanıcı onaylı bir öneridir. Takvimde Cuma'yı sessizce Pazar'a
-        # çevirmek, gerçek gün ve mazeret kaydını bozacağından otomatikleşmez.
         if ilk["gun_tipi"] == "cum":
-            tani["esdeger_gun_notu"] = {
-                "kaynak_tip": "cum",
-                "aday_tipler": ["pzr"],
-                "saat_esit": True,
-                "otomatik_uygulanabilir": False,
-                "mesaj": (
-                    "Cuma arzı yetersiz. Aynı 16 saat sınıfındaki Pazar günleri "
-                    "için kişi/hedef/ara-gün uygunluğu yeniden doğrulanarak "
-                    "kullanıcı onaylı bir öneri üretilebilir; otomatik takas yapılmadı."
-                ),
-            }
-            tani["oneriler"].append(tani["esdeger_gun_notu"]["mesaj"])
+            cuma_onerisi_ekle(tani, [g for g, tip in gun_tipleri.items() if tip == "cum"])
         stats = {
             "status": "INFEASIBLE",
             "solver_status": "PRECHECK_INFEASIBLE",
@@ -427,8 +420,7 @@ def plan_girdi_hash(data: Dict) -> str:
         'ara_gun': int(data.get('araGun', 2)),
         'max_ara_gun': int(data.get('maxAraGun') or 0),
         'kurum_profili': parse_kurum_profili(data.get('kurumProfili')),
-        'saatler': {tip: int((data.get('saatDegerleri') or {}).get(tip, deger))
-                   for tip, deger in {'hici': 8, 'prs': 8, 'cum': 16, 'cmt': 24, 'pzr': 16}.items()},
+        'saatler': normalize_saat_degerleri(data.get('saatDegerleri')),
         'kurallar': [asdict(k) for k in parse_kurallar(data, personeller)],
         'manuel': [asdict(m) for m in parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)],
         'havuzlar': parse_gorev_havuzlari(data, gorevler, personeller),
@@ -652,6 +644,10 @@ def _plan_hash_payload(
             for pid, hedef in sorted(hedefler_map.items(), key=lambda item: str(item[0]))
         },
     }
+    # Önceki önizlemelerin hash'i aynı kalır. Yeni kontratlarda CP-SAT
+    # başlangıç önerileri de planla beraber doğrulanır.
+    if "hedef_ipuclari" in gun_iskeleti:
+        payload["gun_iskeleti"]["hedef_ipuclari"] = gun_iskeleti["hedef_ipuclari"]
     ham = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(ham.encode("utf-8")).hexdigest()[:16]
 
@@ -1067,6 +1063,7 @@ def ortak_plan_uret(
         personeller=plan_personeller,
         gorevler=gorevler,
         manuel_atamalar=manuel_atamalar,
+        saat_degerleri=saat_degerleri,
     )
     if hizli_on_kontrol is not None:
         return {
@@ -1089,6 +1086,7 @@ def ortak_plan_uret(
         ara_gun=ara_gun,
         saat_degerleri=saat_degerleri,
         kilitli_hedefler=kilitli_hedefler,
+        gorev_kota_overrides=gorev_kota_overrides,
         gorev_havuzlari=gorev_havuzlari or {},
         kisitlama_istisnalari=kisitlama_istisnalari or [],
         birlikte_istisnalari=birlikte_istisnalari or [],
@@ -1128,7 +1126,23 @@ def ortak_plan_uret(
         kisitlama_istisnalari=kisitlama_istisnalari or [],
         birlikte_istisnalari=birlikte_istisnalari or [],
         aragun_istisnalari=aragun_istisnalari or [],
+        saat_degerleri=saat_degerleri,
     ).planla()
+
+    # Hedef çözümündeki gerçek günleri ve bilinen rolleri ayrı taşı.
+    # Mevcut iskeletin hard/soft uygulama ayarları bu ipuçlarına uygulanmaz.
+    ipuclari = {}
+    for hedef in hedef_sonuc.hedefler:
+        adalet = hedef.get("adalet") or {}
+        gunler = adalet.get("hedef_gunler")
+        if gunler is None:
+            continue
+        roller = adalet.get("hedef_rol_gunleri") or {}
+        ipuclari[str(normalize_id(hedef["id"]))] = {
+            str(gun): roller.get(str(gun), roller.get(gun, "")) for gun in gunler
+        }
+    if ipuclari:
+        gun_iskeleti["hedef_ipuclari"] = ipuclari
 
     plan_kontrati = plan_kontrati_olustur(
         hedef_sonuc=hedef_sonuc,

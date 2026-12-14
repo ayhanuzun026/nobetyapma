@@ -4,11 +4,15 @@
 
 Nöbet planlama değişikliklerini yayımladıktan sonra bu kontrolü yapın.
 
-1. Ayrı bir tarayıcı oturumunda yetkilendirilmiş gerçek hesapla giriş yapın.
+1. Ayrı bir tarayıcı oturumunda [canlı test modunu](https://nobetyap-29acf.web.app/?canliTest=1)
+   açın. Sayfanın üstünde "Canlı test modu" bandını gördükten sonra
+   yetkilendirilmiş gerçek hesapla giriş yapın.
    Kayıtlı bir geçmiş ayı sunucudan okuyun. Ayın ve çalışma alanının kayıt
    sürümlerini karşılaştırmak için saklayın. Bekleyen kayıt olmamalı.
-2. Deneme oturumunda otomatik kayıt, dönem kaydı ve geçmişe yazma yollarını
-   kapatın. Ayarları ve kuralları koruyun. Hedefleri yeniden hesaplayın,
+2. Test modu otomatik kaydı, dönem kaydını ve geçmişe yazmayı kapatır,
+   yerel taslakları yüklemez. Adreste `?canliTest=1` bulunduğunu ve
+   bandın görünür kaldığını doğrulayın. Ayarları ve kuralları koruyun.
+   Hedefleri yeniden hesaplayın, kapasiteyi kontrol edin,
    ardından arayüzden liste oluşturun.
 3. Hedef, kapasite ve çözüm çağrılarının durumlarını ayrı ayrı doğrulayın.
    Kişi hedefleri, görev kotaları, izinler, ara günler, birlikte ve ayrı
@@ -17,6 +21,16 @@ Nöbet planlama değişikliklerini yayımladıktan sonra bu kontrolü yapın.
 4. Ay ve çalışma alanı kayıtlarının sunucuda değişmediğini doğrulayın.
    Test oturumunu kapatın. Personel ve giriş bilgilerini depoya eklemeyin.
    Hata bulunduğunda kişisel veri içermeyen bir regresyon testi ekleyin.
+
+Bağımsız doğrulama için `python scripts/verify_schedule.py` komutuna
+`nobet_coz` isteğinin ve yanıtının gövdelerini `{"request": ..., "result": ...}`
+biçiminde UTF-8 JSON olarak standart girdiden iletin. HTTP başlıklarını ve
+giriş bilgilerini dahil etmeyin. Depo dışındaki anonim bir deneme dosyasını
+da `python scripts/verify_schedule.py C:\temp\nobet-dogrulama.json` ile
+okutabilirsiniz. Araç doluluğu, kural ihlallerini, nöbet ve saat dağılımını,
+geçmiş aylara göre değişimi ve her grup için ayrı bir üst sınırı hesaplar.
+Çıkış kodu 0 tam ve geçerli çizelgeyi, 1 eksik veya ihlal içeren sonucu,
+2 geçersiz girdiyi belirtir. Rapor farklılıklarını ayrıca inceleyin.
 
 Bu prosedur Faz 5 refaktor ve Faz 6A unsat-core teshisi sonrasi sistemi kontrol etmek
 icin kullanilir.

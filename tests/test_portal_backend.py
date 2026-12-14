@@ -92,6 +92,20 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(main.mazeret_bildir.__wrapped__(request).status_code, 401)
         self.db.collection.assert_not_called()
 
+    def test_canli_test_tani_belgesi_veya_alt_koleksiyon_yazmaz(self):
+        data = {"canliTest": True, "tanilama": {"istekId": "sentetik"}, "not": "x" * 400000}
+        for endpoint in ("nobet_hedef_hesapla", "nobet_kapasite", "nobet_coz", "nobet_dagit"):
+            result = {"basari": True, "tanilama": {"kayitId": "old"}}
+            firestore_logger.log_session(endpoint, data, result, 15)
+            self.assertEqual(result["tanilama"]["istekId"], "sentetik")
+            self.assertEqual(result["tanilama"]["serverSureMs"], 15)
+            self.assertNotIn("kayitId", result["tanilama"])
+            firestore_logger.log_session(endpoint, data, None, 17, hata=ValueError("test"))
+        firestore.client.assert_not_called()
+        self.db.collection.assert_not_called()
+        firestore_logger.log_session("nobet_coz", {"canliTest": False}, {"basari": True}, 1)
+        self.ref.set.assert_called_once()
+
     def test_teshis_ve_hata_ozetleri_maskelenir(self):
         ad = "Deneme Personeli"
         girdi = {"personeller": [{"ad": ad}]}

@@ -19,17 +19,6 @@ SAAT_DEGERLERI = {
     'hici': 8, 'prs': 8, 'cum': 16, 'cmt': 24, 'pzr': 16
 }
 
-# Saat bazli esdeger gun tipi gecis haritasi.
-# Ayni saat degerine sahip tipler birbirine gecebilir (soft fallback).
-# hici <-> prs (8s), cum <-> pzr (16s), cmt -> cum/pzr (24s son care)
-ESDEGER_TIP_GRUPLARI = {
-    'hici': ['prs'],
-    'prs':  ['hici'],
-    'cum':  ['pzr'],
-    'pzr':  ['cum'],
-    'cmt':  ['cum', 'pzr'],
-}
-
 BIRLIKTE_ESDEGER_GOREV_AILESI = frozenset({
     'AMELIYATHANE',
     'MAVI KOD',
@@ -41,6 +30,33 @@ BIRLIKTE_ESDEGER_GOREV_AILE_ADI = 'AMELIYATHANE_MAVI_KOD_KVC'
 # Thirteen hexadecimal digits stay within the exact 52-bit integer range.
 JS_MAX_SAFE_INTEGER = (1 << 53) - 1
 _ID_HASH_HEX_LENGTH = 13
+
+
+def normalize_saat_degerleri(values) -> Dict[str, int]:
+    """Arayüz gibi sıfır dahil tam saatleri kabul eder. Eksik tiplerde varsayılanı korur."""
+    saatler = SAAT_DEGERLERI.copy()
+    if not isinstance(values, dict):
+        return saatler
+    for tip in GUN_TIPLERI:
+        raw = values.get(tip)
+        if isinstance(raw, bool):
+            continue
+        try:
+            saat = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if saat.is_integer() and 0 <= saat <= JS_MAX_SAFE_INTEGER:
+            saatler[tip] = int(saat)
+    return saatler
+
+
+def esdeger_tip_gruplari(saatler: Dict[str, int]) -> Dict[str, List[str]]:
+    """Gün tipi tercihleri yalnız aynı süreli nöbetler arasında geçişe öncelik verir."""
+    return {
+        tip: [aday for aday in GUN_TIPLERI if aday != tip and saatler[aday] == saatler[tip]]
+        for tip in GUN_TIPLERI
+    }
+
 
 _TURKCE_ASCII_TRANSLATION = str.maketrans({
     'Ç': 'C', 'Ğ': 'G', 'İ': 'I', 'Ö': 'O', 'Ş': 'S', 'Ü': 'U',

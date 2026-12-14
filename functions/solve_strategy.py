@@ -115,6 +115,7 @@ def solve_with_diagnostics(
     aragun_istisnalari, manuel_atamalar, hedefler,
     ara_gun, max_sure, yil, ay, resmi_tatiller, data,
     ignore_manual_conflicts=False, plan_kontrati=None, plan_yenileyici=None,
+    saat_degerleri=None,
 ):
     """Mutlak sure butcesi icinde cozer, teshis eder ve gerekirse gevsetir.
 
@@ -309,6 +310,7 @@ def solve_with_diagnostics(
             plan_kontrati=aktif_plan_kontrati,
             kurum_profili=kurum_profili,
             max_ara_gun=max_ara_gun,
+            saat_degerleri=saat_degerleri,
         )
         aday = solver.coz()
         logger.info(

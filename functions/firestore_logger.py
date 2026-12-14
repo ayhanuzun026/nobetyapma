@@ -1,5 +1,5 @@
 """
-Debug oturum logger — her backend çağrısını Firestore'a kaydeder.
+Debug oturum logger — canlı test dışındaki çağrıları Firestore'a kaydeder.
 Hata olursa sadece uyarı yazar, orijinal isteği asla engellemez.
 """
 
@@ -197,6 +197,10 @@ def log_session(
     # Gerçek ``kayitId`` sadece Firestore set() başarısı sonrası eklenir.
     temel_trace = _tanilama_olustur(endpoint, girdi, cikti, sure_ms)
     _yanita_tanilama_ekle(cikti, temel_trace)
+    if isinstance(girdi, dict) and girdi.get("canliTest") is True:
+        # Başarılı ve hatalı denemelerde iz yalnız yanıtta kalsın. Büyük
+        # girdiler için alt koleksiyon yazımına da hiçbir zaman geçme.
+        return
     try:
         from firebase_admin import firestore as fs
         db = fs.client()
