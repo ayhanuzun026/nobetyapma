@@ -45,17 +45,18 @@
       <div id="uyari" role="alert" hidden></div>
 
       <form id="kart-kimlik" autocomplete="off" novalidate>
-        <h2 tabindex="-1">Kimliğinizi doğrulayın</h2>
-        <p>Kurumunuza kayıtlı cep telefonu numaranızı ve T.C. kimlik numaranızın son 6 hanesini girin.</p>
+        <h2 tabindex="-1">Giriş yapın</h2>
+        <p>Kullanıcı adınız kurumunuza kayıtlı cep telefonu numaranızdır.</p>
         <div class="alan">
-          <label for="inp-telefon">Cep telefonu</label>
+          <label for="inp-telefon">Kullanıcı adı <span>(cep telefonu)</span></label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#tel"/></svg>
-            <input id="inp-telefon" type="tel" autocomplete="tel" maxlength="24" placeholder="05XX XXX XX XX" required>
+            <input id="inp-telefon" type="tel" autocomplete="tel" maxlength="24" placeholder="05XX XXX XX XX" aria-describedby="telefon-ipucu" required>
           </div>
+          <p id="telefon-ipucu" class="ipucu">05XX, 5XX veya +90 5XX ile başlayabilirsiniz.</p>
         </div>
         <div class="alan">
-          <label for="inp-tc">T.C. kimlik numarası <span>(son 6 hane)</span></label>
+          <label for="inp-tc">Şifre <span>(T.C. kimlik numaranızın son 6 hanesi)</span></label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#kilit"/></svg>
             <input id="inp-tc" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" required>
@@ -147,7 +148,7 @@
   <dialog id="yardim-penceresi" aria-labelledby="yardim-baslik">
     <h2 id="yardim-baslik">Bildirim yardımı</h2>
     <h3>Giriş yapamıyorum</h3>
-    <p>Kayıtlı cep telefonunuzu ve T.C. kimlik numaranızın son 6 hanesini kontrol edin. Eşleşme sağlanmazsa çizelge sorumlusuna başvurun.</p>
+    <p>Kullanıcı adı olarak kayıtlı cep telefonunuzu başında 0 ile veya 0 olmadan yazın. +90 ile de başlayabilirsiniz. Şifre için T.C. kimlik numaranızın son 6 hanesini, varsa baştaki sıfırlarla birlikte girin. Sorun sürerse çizelge sorumlusuna başvurun.</p>
     <h3>Farklı aylar ve izin türleri</h3>
     <p>Bu ay ve sonraki iki ay için bildirim yapabilirsiniz. Her ay ve her bildirim türü için ayrı gönderim yapın. Günlük gönderim sınırı 3'tür.</p>
     <h3>Gönderdikten sonra</h3>

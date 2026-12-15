@@ -23,6 +23,9 @@ KULLANIM
     # İlk satır başlık değilse:
     python scripts/kadro_hazirla.py kadro.csv --basliksiz --ad 1 --telefon 2 --tc 3
 
+    # İkinci sayfada ilk üç satır başlıksa:
+    python scripts/kadro_hazirla.py kadro.xlsx --sayfa 2 --atla 3 --basliksiz --ad 2 --telefon 7 --tc 3
+
 TUZ, Cloud Functions ortamındaki KADRO_TUZ ile AYNI olmalıdır; değiştirilirse
 tüm kadro yeniden yüklenmelidir.
 """
@@ -53,8 +56,10 @@ def _hucre(metin):
     return "" if metin is None else str(metin).strip()
 
 
-def _satirlari_oku(yol, basliksiz):
+def _satirlari_oku(yol, basliksiz, sayfa=1, atla=0):
     """(basliklar, satirlar) döndürür. xlsx için openpyxl, aksi halde CSV."""
+    if sayfa < 1 or atla < 0:
+        sys.exit("Sayfa numarası en az 1, atlanacak satır sayısı en az 0 olmalıdır.")
     uzanti = os.path.splitext(yol)[1].lower()
     if uzanti in (".xlsx", ".xlsm"):
         try:
@@ -65,10 +70,16 @@ def _satirlari_oku(yol, basliksiz):
                 "(functions/venv içinden: functions\\venv\\Scripts\\python scripts\\kadro_hazirla.py ...)"
             )
         wb = load_workbook(yol, data_only=True, read_only=True)
-        ws = wb.worksheets[0]
-        satirlar = [[_hucre(c) for c in satir] for satir in ws.iter_rows(values_only=True)]
-        wb.close()
+        try:
+            if sayfa > len(wb.worksheets):
+                sys.exit("Seçilen Excel sayfası bulunamadı.")
+            ws = wb.worksheets[sayfa - 1]
+            satirlar = [[_hucre(c) for c in satir] for satir in ws.iter_rows(min_row=atla + 1, values_only=True)]
+        finally:
+            wb.close()
     else:
+        if sayfa != 1:
+            sys.exit("Sayfa seçimi yalnızca Excel dosyaları için kullanılabilir.")
         # Türkçe Excel'in kaydettiği CSV'ler çoğu zaman cp1254; utf-8 dene, düş.
         ham = open(yol, "rb").read()
         for kodlama in ("utf-8-sig", "cp1254", "latin-1"):
@@ -80,9 +91,9 @@ def _satirlari_oku(yol, basliksiz):
         else:
             sys.exit("Dosya kodlaması çözülemedi (utf-8 / cp1254 denendi).")
         # Ayırıcı: noktalı virgül mü virgül mü — başlık satırına göre karar ver
-        ilk = metin.split("\n", 1)[0]
+        ilk = next(iter(metin.splitlines()[atla:]), "")
         ayirici = ";" if ilk.count(";") > ilk.count(",") else ","
-        satirlar = [[_hucre(c) for c in row] for row in csv.reader(io.StringIO(metin), delimiter=ayirici)]
+        satirlar = [[_hucre(c) for c in row] for i, row in enumerate(csv.reader(io.StringIO(metin), delimiter=ayirici)) if i >= atla]
 
     satirlar = [s for s in satirlar if any(s)]
     if not satirlar:
@@ -155,6 +166,8 @@ def main():
     ap.add_argument("--sicil", default=None, help="Sicil/kurum kodu sütunu (önerilir — eşleştirme bununla yapılır)")
     ap.add_argument("--birim", default=None, help="Birim sütunu (opsiyonel)")
     ap.add_argument("--basliksiz", action="store_true", help="İlk satır başlık değil, doğrudan veri")
+    ap.add_argument("--sayfa", type=int, default=1, help="Excel sayfa sırası (1'den başlar)")
+    ap.add_argument("--atla", type=int, default=0, help="Başlık okunmadan önce atlanacak satır sayısı")
     ap.add_argument("--cikti", default=VARSAYILAN_CIKTI, help=f"Çıktı dosyası (varsayılan: {VARSAYILAN_CIKTI})")
     args = ap.parse_args()
 
@@ -170,7 +183,7 @@ def main():
     if not os.path.isfile(args.dosya):
         sys.exit(f"Dosya bulunamadı: {args.dosya}")
 
-    basliklar, satirlar = _satirlari_oku(args.dosya, args.basliksiz)
+    basliklar, satirlar = _satirlari_oku(args.dosya, args.basliksiz, args.sayfa, args.atla)
     if not satirlar:
         sys.exit("Veri satırı yok.")
     sutun_sayisi = max(len(s) for s in satirlar)
@@ -192,7 +205,7 @@ def main():
     gorulen_tel = {}
     gorulen_sicil = {}
     # Raporlama için sütun başlığı = 1. satır numarası
-    ilk_no = 1 if args.basliksiz else 2
+    ilk_no = args.atla + (1 if args.basliksiz else 2)
 
     for ofset, satir in enumerate(satirlar):
         no = ilk_no + ofset

@@ -1470,7 +1470,7 @@ def _portal_ayarlari_kontrol(req):
         )
 
 
-@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256)
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
 def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
     """
     Telefon + TC son 6 ile kimlik doğrular; kısa ömürlü bir token döndürür.
@@ -1533,7 +1533,7 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
     }, status=200)
 
 
-@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256)
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
 def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     """Doğrulanmış personelden mazeret/izin bildirimini kaydeder."""
     if req.method == 'OPTIONS':
@@ -1606,7 +1606,7 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     }, status=200)
 
 
-@https_fn.on_request(min_instances=0, max_instances=3, timeout_sec=120, memory=512)
+@https_fn.on_request(min_instances=0, max_instances=3, timeout_sec=120, memory=512, secrets=["KADRO_TUZ"])
 def kadro_yukle(req: https_fn.Request) -> https_fn.Response:
     """
     Yönetici kadro listesini yükler (yalnız hash'ler — ham TC/telefon gelmez).

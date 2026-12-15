@@ -51,7 +51,7 @@ p {margin-top:10px; font-size:.96rem; color:var(--soluk)}
 .alan {margin-top:20px}
 h2+p+.alan {margin-top:26px}
 label,legend {font-size:.92rem; font-weight:600; display:block}
-label[for="inp-tc"] span,small {color:var(--soluk); font-weight:400}
+#kart-kimlik label span,small {color:var(--soluk); font-weight:400}
 .girdi,textarea,select,fieldset label,.ikincil {border-radius:11px; border:1px solid var(--cizgi); background:var(--kagit)}
 .girdi,textarea {margin-top:7px; width:100%; padding:0 14px; box-shadow:0 2px 3px #14265005}
 .girdi {color:var(--soluk); gap:12px}

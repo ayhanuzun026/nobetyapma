@@ -86,6 +86,33 @@ class KadroSyncTest(unittest.TestCase):
             self.assertEqual(self.yukle([self.kisi], tamListe=True, meta=meta).status_code, 400)
         self.client.assert_not_called()
 
+    def test_ikinci_sayfada_basliklari_atlar_ve_giris_alanlarini_ozetler(self):
+        from openpyxl import Workbook
+        with TemporaryDirectory() as klasor:
+            kaynak = Path(klasor) / "ornek.xlsx"
+            cikti = Path(klasor) / "kadro.json"
+            wb = Workbook()
+            wb.active.append(["Başka sayfa"])
+            ws = wb.create_sheet()
+            for baslik in ("Liste", "Personel", "İletişim"):
+                ws.append([baslik])
+            ws.append([1, "Örnek Kişi", 12345001234, None, None, None, 5550000001])
+            wb.save(kaynak)
+            wb.close()
+            argv = ["kadro_hazirla", str(kaynak), "--sayfa", "2", "--atla", "3", "--basliksiz",
+                    "--ad", "2", "--telefon", "7", "--tc", "3", "--cikti", str(cikti)]
+            with patch.object(sys, "argv", argv), patch("builtins.print"):
+                kadro_hazirla.main()
+            veri = json.loads(cikti.read_text(encoding="utf-8"))
+            self.assertEqual(veri["meta"]["atlanan_sayisi"], 0)
+            self.assertEqual(veri["kayitlar"], [{
+                "ad": "Örnek Kişi", "sicil": "", "birim": "",
+                "telefonHash": kp.tel_hash(kp.telefon_normalize("05550000001")),
+                "tcSon6Hash": kp.tc_son6_hash("5550000001", "001234"),
+            }])
+            with self.assertRaises(SystemExit):
+                kadro_hazirla._satirlari_oku(str(kaynak), True, 3, 0)
+
     def test_hazirlamada_atlanan_satir_tam_listeyi_engeller(self):
         satirlar = [["Test", "5000000000", "123456"], ["Hatalı", "", "123456"]]
         with TemporaryDirectory() as klasor:

@@ -51,7 +51,7 @@ function uyari(mesaj = '', alan) {
   el('uyari').hidden = !mesaj;
   if (alan) {
     alan.setAttribute('aria-invalid', 'true');
-    alan.setAttribute('aria-describedby', 'uyari');
+    alan.setAttribute('aria-describedby', alan === telefon ? 'telefon-ipucu uyari' : 'uyari');
     alan.focus();
   }
   if (mesaj) el('uyari').scrollIntoView({block: 'nearest'});
@@ -80,13 +80,16 @@ function tcGoster(acik) {
   el('btn-goster').setAttribute('aria-label', acik ? 'Rakamları gizle' : 'Rakamları göster');
 }
 
+function alanHatasiniTemizle(alan) {
+  alan.removeAttribute('aria-invalid');
+  if (alan === telefon) alan.setAttribute('aria-describedby', 'telefon-ipucu');
+  else alan.removeAttribute('aria-describedby');
+}
+
 function kimligiTemizle() {
   telefon.value = tc.value = '';
   tcGoster(false);
-  for (const alan of [tc, telefon]) {
-    alan.removeAttribute('aria-invalid');
-    alan.removeAttribute('aria-describedby');
-  }
+  [tc, telefon].forEach(alanHatasiniTemizle);
 }
 
 function taslakVar(a) {
@@ -326,8 +329,7 @@ for (const alan of [telefon, tc]) {
   alan.oninput = () => {
     const yeni = alan === telefon ? telefonBicimle(alan.value) : alan.value.replace(/\D/g, '').slice(0, 6);
     if (alan.value !== yeni) alan.value = yeni;
-    alan.removeAttribute('aria-invalid');
-    alan.removeAttribute('aria-describedby');
+    alanHatasiniTemizle(alan);
     uyari();
   };
 }

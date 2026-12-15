@@ -68,6 +68,19 @@ async function gorunum(p, isim, genislik, secici = 'main') {
   }
 }
 
+portalTest('Üç telefon biçimi aynı numarayı gönderir ve şifrenin başındaki sıfırları korur', async t => {
+  const {p, istekler} = await sayfa(t);
+  const bicimler = ['0555 000 00 01', '5550000001', '+90 555 000 00 01'];
+  for (const tel of bicimler) {
+    await giris(p, tel);
+    assert.equal(await p.inputValue('#inp-tc'), '');
+    await p.click('#btn-cikis');
+    await p.waitForSelector('#kart-kimlik');
+  }
+  assert.deepEqual(istekler, bicimler.map(() =>
+    ['/kadro_dogrula', {telefon: '5550000001', tcSon6: '001234'}]));
+});
+
 portalTest('Personel formu dönem bağlantısını açar, farklı ayların taslaklarını ayırır ve sadece onaylanan günleri gönderir', async t => {
   const {p, istekler} = await sayfa(t, '/mazeret.html?donem=2028-02');
   for (const w of [1280, 320, 390]) await gorunum(p, 'giris', w);
