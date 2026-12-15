@@ -581,6 +581,20 @@
       color: #fca5a5;
     }
 
+    /* Yerel mazeret ve kapasite özeti */
+    .mazeret-risk { color:#1e293b; background:white; border:1px solid #d5e0eb; padding:14px; border-radius:12px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+    #portal-analiz .mazeret-risk { margin:12px 0; }
+    #hazirlik-analizi .mazeret-risk { margin-bottom:12px; }
+    .mazeret-risk summary { cursor:pointer; font-weight:650; }
+    .mazeret-risk p { margin:6px 0 0; }
+    .mazeret-risk .risk-ozet { display:flex; flex-wrap:wrap; gap:6px; margin:9px 0; }
+    .mazeret-risk .risk-ozet span { background:#e9f0fb; color:#1e40af; font-weight:600; padding:4px 8px; border-radius:6px; }
+    .mazeret-risk .risk-ozet .kritik { background:#ffe4e6; color:#9f1239; }
+    .mazeret-risk .risk-ozet .uyari { background:#fef3c7; color:#92400e; }
+    .mazeret-risk .heat-cell { flex-direction:column; width:45px; height:auto; padding:4px 0; font-size:11px; font-weight:400; }
+    .mazeret-risk .heat-cell b { font-size:14px; }
+    .mazeret-risk .aciklama { color:#475569; font-size:12px; }
+
     /* Birlikte Nöbet Bilgi Kutusu */
     .birlikte-bilgi-kutu {
       background: #dbeafe;
@@ -694,6 +708,34 @@
     .portal-paylas { background:#e4f4f6; padding:14px; border:1px solid #b4e1e6; border-radius:12px; }
     .portal-paylas > div, .portal-satir > strong { min-width:0; flex:1 1 270px; overflow-wrap:anywhere; }
     .portal-paylas strong { color:#115e69; }
+    #portal-defter, .portal-arsiv { padding:14px; border:1px solid #d5e0eb; border-radius:12px; background:white; }
+    .portal-arsiv summary { font-weight:650; cursor:pointer; padding:10px 0 4px; }
+    .portal-arsiv .portal-satir > div:first-child { flex:1 1 190px; min-width:0; }
+    .portal-arsiv .portal-eylem .btn { white-space:nowrap; }
+    #portal-arsiv-mesaj:not(:empty) { color:#065f46; margin:8px 0; }
+    #portal-duzelt { margin-top:10px; background:#f1f5f9; padding:12px; border-radius:9px; }
+    #portal-duzelt .portal-eylem { margin-top:10px; }
+    .portal-arsiv .portal-satir { border-top:1px solid #dbeafe; margin-top:10px; padding-top:10px; font-size:14px; overflow-wrap:anywhere; }
+    .portal-arsiv input { margin-top:10px; }
+    .portal-arsiv small { display:block; font-size:13px; color:#475569; }
+    .portal-arsiv .portal-not { white-space:pre-wrap; }
+    #portal-aktarim-uyari { margin:8px 0; white-space:pre-line; }
+    #portal-aktarim-uyari:empty { display:none; }
+    .portal-arsiv .portal-eylem { margin:0; }
+    #portal-defter h4 { font-size:16px; margin:0 auto 0 0; }
+    #portal-defter label { font-weight:600; color:#334155; font-size:13px; min-width:0; }
+    #portal-defter input { font-weight:400; margin-top:5px; max-width:100%; min-height:44px; }
+    #portal-defter input:disabled { background:#f4f7fb; }
+    .portal-zamanlar { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:12px 0; }
+    #portal-durum { padding:4px 10px; background:#fff1f2; color:#9f1239; font-size:13px; border-radius:12px; font-weight:700; }
+    #portal-durum[data-durum="Açık"] { color:#065f46; background:#dcfce7; }
+    #portal-durum[data-durum="Planlandı"] { color:#1e40af; background:#e8efff; }
+    #portal-donem-mesaj { margin-top:7px; color:#334155; font-size:13px; }
+    #portal-donem-mesaj[data-hata="true"] { color:#991b1b; }
+    @media (max-width:780px) {
+      .portal-zamanlar { grid-template-columns:minmax(0,1fr); }
+      #portal-defter .portal-eylem .btn { flex:1 1 auto; }
+    }
     .portal-paylas a { color:#115e69; background:white; }
     #portal-kopyala { color:white; background:#0e7484; }
     #portal-modal #portal-ara { flex:1 1 250px; }
@@ -728,6 +770,7 @@
       .portal-kart { grid-template-columns:minmax(0,1fr); gap:12px; }
       .portal-karar { padding:12px 0 0; border:0; border-top:1px solid #e2e8f0; }
       .portal-eylem .btn, .portal-paylas .btn { flex:1; }
+      .portal-arsiv .portal-eylem { flex-basis:100%; }
     }
 
     /* Helpers */
@@ -1312,7 +1355,7 @@
             <i class="fas fa-file-excel"></i> Mazeret Excel Yükle
           </button>
           <button class="btn btn-sm" style="background:#0891b2; color:#fff;" onclick="mazeretPortalAc()"
-            title="Personelin kendi girdiği mazeret/izin bildirimlerini incele ve çizelgeye işle">
+            title="Mazeret defterinin ayını ve tarihlerini belirle, personel bildirimlerini incele ve çizelgeye işle">
             <i class="fas fa-bell"></i> Portal Bildirimleri
           </button>
           <button class="btn btn-sm" style="background:#475569; color:#fff;" onclick="document.getElementById('kadro-dosya').click()"
@@ -1331,6 +1374,8 @@
           <input type="file" id="kadro-dosya" hidden accept=".json,application/json" onchange="kadroDosyaYukle(this)">
         </div>
       </div>
+      <div id="portal-aktarim-uyari" class="portal-dikkat" role="status"></div>
+      <div id="portal-analiz" hidden></div>
       <div class="help mb-3" style="background:#f0fdf4; padding:10px; border-radius:8px; border:1px solid #bbf7d0;">
         <strong>📋 Excel Formatı:</strong> 1. sütun Ad Soyad, 2-32. sütunlar günler (1-31)<br>
         <strong>Değerler:</strong> MZ=Mazeret, Yİ=Yıllık İzin, Nİ=Nöbet İzni, 08:00-08:00=Nöbet<br>
@@ -2016,6 +2061,7 @@
         }
       });
       auth.onAuthStateChanged(user => {
+        portalIzlemeyiDurdur();
         portalKapat();
         if (user) {
           document.getElementById('login-screen').style.display = 'none';
@@ -2158,6 +2204,7 @@
       if (s === 2) gorevleriGuncelle();
       if (s === 3) { personelTablosuGuncelle(); ozetTablosuGuncelle(); }
       if (s === 4) { selectleriGuncelle(); mazeretGridOlustur(); }
+      if (s === 4 || s === 5) portalEsitle();
       if (s === 5) { hedefTablosuGuncelle(); ozelGorevSectionGuncelle(); }
       // Step 6: Sadece önizleme tablosunu güncelle, listeyi otomatik oluşturma
       if (s === 6) {
@@ -5070,6 +5117,7 @@
       mazeretGridOlustur();
       mazeretDegisti = true;
       hedefleriBayatIsaretle('Mazeret veya izin değişti.');
+      portalEsitle();
       kaydetDebounced();
       _logFrontendEvent('mazeret_degisim', { tur, sayac: selectedCells.length });
     }
@@ -5086,17 +5134,17 @@
       mazeretGridOlustur();
       mazeretDegisti = true;
       hedefleriBayatIsaretle('Tüm mazeret ve izinler temizlendi.');
+      portalEsitle();
       kaydetDebounced();
     }
 
     // ============================================
     // MAZERET PORTALI (personel self-servis) — yönetici tarafı
     // ============================================
-    // Personel public/mazeret.html üzerinden telefon + TC son 6 ile giriş yapıp
-    // mazeret bildirir. Bildirimler mazeret_bildirimleri koleksiyonuna "bekliyor"
-    // durumunda düşer; burada yönetici görüp çizelgeye işler.
+    // Mazeretler otomatik kabul edilir. Yıllık izin için yönetici kararı gerekir.
 
     const PORTAL_DOSYA = 'mazeret.html';
+    const BACKEND_URL_MAZERET = 'https://us-central1-nobetyap-29acf.cloudfunctions.net/mazeret_bildir';
     const BACKEND_URL_KADRO_YUKLE = 'https://us-central1-nobetyap-29acf.cloudfunctions.net/kadro_yukle';
 
     // Python tarafındaki normal_ad() ile aynı katlama kuralları
@@ -5211,18 +5259,166 @@
       egitimler: 'Eğitim', raporlar: 'Rapor', sabitler: 'Sabit nöbet'
     };
 
-    function portalBaglantisi(yil, ay, simdi = new Date()) {
-      // Sunucunun Türkiye saatine göre bu ay ve sonraki iki ay kuralı.
-      const parcalar = new Intl.DateTimeFormat('en', {
-        timeZone: 'Europe/Istanbul', year: 'numeric', month: 'numeric'
-      }).formatToParts(simdi);
-      const deger = tip => Number(parcalar.find(p => p.type === tip).value);
-      const fark = (yil - deger('year')) * 12 + ay - deger('month');
-      const acik = gecerliDonem({ yil, ay }) && fark >= 0 && fark <= 2;
+    function portalBaglantisi(yil, ay) {
       const adres = new URL('/' + PORTAL_DOSYA, window.location.origin === 'null'
         ? 'https://nobetyap-29acf.web.app' : window.location.origin);
-      if (acik) adres.searchParams.set('donem', yil + '-' + String(ay).padStart(2, '0'));
-      return { acik, adres: adres.href };
+      if (gecerliDonem({ yil, ay })) adres.searchParams.set('donem', yil + '-' + String(ay).padStart(2, '0'));
+      return { adres: adres.href };
+    }
+
+    // datetime-local tarayıcının saat dilimine göre dönüştürülmemeli.
+    function portalTarihMetni(ms) {
+      return Number.isFinite(ms) ? new Date(ms + 3 * 3600000).toISOString().slice(0, 16) : '';
+    }
+
+    function portalTarihOku(metin) {
+      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(metin)) return NaN;
+      const ms = Date.parse(metin + ':00+03:00');
+      return portalTarihMetni(ms) === metin ? ms : NaN;
+    }
+
+    function portalDefterDurumu(kayit, simdi = Date.now()) {
+      if (!kayit) return 'Kapalı';
+      const ac = kayit.baslangic?.toMillis?.(), kapat = kayit.bitis?.toMillis?.();
+      if (!(ac < kapat)) return 'Geçersiz';
+      return simdi < ac ? 'Planlandı' : simdi < kapat ? 'Açık' : 'Kapalı';
+    }
+
+    function portalAyarImzasi(kayit) {
+      const zaman = x => [x?.seconds, x?.nanoseconds, x?.toMillis?.()];
+      return kayit ? JSON.stringify([kayit.yil, kayit.ay, zaman(kayit.baslangic),
+        zaman(kayit.bitis), zaman(kayit.guncelleme), kayit.guncelleyen]) : null;
+    }
+
+    function portalDefterKur(modal, yil, ay) {
+      const alan = id => modal.querySelector('#portal-' + id);
+      const donem = alan('donem'), bas = alan('baslangic'), bit = alan('bitis');
+      const kaydet = alan('donem-kaydet'), kapat = alan('donem-kapat'), yenile = alan('donem-yenile');
+      const uid = auth?.currentUser?.uid;
+      const yetkiliOturum = () => _portalPencere === modal && db && uid && !auth.currentUser?.isAnonymous
+        && auth.currentUser?.uid === uid;
+      let secili = '', kayit, sira = 0, yaziliyor = false, yukleniyor = false;
+      const degisti = () => kayit !== undefined && (bas.value !== portalTarihMetni(kayit?.baslangic?.toMillis())
+        || bit.value !== portalTarihMetni(kayit?.bitis?.toMillis()));
+      modal.defterdenCikilabilir = () => !yaziliyor &&
+        (!degisti() || confirm('Mazeret defterinde kaydedilmemiş değişiklikler var. Değişikliklerden vazgeçilsin mi?'));
+      function mesaj(metin, hata = false) {
+        alan('donem-mesaj').textContent = metin;
+        alan('donem-mesaj').dataset.hata = String(hata);
+      }
+      function guncelle() {
+        const kilit = yaziliyor || yukleniyor || kayit === undefined || CANLI_TEST_MODU || !yetkiliOturum();
+        bas.disabled = bit.disabled = kilit;
+        donem.disabled = yaziliyor;
+        yenile.disabled = yaziliyor || yukleniyor || !secili || !yetkiliOturum();
+        kaydet.disabled = kilit || !degisti();
+        kapat.disabled = kilit || !kayit;
+        const durum = yukleniyor ? 'Yükleniyor…' : kayit === undefined ? 'Durum bilinmiyor' : portalDefterDurumu(kayit);
+        if (alan('durum').textContent !== durum) {
+          alan('durum').textContent = durum;
+          alan('durum').dataset.durum = durum;
+        }
+      }
+      function yenilendi() {
+        bas.value = portalTarihMetni(kayit?.baslangic?.toMillis?.());
+        bit.value = portalTarihMetni(kayit?.bitis?.toMillis?.());
+      }
+      async function yukle(basari = '') {
+        const istek = ++sira;
+        const [y, a] = donem.value.split('-').map(Number);
+        const gecerli = /^\d{4}-\d{2}$/.test(donem.value) && gecerliDonem({ yil:y, ay:a });
+        secili = gecerli ? donem.value : '';
+        kayit = undefined;
+        yenilendi();
+        alan('pano').hidden = true;
+        alan('paylas').hidden = !gecerli;
+        if (gecerli) {
+          alan('ac').href = portalBaglantisi(y, a).adres;
+          alan('baglanti-ayi').textContent = AY_ISIMLERI[a] + ' ' + y + ' · Personel bağlantısı';
+        }
+        yukleniyor = !!(gecerli && yetkiliOturum());
+        guncelle();
+        if (!gecerli) return mesaj('Geçerli bir defter ayı seçin.', true);
+        if (!yukleniyor) return mesaj('Dönem ayarları için yönetici hesabıyla giriş yapın.');
+        mesaj('');
+        try {
+          const snap = await db.collection('mazeret_donemleri').doc(secili).get({ source:'server' });
+          if (istek !== sira || !yetkiliOturum()) return;
+          const veri = snap.exists ? snap.data() : null;
+          if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ||
+              (veri && (veri.yil !== y || veri.ay !== a || portalDefterDurumu(veri) === 'Geçersiz'))) {
+            throw new Error('Dönem doğrulanamadı.');
+          }
+          kayit = veri;
+          yenilendi();
+          mesaj(basari || (veri ? '' : 'Bu ay için tarih ayarlanmadı. Bildirim alımı kapalı.'));
+        } catch (e) {
+          if (istek === sira) mesaj(e.code === 'permission-denied' ? 'Yönetici yetkisi gerekiyor.'
+            : 'Ayarlar doğrulanamadı. Bağlantıyı kontrol edip ayarları yenileyin.', true);
+        } finally {
+          if (istek === sira) {
+            yukleniyor = false;
+            guncelle();
+          }
+        }
+      }
+      async function yaz(sil) {
+        if (yaziliyor || yukleniyor || !yetkiliOturum() || kayit === undefined || CANLI_TEST_MODU ||
+            _portalKararSuruyor || donem.value !== secili || (sil ? !kayit : !degisti())) return;
+        const [yil, ay] = secili.split('-').map(Number);
+        const baslangic = portalTarihOku(bas.value), bitis = portalTarihOku(bit.value);
+        if (!sil && !(baslangic < bitis)) return mesaj('Geçerli tarihleri girin. Kapanış, açılıştan sonra olmalı.', true);
+        if (sil && !confirm(AY_ISIMLERI[ay] + ' ' + yil +
+          ' defterinin tarih ayarları silinecek ve yeni bildirim alınmayacak. Mevcut bildirimler korunur. Defteri kapatmak istiyor musunuz?')) return;
+        yaziliyor = true;
+        guncelle();
+        mesaj('Kaydediliyor…');
+        const ref = db.collection('mazeret_donemleri').doc(secili);
+        try {
+          await db.runTransaction(async tx => {
+            const snap = await tx.get(ref);
+            if (!yetkiliOturum() || donem.value !== secili || portalAyarImzasi(snap.data()) !== portalAyarImzasi(kayit)) {
+              throw new Error('DEGISTI');
+            }
+            if (sil) tx.delete(ref);
+            else tx.set(ref, {
+              yil, ay, baslangic: firebase.firestore.Timestamp.fromMillis(baslangic),
+              bitis: firebase.firestore.Timestamp.fromMillis(bitis),
+              guncelleme: firebase.firestore.FieldValue.serverTimestamp(), guncelleyen: uid
+            });
+          });
+          if (yetkiliOturum()) await yukle(sil ? 'Defter kapatıldı.' : 'Tarihler kaydedildi.');
+        } catch (e) {
+          mesaj(e.message === 'DEGISTI' ? 'Ayarlar başka bir oturumda değişti. Ayarları yenileyin.'
+            : 'Kaydedilemedi. Bağlantınızı ve yönetici yetkinizi kontrol edin.', true);
+        } finally {
+          yaziliyor = false;
+          guncelle();
+        }
+      }
+      bas.oninput = bit.oninput = () => {
+        mesaj(degisti() ? 'Değişiklikler kaydedilmedi. Durum, kayıtlı tarihlere göre gösterilir.' : '');
+        guncelle();
+      };
+      donem.onchange = () => {
+        if (!modal.defterdenCikilabilir()) { donem.value = secili; return; }
+        return yukle();
+      };
+      yenile.onclick = () => { if (modal.defterdenCikilabilir()) return yukle(); };
+      kaydet.onclick = () => yaz(false);
+      kapat.onclick = () => yaz(true);
+      donem.value = yil + '-' + String(ay).padStart(2, '0');
+      const saat = setInterval(guncelle, 1000);
+      const sayfadanAyrilma = e => {
+        if (degisti() || yaziliyor) { e.preventDefault(); e.returnValue = ''; }
+      };
+      window.addEventListener('beforeunload', sayfadanAyrilma);
+      modal.defteriDurdur = () => {
+        sira++;
+        clearInterval(saat);
+        window.removeEventListener('beforeunload', sayfadanAyrilma);
+      };
+      return yukle();
     }
 
     function portalDonemiGuncel(yil, ay, uid) {
@@ -5231,9 +5427,290 @@
         && secili.yil === yil && secili.ay === ay && aktifDonem?.yil === yil && aktifDonem?.ay === ay;
     }
 
+    // Ay belgesinde sadece çizelgeye eklediğimiz günlerin kaynağını sakla.
+    // Kişinin telefonu, kadro anahtarı ve yöneticiye notu buraya taşınmaz.
+    let portalIzleri = [];
+    let portalIzleme = null;
+
+    function portalEtkinMazeret(b) {
+      const onay = b.durum === 'onaylandi' ? b : b.oncekiOnay;
+      return onay?.tur === 'mazeret' ? onay : null;
+    }
+
+    function portalAktarimPlani(bildirimler, hareketler, izler) {
+      const sorunlar = new Set(), yeniIzler = [];
+      const yeniGunler = new Map(personelListesi.map(p => [p, new Set((p.mazeretler || []).map(Number))]));
+      const etkin = new Map();
+      const anahtar = (pid, ref) => JSON.stringify([String(pid), ref]);
+      for (const b of bildirimler) {
+        const k = portalEtkinMazeret(b);
+        if (!k) continue;
+        const { personel:p } = portalPersonelBul(b);
+        if (!p) {
+          sorunlar.add(`${b.ad} · ${k.referans} için tek bir personel eşleşmedi. Adı ve sicili kontrol edin.`);
+          continue;
+        }
+        etkin.set(anahtar(p.id, k.referans), {p, k, gunler:portalGunleri({...b, gunler:k.gunler})});
+      }
+
+      // Süresi dolan bir Firestore belgesi çizelgeyi değiştirmemeli.
+      // Bir işareti kaldırmak için açık bir silme, düzeltme veya izin kararı gerekir.
+      const kaldirilan = new Set();
+      for (const h of hareketler) {
+        if (h.onceki?.tur !== 'mazeret' || h.onceki.durum !== 'onaylandi' ||
+            !(h.eylem === 'sil' || h.sonraki?.durum === 'onaylandi')) continue;
+        const p = portalPersonelBul(h).personel;
+        if (p) kaldirilan.add(anahtar(p.id, h.onceki.referans));
+      }
+      for (const b of bildirimler) {
+        if (b.durum !== 'onaylandi' || b.oncekiOnay?.tur !== 'mazeret') continue;
+        const p = portalPersonelBul(b).personel;
+        if (p) kaldirilan.add(anahtar(p.id, b.oncekiOnay.referans));
+      }
+      for (const iz of izler) {
+        const key = anahtar(iz.pid, iz.ref);
+        if (etkin.has(key)) continue;
+        const p = personelListesi.find(p => p.id === iz.pid);
+        if (!p || !kaldirilan.has(key)) {
+          yeniIzler.push(iz);
+          continue;
+        }
+        for (const gun of iz.gunler) yeniGunler.get(p).delete(gun);
+      }
+      for (const {p,k,gunler} of etkin.values()) {
+        const onceki = izler.find(iz => iz.pid === p.id && iz.ref === k.referans);
+        const gunSet = yeniGunler.get(p);
+        const kaynak = [];
+        for (const gun of gunler) {
+          const diger = Object.keys(PORTAL_ISARETLER).find(alan => alan !== 'mazeretler' &&
+            p[alan]?.some?.(d => Number(d) === gun));
+          const sabit = manuelAtamalar.some(a => String(a.personelId) === String(p.id) && Number(a.gun) === gun);
+          if (diger || sabit) {
+            sorunlar.add(`${p.ad} · ${gun}. gün · ${diger ? PORTAL_ISARETLER[diger] : 'Manuel atama'} korunuyor. Mazereti kontrol edin.`);
+            continue;
+          }
+          // Önceden elle eklenmiş aynı MZ'yi sahiplenme. Elle kaldırılmış
+          // bir işareti de bildirim değişmeden yeniden ekleme.
+          if (onceki?.gunler.includes(gun)) {
+            kaynak.push(gun);
+            if (!gunSet.has(gun)) sorunlar.add(`${p.ad} · ${gun}. gün çizelgeden kaldırılmış. Portal kaydını kontrol edin.`);
+          } else if (k.otomatik && !gunSet.has(gun)) {
+            gunSet.add(gun);
+            kaynak.push(gun);
+          } else if (!k.otomatik && !onceki && gunSet.has(gun)) {
+            kaynak.push(gun);
+          }
+        }
+        if (kaynak.length || onceki) yeniIzler.push({pid:p.id, ref:k.referans, gunler:kaynak});
+      }
+      const degisen = [];
+      for (const [p, gunler] of yeniGunler) {
+        const eski = new Set((p.mazeretler || []).map(Number));
+        if (eski.size !== gunler.size || [...eski].some(g => !gunler.has(g))) {
+          degisen.push({p, gunler:[...gunler].sort((a,b) => a-b)});
+        }
+      }
+      yeniIzler.sort((a,b) => anahtar(a.pid,a.ref).localeCompare(anahtar(b.pid,b.ref)));
+      return {degisen, sorunlar:[...sorunlar], izler:yeniIzler};
+    }
+
+    function portalIzlemeyiDurdur() {
+      const eski = portalIzleme;
+      portalIzleme = null;
+      portalIzleri = [];
+      if (eski) {
+        eski.durdur.forEach(fn => fn());
+        clearTimeout(eski.kapanis);
+        clearTimeout(eski.bekle);
+      }
+      document.getElementById('portal-aktarim-uyari').textContent = '';
+      document.getElementById('portal-analiz').hidden = true;
+      document.getElementById('portal-analiz').textContent = '';
+      mazeretKiyas = null;
+    }
+
+    function portalEsitle(izleme = portalIzleme) {
+      if (!izleme || izleme !== portalIzleme || CANLI_TEST_MODU || !izleme.kayitlar || !izleme.hareketler) return;
+      const {yil, ay, uid} = izleme;
+      if (!portalDonemiGuncel(yil, ay, uid) || izleme.hata) return;
+      clearTimeout(izleme.bekle);
+      if (donemOnayiSuruyor || _portalKararSuruyor || hedefHesaplamaAktif) {
+        izleme.bekle = setTimeout(() => portalEsitle(izleme), 500);
+        return;
+      }
+      const plan = portalAktarimPlani(izleme.kayitlar, izleme.hareketler, portalIzleri);
+      const uyarilar = plan.sorunlar;
+      // Firestore nesne alanlarının sırasını değiştirebilir. Salt sıralamadan
+      // kaynaklanan bir fark dönem revizyonunu artırmasın.
+      const izImzasi = izler => JSON.stringify(izler.map(i => [i.pid,i.ref,i.gunler]));
+      const degisti = plan.degisen.length || izImzasi(portalIzleri) !== izImzasi(plan.izler);
+      const key = getStorageKey(uid, yil, ay);
+      if (degisti && (!_donemBulutRevizyonlari.has(key) || _donemKayitHatalari.has(key))) {
+        uyarilar.unshift('Portal değişiklikleri bekliyor. Bulut kaydını kontrol edip dönemi yenileyin.');
+      } else if (degisti) {
+        portalIzleri = plan.izler;
+        for (const satir of plan.degisen) satir.p.mazeretler = satir.gunler;
+        if (plan.degisen.length) {
+          mazeretDegisti = true;
+          hedefleriBayatIsaretle('Personelin mazeretleri değişti.');
+          if (currentStep === 4) mazeretGridOlustur();
+          if (currentStep === 5) hedefTablosuGuncelle();
+        }
+        kaydet();
+      }
+      izleme.uyari = uyarilar.join('\n');
+      document.getElementById('portal-aktarim-uyari').textContent = izleme.uyari;
+      portalArsivCiz();
+      portalHazirlikGuncelle(izleme.gecmis, izleme.kapandi);
+    }
+
+    function portalIzlemeyiBaslat() {
+      if (!isCloudSyncEligible() || CANLI_TEST_MODU || !veriYuklendi || !aktifDonem) return;
+      const {yil, ay} = aktifDonem, uid = auth.currentUser.uid;
+      const ayRef = db.collection('mazeret_donemleri').doc(yil + '-' + String(ay).padStart(2, '0'));
+      if (!ayRef.onSnapshot) return;
+      const izleme = portalIzleme = {yil, ay, uid, durdur:[], gecmis:[], kapandi:false};
+      const guncel = () => portalIzleme === izleme && auth?.currentUser?.uid === uid;
+      const hata = err => {
+        if (!guncel()) return;
+        izleme.hata = err.code === 'permission-denied' ? 'Yönetici yetkisi gerekiyor.'
+          : 'Portal kayıtları doğrulanamadı. Bağlantıyı kontrol edip dönemi yenileyin.';
+        if (err.code !== 'permission-denied') document.getElementById('portal-aktarim-uyari').textContent = izleme.hata;
+        portalArsivCiz();
+      };
+      function dinle(ref, guncelle) {
+        izleme.durdur.push(ref.onSnapshot({includeMetadataChanges:true}, snap => {
+          if (!guncel() || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+          guncelle(snap);
+        }, hata));
+      }
+      function kapanisiDenetle(bitis) {
+        if (!guncel()) return;
+        clearTimeout(izleme.kapanis);
+        const kalan = bitis - Date.now();
+        izleme.kapandi = Number.isFinite(bitis) ? kalan <= 0 : !!izleme.basladi;
+        if (kalan > 0) izleme.kapanis = setTimeout(() => kapanisiDenetle(bitis), Math.min(2147483647, kalan + 1));
+        portalEsitle(izleme);
+      }
+      dinle(ayRef, snap => {
+        kapanisiDenetle(snap.data()?.bitis?.toMillis?.());
+        if (izleme.basladi) return;
+        izleme.basladi = true;
+        for (const [koleksiyon, alan] of [['mazeret_bildirimleri','kayitlar'], ['mazeret_hareketleri','hareketler']]) {
+          dinle(db.collection(koleksiyon).where('yil','==',yil).where('ay','==',ay), s => {
+            izleme[alan] = s.docs.map(d => ({...d.data(), id:d.id}));
+            portalEsitle(izleme);
+          });
+        }
+        // Yalnız aynı yöneticinin daha önce kaydettiği dönemlerle kıyasla.
+        void Promise.all([1,2,3].map(async fark => {
+          const onceki = new Date(yil, ay - 1 - fark, 1);
+          const y = onceki.getFullYear(), a = onceki.getMonth() + 1;
+          const belge = await getFirestoreDocRef(uid, y, a).get({source:'server'}).catch(() => null);
+          const veri = belge?.data();
+          if (!veri?.personelListesi?.length || !donemVerisiEslesiyor(veri,y,a)) return null;
+          return {yil:y, ay:a, personelListesi:veri.personelListesi};
+        })).then(aylar => {
+          if (!guncel()) return;
+          izleme.gecmis = aylar.filter(Boolean);
+          portalEsitle(izleme);
+        });
+      });
+    }
+
+    function portalArsivCiz() {
+      const modal = _portalPencere, takip = portalIzleme;
+      if (!modal || !takip || modal.donem !== [takip.uid, takip.yil, takip.ay].join('/')) return;
+      const alan = id => modal.querySelector('#portal-' + id);
+      alan('sorunlar').textContent = takip.hata || takip.uyari || '';
+      alan('sorunlar').hidden = !alan('sorunlar').textContent;
+      const ara = portalAdNormalize(alan('arsiv-ara').value);
+      const kayitlar = (takip.kayitlar || []).filter(b => portalEtkinMazeret(b))
+        .sort((a,b) => String(a.ad || '').localeCompare(String(b.ad || ''),'tr'));
+      const eslesir = b => !ara || portalAdNormalize([b.ad, b.sicil, b.referans, b.onceki?.referans,
+        b.sonraki?.referans, b.oncekiOnay?.referans].join(' ')).includes(ara);
+      alan('aktif-baslik').textContent = `Kabul edilen mazeretler (${kayitlar.length})`;
+      const acik = kayitlar.filter(eslesir);
+      alan('aktif').innerHTML = acik.map((b,i) => {
+        const k = portalEtkinMazeret(b);
+        const duzenlenir = !CANLI_TEST_MODU && !takip.hata && b.tur === 'mazeret' && b.durum === 'onaylandi';
+        return `<div class="portal-satir">
+          <div><strong>${escapeHtml(b.ad)} · ${escapeHtml(k.gunler.join(', '))} ${AY_ISIMLERI[b.ay]}</strong>
+          <small>${escapeHtml(k.referans)} · ${k.otomatik ? 'Otomatik kabul' : 'Onaylandı'}</small>
+          ${duzenlenir && b.not ? `<small class="portal-not">${escapeHtml(b.not)}</small>` : ''}
+          ${b.durum !== 'onaylandi' ? '<small>Önceki onay geçerli. Yıllık izin talebini inceleyin.</small>' : ''}</div>
+          ${duzenlenir ? `<div class="portal-eylem">
+            <button type="button" class="btn btn-secondary" data-duzenle="${i}">Düzenle</button>
+            <button type="button" class="btn portal-reddet" data-sil="${i}">Sil</button>
+          </div>` : ''}
+        </div>`;
+      }).join('') || '<p>Gösterilecek mazeret yok.</p>';
+      alan('aktif').querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.dataset.sil !== undefined) return portalYoneticiDegistir(acik[btn.dataset.sil], true);
+          const b = acik[btn.dataset.duzenle];
+          alan('duzelt').bildirim = b;
+          alan('duzelt').hidden = false;
+          alan('duzelt-ad').textContent = `${b.ad} · ${AY_ISIMLERI[b.ay]} için mazeret günleri`;
+          alan('duzelt-gunler').value = b.gunler.join(', ');
+          alan('duzelt-gunler').focus();
+          alan('duzelt-gunler').select();
+        };
+      });
+      const islemler = (takip.hareketler || []).filter(eslesir).sort((a,b) => b.zaman.toMillis() - a.zaman.toMillis());
+      const ozet = k => k ? `${portalTurEtiketi(k.tur)} · ${escapeHtml(k.gunler.join(', '))} · ${escapeHtml(k.referans)}` : '';
+      alan('gecmis-liste').innerHTML = islemler.map(h => {
+        const zaman = new Date(h.zaman.toMillis()).toLocaleString('tr-TR', {
+          timeZone:'Europe/Istanbul', dateStyle:'short', timeStyle:'short'
+        });
+        const tur = {ekle:'Eklendi', duzelt:'Düzeltildi', sil:'Silindi'}[h.eylem];
+        return `<div class="portal-satir"><div><strong>${escapeHtml(h.ad)} · ${tur}</strong>
+          <small>${zaman} · ${h.kaynak === 'yonetici' ? 'Yönetici' : 'Personel'}</small>
+          <small>${[ozet(h.oncekiTalep || h.onceki),ozet(h.sonraki)].filter(Boolean).join(' → ')}</small></div></div>`;
+      }).join('') || '<p>Gösterilecek değişiklik yok.</p>';
+    }
+
+    async function portalYoneticiDegistir(b, sil) {
+      const modal = _portalPencere, takip = portalIzleme;
+      if (!modal || CANLI_TEST_MODU || !b || !takip || takip.hata || _portalKararSuruyor ||
+          donemOnayiSuruyor || !portalKarariGuncel(b, takip.uid)) return;
+      const {yil, ay, tur, durum, referans} = b;
+      if (tur !== 'mazeret' || durum !== 'onaylandi') return;
+      const girdi = modal.querySelector('#portal-duzelt-gunler');
+      if (!sil && !/^\d{1,2}(?:[,\s]+\d{1,2})*$/.test(girdi.value.trim())) {
+        return alert('Bu ayın günlerini virgülle ayırarak girin.');
+      }
+      const gunler = sil ? b.gunler : [...new Set(girdi.value.trim().split(/[,\s]+/).map(Number))].sort((a,b) => a-b);
+      if (!portalGunleri({yil,ay,gunler}).length) return alert('Bu ayın günlerini virgülle ayırarak girin.');
+      if (!sil && gunler.join() === b.gunler.join()) return alert('Günlerde değişiklik yok.');
+      const metin = sil ? 'Mazeret silinecek.' : `Yeni günler · ${gunler.join(', ')}`;
+      if (!confirm(`${b.ad} · ${AY_ISIMLERI[ay]} ${yil} · ${b.gunler.join(', ')}\n${metin}\nDevam edilsin mi?`)) return;
+      portalKararKilidi(true);
+      try {
+        const yanit = await authFetch(BACKEND_URL_MAZERET, {
+          method:'POST', body:JSON.stringify({yoneticiId:b.id, yil, ay, tur, gunler, sil,
+            duzeltme:{tur, gunler:b.gunler, referans, durum}})
+        });
+        const sonuc = await yanit.json();
+        if (!yanit.ok || !sonuc?.ok || (sil ? !sonuc.silindi : sonuc.durum !== 'onaylandi')) {
+          throw new Error(sonuc?.error || 'İşlem doğrulanamadı.');
+        }
+        if (modal === _portalPencere) {
+          modal.querySelector('#portal-duzelt').hidden = true;
+          modal.querySelector('#portal-arsiv-mesaj').textContent = sil ? 'Mazeret silindi.' : 'Mazeret güncellendi.';
+        }
+      } catch (e) {
+        if (modal === _portalPencere) alert('İşlem doğrulanamadı. ' + e.message);
+      } finally {
+        portalKararKilidi(false);
+        portalEsitle(takip);
+      }
+    }
+
     function portalKapat() {
       if (!_portalPencere) return;
       const pencere = _portalPencere;
+      pencere.defteriDurdur?.();
       _portalPencere = null;
       _portalBildirimler = [];
       _portalYukleniyor = false;
@@ -5266,8 +5743,8 @@
           .get({ source: 'server' });
         if (_portalPencere !== pencere) return;
         _portalBildirimler = anlik.docs.map(d => {
-          const { ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay } = d.data();
-          return { id: d.id, ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay };
+          const { ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay, oncekiOnay } = d.data();
+          return { id: d.id, ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay, oncekiOnay };
         }).sort((a, b) => (a.olusturma?.toMillis?.() || 0) - (b.olusturma?.toMillis?.() || 0));
       } catch (e) {
         hata = e.code === 'permission-denied' ? 'Bildirimleri okumak için yönetici hesabı gerekiyor.'
@@ -5290,7 +5767,34 @@
         ? [...new Set(b.gunler)].sort((a, b) => a - b) : [];
     }
 
+    function portalDuzeltme(b, p) {
+      const eski = b.oncekiOnay;
+      if (!eski) return null;
+      const alan = portalIsaretAlani(eski.tur);
+      const onceki = portalGunleri({ ...b, gunler: eski.gunler });
+      if (!alan || !onceki.length || !eski.referans) {
+        return { engel: true, metin: 'Önceki onay doğrulanamadı. Bildirimleri yenileyin.' };
+      }
+      const yeni = portalGunleri(b), yeniAlan = portalIsaretAlani(b.tur);
+      const varMi = (k, gun) => p?.[k]?.some?.(d => Number(d) === gun);
+      const kaldir = onceki.filter(g => (!yeni.includes(g) || alan !== yeniAlan) && varMi(alan, g));
+      const koru = onceki.filter(g => !yeni.includes(g) &&
+        Object.keys(PORTAL_ISARETLER).some(k => k !== alan && varMi(k, g)));
+      const cakisma = yeni.filter(g => Object.keys(PORTAL_ISARETLER).some(k =>
+        k !== yeniAlan && !(k === alan && onceki.includes(g)) && varMi(k, g)));
+      const ay = AY_ISIMLERI[b.ay];
+      const metin = [
+        `Önceki onay (${eski.referans}) · ${portalTurEtiketi(eski.tur)} · ${onceki.join(', ')} ${ay}`,
+        `Yeni talep · ${portalTurEtiketi(b.tur)} · ${yeni.join(', ')} ${ay}`
+      ];
+      if (p) metin.push(kaldir.length ? `Kaldırılacak · ${portalTurEtiketi(eski.tur)} · ${kaldir.join(', ')} ${ay}` : 'Kaldırılacak eski işaret yok.');
+      if (koru.length) metin.push(`Farklı işaretler korunacak · ${koru.join(', ')} ${ay}`);
+      if (cakisma.length) metin.push(`Başka kayıt var · ${cakisma.join(', ')} ${ay}. Onaydan önce çizelgeyi kontrol edin.`);
+      return { alan, kaldir, engel: !!cakisma.length, metin: metin.join('\n') };
+    }
+
     function portalDegisiklikler(b, p) {
+      if (b.oncekiOnay) return portalDuzeltme(b, p).metin;
       if (!p) return '';
       const farklar = [];
       for (const gun of portalGunleri(b)) {
@@ -5305,7 +5809,7 @@
 
     function portalFiltreyeUyar(b, arama, tur) {
       const sorgu = portalAdNormalize(arama);
-      return (!tur || tur === b.tur) && (!sorgu || [b.ad, b.sicil, b.referans]
+      return (!tur || tur === b.tur) && (!sorgu || [b.ad, b.sicil, b.referans, b.oncekiOnay?.referans]
         .some(deger => portalAdNormalize(deger).includes(sorgu)));
     }
 
@@ -5343,7 +5847,7 @@
           <div class="portal-dikkat portal-fark" ${fark ? '' : 'hidden'}>${escapeHtml(fark)}</div>
           <div class="portal-eylem">
             <button type="button" class="btn btn-primary portal-uygula" data-idx="${i}"
-              ${CANLI_TEST_MODU || !personel || !gunler.length || !turGecerli ? 'disabled' : ''}>Onayla ve işle</button>
+              ${CANLI_TEST_MODU || !personel || !gunler.length || !turGecerli || portalDuzeltme(b, personel)?.engel ? 'disabled' : ''}>Onayla ve işle</button>
             <button type="button" class="btn portal-reddet" data-idx="${i}" ${CANLI_TEST_MODU ? 'disabled' : ''}>Reddet</button>
           </div>
         </div>
@@ -5376,7 +5880,6 @@
         modal.id = 'portal-modal';
         modal.donem = [auth?.currentUser?.uid, yil, ay].join('/');
         modal.setAttribute('aria-labelledby', 'portal-baslik');
-        const baglanti = portalBaglantisi(yil, ay);
         const donem = escapeHtml(AY_ISIMLERI[ay] + ' ' + yil);
         modal.innerHTML = `
           <div class="modal-header">
@@ -5387,16 +5890,50 @@
             <button type="button" class="btn btn-secondary" id="portal-kapat" autofocus>Kapat</button>
           </div>
           <div class="modal-body">
-            <div class="portal-paylas">
-              <div><strong>Personel bağlantısı</strong>
-                <div class="portal-bilgi">${baglanti.acik ? donem + ' seçili olarak açılır.'
-                  : 'Yalnız bu ay ve sonraki iki ay için bildirim alınır. Genel bağlantı açılır, çizelgenizin dönemi değişmez.'}</div>
+            <section id="portal-defter" aria-labelledby="portal-defter-baslik">
+              <div class="portal-satir">
+                <h4 id="portal-defter-baslik">Mazeret defteri</h4>
+                <span id="portal-durum" role="status"></span>
               </div>
-              <a class="btn" id="portal-ac" href="${escapeHtml(baglanti.adres)}" target="_blank" rel="noopener noreferrer">Aç <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+              <div class="portal-bilgi">Tarihler Türkiye saatine göredir. Defter ayını değiştirmek açık çizelgeyi etkilemez.</div>
+              <div class="portal-zamanlar">
+                <label>Defter ayı<input id="portal-donem" type="month" min="2000-01" max="2200-12" required></label>
+                <label>Açılış<input id="portal-baslangic" type="datetime-local" required disabled></label>
+                <label>Kapanış<input id="portal-bitis" type="datetime-local" required disabled></label>
+              </div>
+              <div class="portal-eylem">
+                <button type="button" class="btn btn-primary" id="portal-donem-kaydet" disabled>Tarihleri kaydet</button>
+                <button type="button" class="btn btn-secondary" id="portal-donem-yenile">Ayarları yenile</button>
+                <button type="button" class="btn portal-reddet" id="portal-donem-kapat" disabled>Defteri kapat</button>
+              </div>
+              <div id="portal-donem-mesaj" role="status"></div>
+            </section>
+            <div class="portal-paylas" id="portal-paylas">
+              <div><strong id="portal-baglanti-ayi"></strong></div>
+              <a class="btn" id="portal-ac" target="_blank" rel="noopener noreferrer">Aç <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
               <button type="button" class="btn" id="portal-kopyala"><i class="fa-regular fa-copy" aria-hidden="true"></i> Kopyala</button>
             </div>
             <div id="portal-pano" class="portal-bilgi" role="status" hidden></div>
-            ${CANLI_TEST_MODU ? '<div class="portal-dikkat">Canlı test modunda bildirimler yalnızca görüntülenebilir.</div>' : ''}
+            ${CANLI_TEST_MODU ? '<div class="portal-dikkat">Canlı test modunda ayarlar ve bildirimler yalnızca görüntülenebilir.</div>' : ''}
+            <div id="portal-risk" hidden></div>
+            <div id="portal-sorunlar" class="portal-dikkat" role="status" hidden></div>
+            <section class="portal-arsiv">
+              <strong>${donem} · Mazeret yönetimi</strong>
+              <div class="portal-bilgi">Mazeretler otomatik kabul edilir. Yıllık izin değişiklikleri onayınızı bekler. Defter kapandıktan sonra da mazeretleri buradan değiştirebilirsiniz.</div>
+              <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Kabul edilen mazeret ve geçmişte ara">
+              <div id="portal-arsiv-mesaj" role="status"></div>
+              <div id="portal-duzelt" hidden>
+                <label for="portal-duzelt-gunler" id="portal-duzelt-ad"></label>
+                <input id="portal-duzelt-gunler" type="text" autocomplete="off" placeholder="Örneğin 3, 5, 14">
+                <div class="portal-eylem">
+                  <button type="button" class="btn btn-primary" id="portal-duzelt-kaydet">Günleri kaydet</button>
+                  <button type="button" class="btn btn-secondary" id="portal-duzelt-vazgec">Vazgeç</button>
+                </div>
+              </div>
+              <details><summary id="portal-aktif-baslik">Kabul edilen mazeretler</summary><div id="portal-aktif"></div></details>
+              <details><summary>Bildirim geçmişi · Türkiye saati</summary><div id="portal-gecmis-liste"></div></details>
+            </section>
+            <strong>${donem} · Bekleyen bildirimler</strong>
             <div class="portal-araclar">
               <input id="portal-ara" type="search" autocomplete="off" placeholder="Ad, sicil veya referans" aria-label="Ad, sicil veya referans ara">
               <select id="portal-tur" aria-label="Bildirim türü">
@@ -5412,10 +5949,16 @@
           </div>`;
         modal.addEventListener('cancel', e => {
           e.preventDefault();
-          if (!_portalKararSuruyor) portalKapat();
+          if (!_portalKararSuruyor && modal.defterdenCikilabilir()) portalKapat();
         });
-        modal.querySelector('#portal-kapat').onclick = () => { if (!_portalKararSuruyor) portalKapat(); };
+        modal.querySelector('#portal-kapat').onclick = () => {
+          if (!_portalKararSuruyor && modal.defterdenCikilabilir()) portalKapat();
+        };
         modal.querySelector('#portal-yenile').onclick = mazeretPortalAc;
+        modal.querySelector('#portal-arsiv-ara').oninput = portalArsivCiz;
+        const editor = modal.querySelector('#portal-duzelt');
+        modal.querySelector('#portal-duzelt-vazgec').onclick = () => { editor.hidden = true; };
+        modal.querySelector('#portal-duzelt-kaydet').onclick = () => portalYoneticiDegistir(editor.bildirim, false);
         modal.querySelector('#portal-ara').oninput = portalSuz;
         modal.querySelector('#portal-tur').onchange = portalSuz;
         modal.querySelector('#portal-temizle').onclick = () => {
@@ -5425,16 +5968,20 @@
         };
         modal.querySelector('#portal-kopyala').onclick = async () => {
           const pano = modal.querySelector('#portal-pano');
+          const adres = modal.querySelector('#portal-ac').href;
           try {
-            await navigator.clipboard.writeText(baglanti.adres);
+            await navigator.clipboard.writeText(adres);
             pano.textContent = 'Personel bağlantısı kopyalandı.';
           } catch {
-            pano.textContent = 'Bağlantıyı seçip kopyalayın. ' + baglanti.adres;
+            pano.textContent = 'Bağlantıyı seçip kopyalayın. ' + adres;
           }
-          pano.hidden = false;
+          pano.hidden = adres !== modal.querySelector('#portal-ac').href;
         };
         document.body.appendChild(modal);
         modal.showModal();
+        portalDefterKur(modal, yil, ay);
+        portalArsivCiz();
+        if (portalIzleme?.kayitlar) portalHazirlikGuncelle(portalIzleme.gecmis, portalIzleme.kapandi);
       }
       const modal = _portalPencere;
       const bekle = _portalYukleniyor || !!hata;
@@ -5456,7 +6003,8 @@
           const fark = kart.querySelector('.portal-fark');
           fark.textContent = portalDegisiklikler(b, p);
           fark.hidden = !fark.textContent;
-          uygula.disabled = CANLI_TEST_MODU || !p || !portalGunleri(b).length || !portalIsaretAlani(b.tur);
+          uygula.disabled = CANLI_TEST_MODU || !p || !portalGunleri(b).length || !portalIsaretAlani(b.tur)
+            || !!portalDuzeltme(b, p)?.engel;
         };
         const guncelTiklama = e => e.detail <= 1 && kart.isConnected && b === _portalBildirimler[idx];
         uygula.onclick = e => { if (guncelTiklama(e)) portalBildirimUygula(idx, uygula); };
@@ -5487,9 +6035,11 @@
       if (CANLI_TEST_MODU) throw new Error('Canlı test modunda portal kaydı kapalıdır.');
       const ref = db.collection('mazeret_bildirimleri').doc(bildirim.id);
       const guncel = (await transaction.get(ref)).data();
+      const oncekiImza = k => JSON.stringify([k?.tur, k?.referans, k?.gunler]);
       if (guncel?.durum !== 'bekliyor' || !bildirim.referans ||
           ['referans', 'ad', 'sicil', 'birim', 'yil', 'ay', 'tur', 'not'].some(k => guncel[k] !== bildirim[k])
           || JSON.stringify(guncel.gunler) !== JSON.stringify(bildirim.gunler)
+          || oncekiImza(guncel.oncekiOnay) !== oncekiImza(bildirim.oncekiOnay)
           || guncel.olusturma?.toMillis?.() !== bildirim.olusturma?.toMillis?.()) {
         throw new Error('Bildirim değişmiş. Portal bildirimlerini yeniden açın.');
       }
@@ -5532,19 +6082,32 @@
       if (!gunler.length) return alert('Bildirimde geçersiz gün var.');
       const alan = portalIsaretAlani(bildirim.tur);
       if (!alan) return alert('Bildirim türü geçersiz.');
+      const duzeltme = portalDuzeltme(bildirim, personel);
+      if (duzeltme?.engel) return alert(duzeltme.metin);
       const fark = portalDegisiklikler(bildirim, personel);
-      const uyari = fark ? '\n\nAşağıdaki mevcut işaretler değişecek.\n' + fark : '';
+      const uyari = fark ? '\n\nÇizelgede yapılacak değişiklikler\n' + fark : '';
       if ((fark || !eslesme.personel) && !confirm(
         `${personel.ad} · ${gunler.join(', ')} ${AY_ISIMLERI[ay]} ${yil} · ${portalTurEtiketi(bildirim.tur)}${uyari}\n\nBu değişiklikleri onaylıyor musunuz?`
       )) return;
       portalKararKilidi(true, btn);
       try {
         const guncel = { ...personel };
+        if (duzeltme?.kaldir.length) {
+          guncel[duzeltme.alan] = personel[duzeltme.alan].filter(d => !duzeltme.kaldir.includes(Number(d)));
+        }
         gunler.forEach(gun => p_guncelle(guncel, gun, alan));
         const personeller = personelListesi.map(p => p === personel ? guncel : p);
-        const tamam = await kaydetDonem(yil, ay, true, { personeller, bildirim });
+        const eskiRef = bildirim.oncekiOnay?.referans;
+        const izler = portalIzleri.filter(iz => iz.pid !== personel.id || iz.ref !== eskiRef);
+        if (bildirim.tur === 'mazeret') {
+          const yeniGunler = gunler.filter(gun => !personel.mazeretler?.some(g => Number(g) === gun)
+            || portalIzleri.some(iz => iz.pid === personel.id && iz.ref === eskiRef && iz.gunler.includes(gun)));
+          izler.push({pid:personel.id, ref:bildirim.referans, gunler:yeniGunler});
+        }
+        const tamam = await kaydetDonem(yil, ay, true, { personeller, bildirim, izler });
         if (!tamam || !portalKarariGuncel(bildirim, uid)) throw new Error('Dönem ve bildirim kaydedilemedi.');
         personelListesi = personeller;
+        portalIzleri = izler;
         _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
         mazeretDegisti = true;
         hedefleriBayatIsaretle('Portal bildirimi çizelgeye işlendi.');
@@ -5579,7 +6142,7 @@
       if (!bildirim || _portalKararSuruyor || _portalYukleniyor || donemOnayiSuruyor) return;
       const uid = auth.currentUser?.uid;
       if (!portalKarariGuncel(bildirim, uid)) return alert('Oturum veya dönem değişti. Bildirimleri yeniden açın.');
-      if (!confirm(`${bildirim.ad || 'Bildirim'} · ${portalGunleri(bildirim).join(', ')} ${AY_ISIMLERI[bildirim.ay]} ${bildirim.yil}\nBu bildirimi reddetmek istiyor musunuz?`)) return;
+      if (!confirm(`${bildirim.ad || 'Bildirim'} · ${portalGunleri(bildirim).join(', ')} ${AY_ISIMLERI[bildirim.ay]} ${bildirim.yil}\nÇizelge değişmeyecek. Bu bildirimi reddetmek istiyor musunuz?`)) return;
 
       portalKararKilidi(true, btn);
       try {
@@ -7967,10 +8530,159 @@
       hazirlikAnaliziGoster(kapasite, atananToplam, gunSayisi);
     }
 
+    // Yalnız açık dönem için geçmiş MZ günlerinin kişi bazında sayısını tut.
+    // Tarih listeleri ve eski personel kayıtları belleğe kopyalanmaz.
+    let mazeretKiyas = null;
+
+    function mazeretKiyasOlustur(gecmis, yil, ay) {
+      // Aynı sicil veya kimlik birden fazla kayıtta geçiyorsa seçim yapma.
+      function tekilKayitlar(kayitlar, alan) {
+        const dizin = new Map();
+        for (const kayit of kayitlar) {
+          const deger = String(kayit[alan] ?? '').trim();
+          if (deger) dizin.set(deger, dizin.has(deger) ? null : kayit);
+        }
+        return dizin;
+      }
+      const aylar = new Map();
+      for (const donem of gecmis || []) {
+        const fark = (yil - Number(donem?.yil)) * 12 + ay - Number(donem?.ay);
+        if (![1, 2, 3].includes(fark) || !(donem.ay >= 1 && donem.ay <= 12)
+            || !Array.isArray(donem.personelListesi) || aylar.has(fark)) continue;
+        const son = getGunSayisi(donem.yil, donem.ay);
+        const kayitlar = donem.personelListesi.filter(p => p && Array.isArray(p.mazeretler))
+          .map(p => ({
+            id: String(p.id ?? '').trim(), sicil: String(p.sicil ?? '').trim(),
+            adet: new Set(p.mazeretler.map(Number).filter(d => Number.isInteger(d) && d > 0 && d <= son)).size
+          }));
+        if (kayitlar.some(k => k.adet > 0)) aylar.set(fark, {
+          kimlikler: tekilKayitlar(kayitlar, 'id'), siciller: tekilKayitlar(kayitlar, 'sicil')
+        });
+      }
+      const sonuclar = new WeakMap();
+      const kimlikler = tekilKayitlar(personelListesi, 'id');
+      const siciller = tekilKayitlar(personelListesi, 'sicil');
+      for (const p of personelListesi) {
+        const id = String(p.id ?? '').trim(), sicil = String(p.sicil ?? '').trim();
+        if (!kimlikler.get(id) || (sicil && !siciller.get(sicil))) continue;
+        const sayilar = [];
+        for (const onceki of aylar.values()) {
+          const kayit = onceki.siciller.has(sicil) ? onceki.siciller.get(sicil) : onceki.kimlikler.get(id);
+          if (kayit && !(sicil && kayit.sicil && sicil !== kayit.sicil)) sayilar.push(kayit.adet);
+        }
+        if (sayilar.length) sonuclar.set(p, {
+          aySayisi: sayilar.length, ortalama: sayilar.reduce((s, n) => s + n, 0) / sayilar.length
+        });
+      }
+      return { yil, ay, sonuclar };
+    }
+
+    function hazirlikTakvimi(yil, ay, gunSayisi, araGun) {
+      const gunler = [];
+      const haftaSonu = [];
+      const kisiler = personelListesi.map(p => ({
+        izinler: personelIzinGunSet(p),
+        musaitlik: kisiMusaitlikHesapla(p, gunSayisi, yil, ay, araGun)
+      }));
+      for (let gun = 1; gun <= gunSayisi; gun++) {
+        const tip = getGunTipi(yil, ay, gun);
+        const haftaGunu = new Date(yil, ay - 1, gun).getDay();
+        if (haftaGunu === 0 || haftaGunu === 6) haftaSonu.push(gun);
+        const gunAdi = ['Pzr', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'][haftaGunu];
+        const musaitSayisi = kisiler.filter(p => p.musaitlik.serbestGunler.has(gun)).length;
+        const mazeretli = kisiler.filter(p => p.izinler.has(gun)).length;
+        const manuelSlotlar = manuelAtamalar.filter(m => Number(m.gun) === gun)
+          .map(manuelAtamaSlotIdxBul).filter(i => i >= 0 && i < gorevler.length);
+        const kalanSlot = gorevler.length - new Set(manuelSlotlar).size;
+        const risk = musaitSayisi < kalanSlot ? 'kritik' : musaitSayisi < kalanSlot * 1.5 ? 'uyari' : 'iyi';
+        gunler.push({ gun, tip, gunAdi, musaitSayisi, mazeretli, kalanSlot, risk });
+      }
+      const kapali = [], artis = [];
+      let karsilastirilan = 0;
+      personelListesi.forEach((p, i) => {
+        if (haftaSonu.length && haftaSonu.every(g => kisiler[i].izinler.has(g))) kapali.push(p.ad);
+        const eski = mazeretKiyas?.yil === yil && mazeretKiyas.ay === ay && mazeretKiyas.sonuclar.get(p);
+        if (!eski || !Array.isArray(p.mazeretler)) return;
+        karsilastirilan++;
+        const adet = new Set(p.mazeretler.map(Number).filter(g => Number.isInteger(g) && g >= 1 && g <= gunSayisi)).size;
+        if (adet >= eski.ortalama + 3 && adet >= eski.ortalama * 1.5) {
+          artis.push({ ad: p.ad, adet, ...eski });
+        }
+      });
+      return { gunler, kisiler, kapali, artis, karsilastirilan };
+    }
+
+    function mazeretRiskHtml(takvim, kapandi = false, acik = false) {
+      const { gunler, kapali, artis, karsilastirilan } = takvim;
+      const kritik = gunler.filter(g => g.risk === 'kritik');
+      const uyari = gunler.filter(g => g.risk === 'uyari');
+      const enFazla = Math.max(0, ...gunler.map(g => g.mazeretli));
+      const zirve = gunler.filter(g => enFazla && g.mazeretli === enFazla);
+      const gunOzet = liste => liste.map(g => `${g.gun}. gün (${g.musaitSayisi} kişi / ${g.kalanSlot} görev)`).join(', ');
+      return `<section class="mazeret-risk">
+        <strong>${kapandi ? 'Defter kapandı · Yerel hazırlık analizi' : 'Mazeret ve kapasite özeti'}</strong>
+        <div class="risk-ozet">
+          ${gorevler.length ? `<span class="${kritik.length ? 'kritik' : ''}">Personel açığı · ${kritik.length} gün</span>
+            <span class="${uyari.length ? 'uyari' : ''}">Yedek az · ${uyari.length} gün</span>` : '<span>Görev tanımlanmadı</span>'}
+          <span>Her hafta sonu mazeretli · ${kapali.length} kişi</span>
+          ${karsilastirilan ? `<span>Mazeret artışı ${artis.length} kişi</span>` : ''}
+        </div>
+        ${kritik.length ? `<p><b>Yetersiz aday</b> · ${gunOzet(kritik)}</p>` : ''}
+        ${zirve.length ? `<p><b>En yoğun günler</b> · ${zirve.map(g => g.gun).join(', ')} · ${enFazla} kişi</p>` : ''}
+        <details ${acik ? 'open' : ''}>
+          <summary>Günlük mazeret yoğunluğu ve kişi bazında inceleme</summary>
+          <p class="aciklama">Her gün için mazeret, izin, eğitim veya raporu olan kişi sayısı gösterilir. Çakışan işaretler bir kez sayılır.</p>
+          <div class="heat-map-container">${gunler.map(g => `<span class="heat-cell heat-${Math.min(g.mazeretli, 4)}"
+            title="${g.gun}. gün ${g.mazeretli} kişi">${g.gun}. gün<b>${g.mazeretli}</b></span>`).join('')}</div>
+          <p class="aciklama">Yeşil 0–1 kişi · Turuncu 2–3 kişi · Kırmızı 4 ve üzeri kişi</p>
+          ${uyari.length ? `<p><b>Yedek az</b> · ${gunOzet(uyari)}</p>` : ''}
+          <p class="aciklama">Kalan görev başına 1,5 kişiden az aday varsa yedek azdır. Manuel görevler ve ara günler hesaba katılır. Görev yetkilerini Hedefler adımında kapasite kontrolüyle doğrulayın.</p>
+          <p><b>Tüm cumartesi ve pazarları mazeretli olanlar</b> · ${kapali.length ? kapali.map(escapeHtml).join(', ') : 'Yok'}</p>
+          <p class="aciklama">Bu uyarı takvimdeki cumartesi ve pazarları kapsar. Nöbet hedefinde cuma da hafta sonu sayılır ve resmî tatiller seçilen gün tipine göre değerlendirilir.</p>
+          <p><b>Önceki aylara göre mazeret artışı</b></p>
+          ${karsilastirilan ? `<p class="aciklama">${karsilastirilan} kişi karşılaştırıldı. Önceki üç aydan MZ verisi bulunanların ortalamasını en az 3 gün ve en az %50 aşanlar gösterilir. İzin, eğitim ve raporlar hariçtir.</p>
+            ${artis.map(p => `<p>${escapeHtml(p.ad)} · ${p.aySayisi} ay ortalaması ${p.ortalama.toLocaleString('tr-TR',{ maximumFractionDigits:1 })} gün → bu ay ${p.adet} gün</p>`).join('') || '<p>Bu eşiği aşan kişi yok.</p>'}` :
+            '<p class="aciklama">Eşleşen geçmiş mazeret verisi olmadığı için karşılaştırma yapılmadı.</p>'}
+        </details>
+      </section>`;
+    }
+
+    function portalHazirlikGuncelle(gecmis, kapandi) {
+      const { yil, ay } = getYilAy();
+      const gunSayisi = getGunSayisi(yil, ay);
+      mazeretKiyas = mazeretKiyasOlustur(gecmis, yil, ay);
+      const ara = Number.parseInt(document.getElementById('inp-aragun')?.value, 10);
+      const takvim = hazirlikTakvimi(yil, ay, gunSayisi, Number.isNaN(ara) ? 2 : ara);
+      for (const id of ['portal-analiz', 'portal-risk']) {
+        const panel = document.getElementById(id);
+        if (!panel) continue;
+        panel.hidden = !personelListesi.length;
+        panel.innerHTML = panel.hidden ? '' : mazeretRiskHtml(takvim, kapandi, !!panel.querySelector?.('details')?.open);
+      }
+      // Çizelgeye veya hedeflere dokunmadan yalnız yerel kontrolü göster.
+      if (kapandi && personelListesi.length && !bekleyenHazirlikKarari) {
+        const kapasite = { hici:0, prs:0, cum:0, cmt:0, pzr:0, toplam:0 };
+        const atanan = { ...kapasite };
+        for (const { tip } of takvim.gunler) {
+          kapasite[tip] += gorevler.length;
+          kapasite.toplam += gorevler.length;
+        }
+        for (const p of personelListesi) {
+          for (const t of GUN_TIPLERI) {
+            const n = Number(p.hedef?.[t]) || 0;
+            atanan[t] += n;
+            atanan.toplam += n;
+          }
+        }
+        hazirlikAnaliziGoster(kapasite, atanan, gunSayisi, takvim);
+      }
+      return takvim;
+    }
+
     // ============================================
     // HAZIRLIK ANALİZİ - Çözüm öncesi kapsamlı test
     // ============================================
-    function hazirlikAnaliziGoster(kapasite, atananToplam, gunSayisi) {
+    function hazirlikAnaliziGoster(kapasite, atananToplam, gunSayisi, takvim = null) {
       const container = document.getElementById('hazirlik-analizi');
       if (!container) return;
       const kapasiteGuncel = hazirlikKapasiteSonucu?._girdiImzasi === cozumGirdiImzasiOlustur();
@@ -7987,17 +8699,16 @@
       // ── 1. Personel müsaitlik analizi ──
       const liste = cozumGecerliMi() ? hesaplananListe : null;
       const hedefBayat = !liste && hedeflerBayatMi();
-      const personelAnalizleri = personelListesi.map(p => {
-        const toplam = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
-        const mazeretSayisi = personelIzinGunSayisi(p);
-        const musaitlik = kisiMusaitlikHesapla(p, gunSayisi, yil, ay, araGun);
-        const weHedef = p.hedef.cum + p.hedef.cmt + p.hedef.pzr;
-        const wdHedef = p.hedef.hici + p.hedef.prs;
+      takvim ??= hazirlikTakvimi(yil, ay, gunSayisi, araGun);
+      const personelAnalizleri = personelListesi.map((p, i) => {
+        const toplam = GUN_TIPLERI.reduce((s, t) => s + (Number(p.hedef?.[t]) || 0), 0);
+        const { izinler, musaitlik } = takvim.kisiler[i];
+        const mazeretSayisi = izinler.size;
+        const weHedef = ['cum', 'cmt', 'pzr'].reduce((s, t) => s + (Number(p.hedef?.[t]) || 0), 0);
+        const wdHedef = toplam - weHedef;
         const kisit = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
-        const weMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
-          .filter(gun => !personelIzinliMi(p, gun) && isWEGun(getGunTipi(yil, ay, gun))).length;
-        const wdMusait = Array.from({ length: gunSayisi }, (_, i) => i + 1)
-          .filter(gun => !personelIzinliMi(p, gun) && isWDGun(getGunTipi(yil, ay, gun))).length;
+        const weMusait = takvim.gunler.filter(g => !izinler.has(g.gun) && isWEGun(g.tip)).length;
+        const wdMusait = takvim.gunler.filter(g => !izinler.has(g.gun) && isWDGun(g.tip)).length;
         const dagilimWE = kisit?.gunTipiDagilimi
           ? WE_TIPLERI.reduce((s, tip) => s + (Number(kisit.gunTipiDagilimi[tip]) || 0), 0)
           : null;
@@ -8008,25 +8719,7 @@
       });
 
       // ── 2. Gün bazlı detaylı analiz ──
-      const gunAnalizleri = [];
-      for (let d = 1; d <= gunSayisi; d++) {
-        const tip = getGunTipi(yil, ay, d);
-        const date = new Date(yil, ay - 1, d);
-        const gunAdi = ['Pzr', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'][date.getDay()];
-
-        // Manuel görevi dolu sayarken o kişiyi kalan adaylardan da çıkar.
-        const serbest = personelAnalizleri.filter(p => p.musaitlik.serbestGunler.has(d));
-        const musaitSayisi = serbest.length;
-        const manuelSlotlar = manuelAtamalar.filter(m => Number(m.gun) === d)
-          .map(manuelAtamaSlotIdxBul).filter(i => i >= 0 && i < slotSayisi);
-        const kalanSlot = slotSayisi - new Set(manuelSlotlar).size;
-
-        // Risk: müsait kişi sayısı < gereken slot
-        const risk = musaitSayisi < kalanSlot ? 'kritik' :
-          musaitSayisi < kalanSlot * 1.5 ? 'uyari' : 'iyi';
-
-        gunAnalizleri.push({ gun: d, tip, gunAdi, musaitSayisi, kalanSlot, risk });
-      }
+      const gunAnalizleri = takvim.gunler;
 
       // ── 3. Kritik günleri bul ──
       const kritikGunler = gunAnalizleri.filter(g => g.risk === 'kritik');
@@ -8250,27 +8943,7 @@
     `;
       }
 
-      // ── 3d. GÜN BAZLI MAZERET ISI HARİTASI ──
-      html += `
-    <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; color:#f8fafc; margin-bottom:6px;">&#127777; Günlük mazeret yoğunluğu</div>
-      <div class="heat-map-container">
-        ${Array.from({ length: gunSayisi }, (_, i) => i + 1).map(d => {
-        let mazeretCount = 0;
-        personelAnalizleri.forEach(p => {
-          if (personelIzinliMi(p, d)) mazeretCount++;
-        });
-        const heatClass = mazeretCount >= 4 ? 'heat-4' : mazeretCount >= 3 ? 'heat-3' : mazeretCount >= 2 ? 'heat-2' : mazeretCount >= 1 ? 'heat-1' : 'heat-0';
-        return `<div class="heat-cell ${heatClass}" title="${d}. gun: ${mazeretCount} kisi mazeretli">${d}</div>`;
-      }).join('')}
-      </div>
-      <div style="display:flex; gap:10px; margin-top:6px; font-size:10px; color:#94a3b8;">
-        <span><span style="display:inline-block; width:10px; height:10px; background:#064e3b; border-radius:2px; vertical-align:middle;"></span> 0-1</span>
-        <span><span style="display:inline-block; width:10px; height:10px; background:#78350f; border-radius:2px; vertical-align:middle;"></span> 2-3</span>
-        <span><span style="display:inline-block; width:10px; height:10px; background:#7f1d1d; border-radius:2px; vertical-align:middle;"></span> 4+</span>
-      </div>
-    </div>
-  `;
+      html += mazeretRiskHtml(takvim, false, true);
 
       // ── KRİTİK SORUNLAR ──
       if (kritikler.length > 0) {
@@ -13306,6 +13979,7 @@
 
     function veriPaketiOlustur(yil, ay) {
       return {
+        portalIzleri,
         personelListesi,
         resmiTatiller,
         kurallar,
@@ -13365,6 +14039,7 @@
         if (onay.bildirim && !isCloudSyncEligible()) return false;
         data.personelListesi = onay.personeller;
         if (onay.bildirim) {
+          data.portalIzleri = onay.izler ?? portalIzleri;
           data.sonucSnapshot = null;
           data.devirListesi = [];
         } else if (data.sonucSnapshot) {
@@ -13505,6 +14180,7 @@
     }
 
     async function yukle(secenekler = {}) {
+      portalIzlemeyiDurdur();
       const yuklemeId = ++_yuklemeSayaci;
       veriYuklendi = false;
       hedefleriBayatIsaretle('Dönem verileri yükleniyor.');
@@ -13660,6 +14336,7 @@
       if (saved) {
         try {
           const data = JSON.parse(saved);
+          portalIzleri = Array.isArray(data.portalIzleri) ? data.portalIzleri : [];
           personelListesi = (data.personelListesi || []).map(normalizeLoadedPersonel);
           resmiTatiller = data.resmiTatiller || [];
           kurallar = (data.kurallar || []).map(normalizeLoadedKural);
@@ -13752,6 +14429,7 @@
         goStep(1);
         veriYuklendi = true;
       }
+      if (veriYuklendi && yuklemeId === _yuklemeSayaci) portalIzlemeyiBaslat();
     }
 
     async function donemDegisti() {
@@ -13789,6 +14467,7 @@
         yilInput.disabled = false;
         ayInput.disabled = false;
         donemDegistiriliyor = false;
+        portalEsitle();
       }
     }
 

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261215-2">
-  <script defer src="mazeret.js?v=20261215-2"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261215-4">
+  <script defer src="mazeret.js?v=20261215-4"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -31,7 +31,7 @@
   <main id="panel" data-adim="kimlik">
     <div class="tanitim">
       <h1>Mazeret ve izin bildirimi</h1>
-      <p>Nöbet tutamayacağınız günleri seçin ve çizelge sorumlusuna iletin.</p>
+      <p>Mazeretler otomatik kabul edilir. Yıllık izin için yönetici onayı gerekir.</p>
       <img src="mazeret-takvim.svg" alt="" width="400" height="316">
     </div>
 
@@ -70,13 +70,23 @@
       </form>
 
       <section id="kart-gun" hidden>
-        <h2 tabindex="-1">Günleri seçin</h2>
+        <h2 tabindex="-1">Mazeret defteri</h2>
         <p id="selam-metni"></p>
         <p id="donem-uyari" class="bilgi" hidden></p>
+        <div class="donemler">
+          <div class="aylar" id="ay-secici" role="group" aria-label="Açık aylar"></div>
+          <label id="gecmis-alani">Tüm aylar ve geçmişim
+            <select id="gecmis-ay"></select>
+          </label>
+        </div>
+        <div id="defter" role="status">
+          <strong id="defter-durum"></strong>
+          <div id="defter-tarihler"></div>
+          <div id="defter-yonlendirme" hidden>Lütfen doğrudan yöneticinize başvurun.</div>
+        </div>
         <p id="duzenleme" class="bilgi" hidden></p>
         <div class="bolumler">
           <div>
-            <div class="aylar" id="ay-secici" role="group" aria-label="Bildirim ayı"></div>
             <div class="satir takvim-baslik">
               <strong id="ay-adi"></strong>
               <button id="btn-aralik" aria-expanded="false" aria-controls="aralik"><svg aria-hidden="true"><use href="#takvim"/></svg>Aralık seç</button>
@@ -92,12 +102,8 @@
             </div>
             <div class="takvim-anahtar" id="durum-anahtar"></div>
             <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
-            <p class="bilgi" id="takvim-uyari" role="status" hidden>Önceki bildirimlerinizin tamamı yüklenemedi. Kontrol etmek için tekrar giriş yapın.</p>
-            <details id="takvim-kayitlar" hidden>
-              <summary></summary>
-              <div id="takvim-satirlari"></div>
-            </details>
-            <div class="satir secimler">
+            <p class="bilgi" id="takvim-uyari" role="status" hidden>Dönemlerin veya bildirimlerinizin tamamı yüklenemedi. Kontrol etmek için tekrar giriş yapın.</p>
+            <div class="satir secimler" id="secimler">
               <div aria-live="polite">
                 <strong id="secim-sayisi"></strong>
                 <span id="secim-gunler"></span>
@@ -108,19 +114,32 @@
           </div>
 
           <div class="ayrinti">
+            <div id="yeni-bildirim">
             <fieldset id="tur-secici">
               <legend>Bildirim türü</legend>
               <label><input type="radio" name="tur" value="mazeret" checked>Mazeret</label>
               <label><input type="radio" name="tur" value="yillik">Yıllık izin</label>
             </fieldset>
+            <p class="ipucu" id="tur-bilgisi" aria-live="polite"></p>
             <div class="alan">
               <label for="inp-not" class="satir"><span>Yöneticiye not <small>(isteğe bağlı)</small></span><small id="sayac"></small></label>
               <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Kısa bir not ekleyebilirsiniz"></textarea>
+              <div id="not-duzeltme" hidden>
+                <p class="ipucu">Yeni not yazmazsanız önceki notunuz korunur.</p>
+                <label><input id="not-sil" type="checkbox"> Önceki notumu sil</label>
+              </div>
               <p class="ipucu">Not çizelgede görünmez. Sağlık bilgisi paylaşmayın.</p>
             </div>
             <button type="button" class="ikincil" id="btn-listeye-ekle" disabled>+ Listeye ekle</button>
+            </div>
             <button class="alt" id="btn-vazgec" hidden>Düzenlemeden vazgeç</button>
             <p class="ipucu" id="diger-taslaklar" hidden></p>
+            <p id="gecmis-bos" hidden>Bu ay için gönderdiğiniz bildirim yok.</p>
+            <p id="silme-sonucu" role="status" hidden></p>
+            <details id="takvim-kayitlar" hidden>
+              <summary></summary>
+              <div id="takvim-satirlari"></div>
+            </details>
           </div>
         </div>
         <div id="liste-alani">
@@ -147,7 +166,8 @@
           <div id="not-satiri"><dt>Not</dt><dd id="ozet-not"></dd></div>
         </dl>
         <div id="toplu-ozet" class="bildirimler"></div>
-        <p class="ipucu">Günde 3 gönderim hakkınız var. Listenin tamamı 1 hakkınızı kullanır. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
+        <p id="kontrol-sure" class="bilgi" role="status"></p>
+        <p id="kontrol-ipucu" class="ipucu">Günde 3 gönderim hakkınız var. Listenin tamamı 1 hakkınızı kullanır. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
         <button class="ana" id="btn-gonder"><span>Bildirimi gönder</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         <button class="alt" id="btn-duzenle">Düzenle</button>
       </section>
@@ -174,11 +194,15 @@
     <h2 id="yardim-baslik">Bildirim yardımı</h2>
     <h3>Giriş yapamıyorum</h3>
     <p>Kullanıcı adı olarak kayıtlı cep telefonunuzu başında 0 ile veya 0 olmadan yazın. +90 ile de başlayabilirsiniz. Şifre için T.C. kimlik numaranızın son 6 hanesini, varsa baştaki sıfırlarla birlikte girin. Sorun sürerse çizelge sorumlusuna başvurun.</p>
+    <h3>Hangi ay için bildirim yapabilirim?</h3>
+    <p>Yönetici her nöbet ayı için açılış ve kapanış saatini belirler. Türkiye saatiyle açılışta giriş başlar, kapanış saatinde sona erer. Tarih belirlenmemişse defter kapalıdır. Başvuru süresi dolduysa lütfen doğrudan yöneticinize başvurun.</p>
     <h3>Birden fazla bildirim</h3>
-    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Aynı ay veya sonraki iki ay için başka kayıtlar ekleyin. Listenizi inceleyip “Tümünü gönder”e dokunun. Yönetici her kaydı ayrı değerlendirir.</p>
+    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun. Mazeretler otomatik kabul edilir. Yıllık izinler yönetici onayına gider.</p>
     <p>Listeniz yalnızca bu oturumda saklanır. Günde en fazla 3 kez gönderim yapabilirsiniz.</p>
     <h3>Gönderdikten sonra</h3>
-    <p>Takvime döndüğünüzde gönderdiğiniz günleri görebilirsiniz. Yönetici kararlarını görmek için tekrar giriş yapın. Onaylanan günler çizelgeye işlenir. Değişiklik için referans kodunuzla çizelge sorumlusuna başvurun.</p>
+    <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunun. Her düzeltme ayrı gönderilir. Mazeret düzeltmeleri otomatik kabul edilir. Yıllık izin talepleri ve onaylı yıllık izni mazerete çevirme istekleri yönetici onayı gerektirir. Yönetici değişikliği onaylayana kadar önceki onay geçerlidir.</p>
+    <p>Defter açıkken kendi mazeretinizi “Sil” ile kaldırabilirsiniz. Bu işlem kayıttaki tüm günleri siler. Yalnızca bazı günleri çıkarmak için “Düzelt”i kullanın. Yıllık izinler ve onaylı yıllık izne bağlı değişiklikler buradan silinemez.</p>
+    <p>Yönetici kararlarını ve sonradan değişen başvuru tarihlerini görmek için tekrar giriş yapın.</p>
     <form method="dialog"><button class="ana">Kapat</button></form>
   </dialog>
 </body>

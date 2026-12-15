@@ -86,12 +86,21 @@ main[data-adim=gun] {display:block}
 [data-adim=gun] .icerik {padding:32px 42px 38px}
 [data-adim=gun] .adimlar {max-width:415px; margin-bottom:24px}
 .bolumler {display:grid; grid-template-columns:minmax(0,1.22fr) minmax(0,1fr); margin-top:24px; gap:36px}
-.aylar {display:flex; gap:5px; background:var(--acik); padding:4px; border-radius:12px}
-.aylar button {min-width:0; flex:1; font-size:.88rem; line-height:1.25; color:var(--soluk); border-radius:9px; gap:4px; padding:5px}
+.donemler {display:flex; flex-wrap:wrap; gap:12px 24px; align-items:end; margin-top:16px}
+.donemler:has([hidden]+[hidden]) {display:none}
+#gecmis-alani {flex:1 1 270px; min-width:0; font-size:.82rem; color:var(--soluk)}
+#gecmis-ay {font-size:.92rem; font-weight:500; height:46px; padding:0 10px}
+.aylar {display:flex; flex-wrap:wrap; flex:1.4 1 345px; gap:5px; background:var(--acik); padding:4px; border-radius:12px}
+.aylar button {min-width:0; flex:1 0 74px; font-size:.88rem; line-height:1.25; color:var(--soluk); border-radius:9px; gap:4px; padding:5px}
 .aylar [aria-pressed=true] {background:var(--kagit); color:var(--vurgu); box-shadow:0 1px 5px #1c46761f}
 .aylar .taslak::after {content:""; width:6px; height:6px; flex:none; border-radius:50%; background:var(--vurgu)}
 .satir {justify-content:space-between; gap:8px}
-.takvim-baslik {margin:10px 0 6px}
+#defter {margin-top:14px; padding:12px 16px; border-radius:12px; font-size:.88rem; background:var(--acik); color:var(--soluk)}
+#defter strong {display:block; font-size:.96rem; color:var(--metin)}
+#defter[data-acik=true] {background:var(--nane); color:var(--yesil)}
+#defter[data-acik=true] strong {color:inherit}
+#defter-tarihler {margin-top:3px; display:flex; flex-wrap:wrap; gap:0 15px; font-variant-numeric:tabular-nums}
+.takvim-baslik {margin:0 0 9px}
 #btn-aralik svg {width:18px}
 #aralik {display:flex; gap:8px; align-items:flex-end; padding:0 0 10px}
 #aralik label {font-size:.8rem; color:var(--soluk); flex:1; min-width:0}
@@ -104,7 +113,8 @@ select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1
 .gun small:empty {display:none}
 .gun.son {background:var(--hafif); color:var(--vurgu)}
 .gun[aria-current]::after {content:""; position:absolute; left:4px; top:4px; background:currentColor; border-radius:50%; width:5px; height:5px}
-.gun:hover {box-shadow:inset 0 0 0 1px var(--vurgu)}
+.gun:hover:enabled {box-shadow:inset 0 0 0 1px var(--vurgu)}
+.gun:disabled {opacity:.85}
 [data-durum="secili"] {--renk:white; --fon:var(--mavi)}
 [data-durum="listede"] {--renk:#5b32ab; --fon:#ede6ff}
 [data-durum="bekliyor"] {--renk:#874801; --fon:#fff0c8}
@@ -118,9 +128,19 @@ select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1
 span[data-durum] {font-size:.77rem; font-weight:600; padding:3px 8px; border-radius:6px; white-space:nowrap}
 #takvim-kayitlar {font-size:.875rem; margin-top:12px; border-block:1px solid var(--cizgi)}
 #takvim-kayitlar summary {cursor:pointer; color:var(--vurgu); font-weight:600; padding:12px 0}
-#takvim-satirlari {max-height:240px; overflow:auto}
+#takvim-satirlari {max-height:330px; overflow:auto}
 #takvim-satirlari>div {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; align-items:start; border-top:1px solid var(--cizgi); padding:10px 0}
-#takvim-satirlari small {grid-column:1/-1}
+#takvim-satirlari small {align-self:center; font-size:.8rem}
+#takvim-satirlari .kayit-islemleri {display:flex; gap:6px; justify-self:end}
+#takvim-satirlari button {min-width:44px; min-height:44px; padding:0 10px; background:var(--hafif); border-radius:9px}
+#takvim-satirlari .mazeret-sil {background:var(--uyari); color:var(--hata)}
+#silme-sonucu {background:var(--nane); color:var(--yesil); padding:10px 12px; font-size:.9rem; border-radius:10px}
+#defter-yonlendirme {font-weight:600; margin-top:5px}
+#takvim-satirlari .onceki-onay {grid-column:1/-1; color:var(--yesil); font-weight:600}
+#yeni-bildirim[hidden]~#takvim-kayitlar {margin-top:0; border-top:0}
+#not-duzeltme label {display:flex; align-items:center; gap:8px; margin-top:8px; font-size:.85rem}
+#not-sil {width:18px; height:18px; margin:0; accent-color:var(--mavi)}
+textarea:disabled {background:var(--acik)}
 #takvim-cakisma {font-weight:600}
 .secimler {margin-top:12px; font-size:.9rem}
 #secim-gunler {display:block; color:var(--soluk)}

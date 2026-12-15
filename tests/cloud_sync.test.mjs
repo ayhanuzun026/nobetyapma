@@ -386,19 +386,203 @@ async function portalBrowser() {
   return { server, pc };
 }
 
-test('the portal link only carries a supported period in Istanbul, including year rollover', async () => {
+test('otomatik mazeretler mevcut çizelge işaretlerini korur ve yalnız portal günlerini taşır', async () => {
+  const {pc,server} = await portalBrowser();
+  pc.run(`
+    const kisi = personelListesi[0];
+    kisi.mazeretler = [1]; kisi.yillikIzinler = [4]; kisi.sabitler = [6];
+    manuelAtamalar = [{personelId:kisi.id,gun:3}];
+    const kayit = {ad:kisi.ad, yil:2026, ay:9, gunler:[1,2,3,4,6,7], tur:'mazeret',
+      referans:'ILK123', durum:'onaylandi', otomatik:true, not:'Gizli', kadroDocId:'ozel'};
+    const iz = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],hareketler:[],durdur:[],kayitlar:[
+      kayit, {...kayit,ad:'Bilinmeyen',referans:'BOS123'}, {...kayit,tur:'yillik',durum:'bekliyor',gunler:[11]}
+    ]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1,2]);
+  assert.deepEqual(clone(pc.run('kisi.yillikIzinler')), [4]);
+  assert.deepEqual(clone(pc.run('kisi.sabitler')), [6]);
+  assert.deepEqual(clone(pc.run('kisi.egitimler')), [7,9]);
+  assert.match(pc.run('iz.uyari'), /Eğitim/);
+  assert.match(pc.run('iz.uyari'), /Manuel atama/);
+  assert.match(pc.run('iz.uyari'), /Bilinmeyen/);
+  await pc.run('bekleyenBulutKaydiniGonder()');
+  const once = server.docs.get(MONTH);
+  assert.deepEqual(once.portalIzleri, [{pid:'person-1',ref:'ILK123',gunler:[2]}]);
+  assert.doesNotMatch(JSON.stringify(once), /Gizli|ozel"/);
+  pc.run('portalEsitle()');
+  assert.ok(!pc.run('_bekleyenBulutKaydi'));
+  pc.run(`
+    const yeni = {...kayit, gunler:[8],referans:'YEN123'};
+    iz.kayitlar = [yeni];
+    iz.hareketler = [{...kayit,eylem:'duzelt',onceki:kayit,sonraki:yeni}];
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1,8]);
+  pc.run('iz.kayitlar = []; portalEsitle()');
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1,8], 'belgenin eksik olması silmeye yetmez');
+  pc.run("iz.hareketler.push({...yeni,eylem:'sil',onceki:yeni}); portalEsitle()");
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1]);
+  await pc.run('bekleyenBulutKaydiniGonder()');
+  assert.deepEqual(server.docs.get(MONTH).portalIzleri, []);
+});
+
+test('izin kararı beklerken önceki otomatik mazeret geçerli, reddedilince korunur, kabulde kaldırılır', async () => {
+  const {pc} = await portalBrowser();
+  pc.run(`
+    const kisi = personelListesi[0];
+    const talep = {ad:kisi.ad, yil:2026, ay:9, gunler:[12], tur:'yillik', durum:'bekliyor', referans:'IZN123',
+      oncekiOnay:{tur:'mazeret', gunler:[3], referans:'MZT123', otomatik:true}};
+    const iz = portalIzleme = {uid:'same-user', yil:2026, ay:9, kayitlar:[talep], hareketler:[], gecmis:[]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [3]);
+  pc.run("talep.durum = 'reddedildi'; portalEsitle()");
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [3]);
+  pc.run("talep.durum = 'onaylandi'; kisi.yillikIzinler = [12]; portalEsitle()");
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), []);
+  assert.deepEqual(clone(pc.run('kisi.yillikIzinler')), [12]);
+});
+
+test('portal izleyicisi önbellekteki, eski oturumdaki ve önceki aydaki veriyi çizelgeye işlemez', async () => {
+  const {pc} = await portalBrowser();
+  pc.run(`
+    const olaylar = {}, durdurulan = [], metadata = {fromCache:false, hasPendingWrites:false};
+    const ilkKoleksiyon = db.collection;
+    db.collection = ad => {
+      if (ad === 'users') return ilkKoleksiyon(ad);
+      return {doc(){return this},where(){return this},onSnapshot(opts,fn) {
+        olaylar[ad] = fn; return () => durdurulan.push(ad);
+      }};
+    };
+    const kayit = {ad:'Test personel',yil:2026,ay:9,tur:'mazeret',durum:'onaylandi',otomatik:true,
+      gunler:[15],referans:'ABC123'};
+    portalIzlemeyiBaslat();
+    olaylar.mazeret_donemleri({metadata,data:()=>({bitis:{toMillis:()=>Date.now()-1}})});
+    olaylar.mazeret_hareketleri({metadata,docs:[]});
+    const aktar = (m,g) => olaylar.mazeret_bildirimleri({metadata:m, docs:[{id:'one',data:()=>({...kayit,gunler:[g]})}]});
+    aktar({...metadata,fromCache:true},14);
+    aktar({...metadata,hasPendingWrites:true},14);
+  `);
+  assert.equal(pc.run('personelListesi[0].mazeretler'), undefined);
+  pc.run('aktar(metadata,15)');
+  assert.deepEqual(clone(pc.run('personelListesi[0].mazeretler')), [15]);
+  assert.match(pc.element('portal-analiz').innerHTML, /Defter kapandı/);
+  pc.run("aktifDonem.ay=10; aktar(metadata,16); aktifDonem.ay=9");
+  assert.deepEqual(clone(pc.run('personelListesi[0].mazeretler')), [15]);
+  pc.auth.currentUser.uid = 'other';
+  pc.run('aktar(metadata,17); portalIzlemeyiDurdur(); aktar(metadata,18)');
+  assert.deepEqual(clone(pc.run('personelListesi[0].mazeretler')), [15]);
+  assert.equal(pc.run('durdurulan.length'), 3);
+});
+
+test('a portal link can target any month without changing the open roster', async () => {
   const { pc } = await portalBrowser();
   pc.run("window.location.origin = 'https://test.example'");
-  const url = (year, month, now = '2026-12-15T12:00Z') =>
-    pc.run(`portalBaglantisi(${year}, ${month}, new Date('${now}')).adres`);
+  const url = (year, month) => pc.run(`portalBaglantisi(${year}, ${month}).adres`);
   const base = 'https://test.example/mazeret.html';
   assert.equal(url(2026, 12), base + '?donem=2026-12');
   assert.equal(url(2027, 2), base + '?donem=2027-02');
-  assert.equal(url(2027, 3), base);
-  assert.equal(url(2026, 11), base);
-  assert.equal(url(2026, 12, '2026-12-31T21:00Z'), base);
-  assert.equal(url(2027, 3, '2026-12-31T21:00Z'), base + '?donem=2027-03');
+  assert.equal(url(2029, 3), base + '?donem=2029-03');
+  assert.equal(url(2025, 11), base + '?donem=2025-11');
+  assert.equal(url(2027, 13), base);
   assert.deepEqual(clone(pc.run('getYilAy()')), { yil: 2026, ay: 9 });
+});
+
+test('ledger uses Turkey time and an exclusive closing minute', () => {
+  const pc = browser(cloud());
+  const ms = pc.run("portalTarihOku('2028-02-29T01:15')");
+  assert.equal(ms, Date.parse('2028-02-28T22:15:00Z'));
+  assert.equal(pc.run(`portalTarihMetni(${ms})`), '2028-02-29T01:15');
+  assert.ok(Number.isNaN(pc.run("portalTarihOku('2027-02-29T12:30')")));
+  const durum = t => pc.run(`portalDefterDurumu({baslangic:{toMillis:()=>10}, bitis:{toMillis:()=>20}}, ${t})`);
+  assert.equal(durum(9), 'Planlandı');
+  assert.equal(durum(10), 'Açık');
+  assert.equal(durum(20), 'Kapalı');
+  assert.equal(pc.run('portalDefterDurumu(null)'), 'Kapalı');
+});
+
+async function ledger(testMode = false) {
+  const server = cloud();
+  const pc = browser(server, {}, testMode ? '?canliTest=1' : '');
+  const records = new Map(), writes = [];
+  const snap = id => ({ exists:records.has(id), data:() => records.get(id) });
+  server.db.collection = name => {
+    assert.equal(name, 'mazeret_donemleri');
+    return { doc:id => ({ id, get:async opts => {
+      assert.equal(opts.source, 'server');
+      return snap(id);
+    } }) };
+  };
+  server.db.runTransaction = async callback => callback({
+    get:async ref => snap(ref.id),
+    set(ref, row) { records.set(ref.id, row); writes.push(ref.id); },
+    delete(ref) { records.delete(ref.id); writes.push(ref.id); }
+  });
+  await pc.run(`
+    window.location.origin = 'https://test.example';
+    firebase.firestore.Timestamp = {fromMillis: ms => ({toMillis: () => ms})};
+    globalThis.setInterval = () => 1;
+    globalThis.clearInterval = () => {};
+    window.removeEventListener = () => {};
+    const fields = {};
+    _portalPencere = {querySelector:id => fields[id] ??= {dataset:{}, value:''}};
+    portalDefterKur(_portalPencere, 2027, 2)
+  `);
+  const field = name => pc.run(`fields['#portal-${name}']`);
+  const setDates = () => {
+    field('baslangic').value = '2027-01-01T10:15';
+    field('bitis').value = '2027-02-01T16:00';
+    field('bitis').oninput();
+  };
+  return { pc, field, records, writes, setDates };
+}
+
+test('manager can save and close a ledger, cancel discarded drafts and never change the roster period', async () => {
+  const { pc, field, records, writes, setDates } = await ledger();
+  assert.equal(field('durum').textContent, 'Kapalı');
+  assert.ok(field('donem-kapat').disabled);
+  setDates();
+  pc.run('confirm = () => false');
+  assert.equal(pc.run('_portalPencere.defterdenCikilabilir()'), false);
+  field('donem').value = '2027-03';
+  await field('donem').onchange();
+  assert.equal(field('donem').value, '2027-02');
+  field('bitis').value = field('baslangic').value;
+  await field('donem-kaydet').onclick();
+  assert.equal(writes.length, 0);
+  assert.match(field('donem-mesaj').textContent, /Kapanış/);
+  setDates();
+  await Promise.all([field('donem-kaydet').onclick(), field('donem-kaydet').onclick()]);
+  assert.deepEqual(writes, ['2027-02']);
+  const row = records.get('2027-02');
+  assert.equal(row.guncelleyen, UID);
+  assert.equal(row.yil, 2027);
+  assert.equal(row.ay, 2);
+  assert.equal(row.baslangic.toMillis(), Date.parse('2027-01-01T07:15Z'));
+  assert.equal(row.bitis.toMillis(), Date.parse('2027-02-01T13:00Z'));
+  await field('donem-kapat').onclick();
+  assert.equal(writes.length, 1);
+  pc.run('confirm = () => true');
+  await field('donem-kapat').onclick();
+  assert.equal(records.size, 0);
+  assert.equal(field('durum').textContent, 'Kapalı');
+  field('donem').value = '2027-03';
+  await field('donem').onchange();
+  assert.equal(field('ac').href, 'https://test.example/mazeret.html?donem=2027-03');
+  assert.deepEqual(clone(pc.run('getYilAy()')), {yil:2025,ay:12});
+});
+
+test('ledger rejects stale edits, account changes, and writes from live verification mode', async () => {
+  for (const reason of ['stale','account','test']) {
+    const { pc, field, records, writes, setDates } = await ledger(reason === 'test');
+    setDates();
+    if (reason === 'stale') records.set('2027-02', {yil:2027, ay:2, guncelleyen:'elsewhere'});
+    if (reason === 'account') pc.auth.currentUser.uid = 'another';
+    await field('donem-kaydet').onclick();
+    assert.equal(writes.length, 0, reason);
+    if (reason === 'stale') assert.match(field('donem-mesaj').textContent, /başka bir oturum/);
+  }
 });
 
 test('portal card search handles Turkish letters, reference, employee number and type safely', async () => {
@@ -462,6 +646,66 @@ test('portal blocks approvals and rejections after a period or payload change', 
     assert.equal(server.writes.length, 0);
     assert.equal(pc.run('_portalKararSuruyor'), false);
     assert.equal(pc.run('_portalBildirimler.length'), 1);
+  }
+});
+
+async function correctionBrowser() {
+  const {pc, server} = await portalBrowser();
+  const correction = {...request, tur:'yillik', gunler:[8, 10],
+    oncekiOnay:{tur:'mazeret', gunler:[6, 7, 8], referans:'OLD-1'}};
+  server.docs.set(requestPath, correction);
+  pc.run(`_portalBildirimler = [${JSON.stringify(correction)}];
+    personelListesi[0].mazeretler = [6, 8, 12];`);
+  return {pc, server};
+}
+
+test('a correction previews and removes only old matching marks in the atomic approval', async () => {
+  const {pc, server} = await correctionBrowser();
+  pc.run("portalIzleri = [{pid:'person-1',ref:'OLD-1',gunler:[6,8]}]");
+  pc.run('confirm = text => { globalThis.question = text; return true; }');
+  const card = pc.run('portalKartHtml(_portalBildirimler[0], 0)');
+  assert.match(card, /Önceki onay \(OLD-1\)/);
+  assert.match(card, /Yeni talep · Yıllık İzin · 8, 10 Eylül/);
+  assert.match(card, /Kaldırılacak · Mazeret · 6, 8 Eylül/);
+  assert.match(card, /Farklı işaretler korunacak · 7 Eylül/);
+  await pc.run('portalBildirimUygula(0, {})');
+  assert.match(pc.run('question'), /Kaldırılacak · Mazeret · 6, 8 Eylül/);
+  const p = server.docs.get(MONTH).personelListesi[0];
+  assert.deepEqual(p.mazeretler, [12]);
+  assert.deepEqual(p.egitimler, [7, 9]);
+  assert.deepEqual(p.yillikIzinler, [8, 10]);
+  assert.deepEqual(server.docs.get(MONTH).portalIzleri, []);
+  assert.equal(server.docs.get(requestPath).durum, 'onaylandi');
+});
+
+test('yıllık izinden mazerete geçişin kaynağı aynı işlemde saklanır ve sonradan silinebilir', async () => {
+  const {pc,server} = await portalBrowser();
+  const change = {...request,tur:'mazeret',gunler:[8,10],oncekiOnay:{tur:'yillik',gunler:[4],referans:'ESK123'}};
+  server.docs.set(requestPath, change);
+  pc.run(`_portalBildirimler = [${JSON.stringify(change)}]; personelListesi[0].yillikIzinler=[4];`);
+  await pc.run('portalBildirimUygula(0, {})');
+  const data = server.docs.get(MONTH);
+  assert.deepEqual(data.personelListesi[0].yillikIzinler, []);
+  assert.deepEqual(data.portalIzleri, [{pid:'person-1', ref:'R-1', gunler:[8,10]}]);
+  const tekrar = browser(server);
+  await tekrar.run('yukle({yil:2026,ay:9})');
+  const plan = tekrar.run(`portalAktarimPlani([], [{ad:'Test personel',eylem:'sil',
+    onceki:{tur:'mazeret',referans:'R-1',durum:'onaylandi'}}], portalIzleri)`);
+  assert.deepEqual(clone(plan.degisen[0].gunler), []);
+});
+
+test('correction cancellation, collision, stale metadata and rejection leave the schedule unchanged', async () => {
+  for (const reason of ['cancel', 'collision', 'stale', 'reject']) {
+    const {pc, server} = await correctionBrowser();
+    if (reason === 'cancel') pc.run('confirm = () => false');
+    if (reason === 'collision') pc.run('personelListesi[0].raporlar = [10]');
+    if (reason === 'stale') server.docs.get(requestPath).oncekiOnay.gunler = [12];
+    const before = clone(pc.run('personelListesi'));
+    await pc.run(reason === 'reject' ? 'portalBildirimReddet(0, {})' : 'portalBildirimUygula(0, {})');
+    assert.deepEqual(clone(pc.run('personelListesi')), before, reason);
+    assert.equal(server.writes.length, reason === 'reject' ? 1 : 0, reason);
+    assert.equal(server.docs.get(requestPath).durum, reason === 'reject' ? 'reddedildi' : 'bekliyor');
+    assert.equal(server.docs.get(MONTH)._meta.revision, 4);
   }
 });
 

@@ -1,7 +1,7 @@
 """Mazeret portalı testleri — Firebase/OR-Tools gerektirmez.
 
 Çalıştır: python functions/_portal_test.py
-Kapsam: normalizasyon, hash/tuz davranışı, token imzası, ay penceresi,
+Kapsam: normalizasyon, hash/tuz davranışı, token imzası, gönderim dönemleri,
 gün doğrulama ve bildirim imzasının idempotentliği.
 """
 
@@ -114,18 +114,22 @@ def test_token():
     kontrol("bos string reddedilir", kp.token_dogrula("", simdi) is None)
 
 
-def test_ay_penceresi():
-    print("ay_penceresi / yil_ay_dogrula")
-    simdi = datetime(2026, 11, 11, tzinfo=kp.TR_TZ)
-    kontrol("bu ay + 2 ay", kp.ay_penceresi(simdi) == [(2026, 11), (2026, 12), (2027, 1)])
-    kontrol("bu ay gecerli", kp.ay_gecerli_mi(2026, 11, simdi))
-    kontrol("gelecek ay gecerli", kp.ay_gecerli_mi(2026, 12, simdi))
-    kontrol("2 ay sonra gecerli", kp.ay_gecerli_mi(2027, 1, simdi))
-    kontrol("3 ay sonra gecersiz", not kp.ay_gecerli_mi(2027, 2, simdi))
-    kontrol("gecmis ay gecersiz", not kp.ay_gecerli_mi(2026, 10, simdi))
-    kontrol("yil donumu dogru", kp.yil_ay_dogrula(2027, 1, simdi) == (2027, 1))
-    kontrol("gecersiz ay reddedilir", beklenen_hata(kp.yil_ay_dogrula, 2026, 13, simdi))
-    kontrol("bool yil reddedilir", beklenen_hata(kp.yil_ay_dogrula, True, 11, simdi))
+def test_donem():
+    print("donem_acik_mi / yil_ay_dogrula")
+    bas = datetime(2026, 11, 11, tzinfo=kp.TR_TZ)
+    bit = bas + timedelta(hours=2)
+    donem = {"yil": 2027, "ay": 5, "baslangic": bas, "bitis": bit}
+    kontrol("tanimsiz kapali", not kp.donem_acik_mi("2027-05", None, bas))
+    kontrol("yanlis belge adi kapali", not kp.donem_acik_mi("2027-06", donem, bas))
+    kontrol("saat dilimi gerekli", not kp.donem_acik_mi("2027-05", dict(donem, bitis=bit.replace(tzinfo=None)), bas))
+    kontrol("gecersiz tarihler kapali", not kp.donem_acik_mi("2027-05", dict(donem, bitis=bas), bas))
+    kontrol("oncesi kapali", not kp.donem_acik_mi("2027-05", donem, bas - timedelta(seconds=1)))
+    kontrol("baslangic dahil", kp.donem_acik_mi("2027-05", donem, bas))
+    kontrol("bitisten hemen once acik", kp.donem_acik_mi("2027-05", donem, bit - timedelta(microseconds=1)))
+    kontrol("bitis haric", not kp.donem_acik_mi("2027-05", donem, bit))
+    kontrol("yil donumu dogru", kp.yil_ay_dogrula(2027, 1) == (2027, 1))
+    kontrol("gecersiz ay reddedilir", beklenen_hata(kp.yil_ay_dogrula, 2026, 13))
+    kontrol("bool yil reddedilir", beklenen_hata(kp.yil_ay_dogrula, True, 11))
 
 
 def test_gunler():
@@ -201,7 +205,7 @@ def main():
     test_tc_son6()
     test_hash_ve_tuz()
     test_token()
-    test_ay_penceresi()
+    test_donem()
     test_gunler()
     test_tur_ve_not()
     test_referans_ve_imza()

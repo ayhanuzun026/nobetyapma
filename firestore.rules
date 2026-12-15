@@ -58,6 +58,31 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Başvuru aralığı hedef aydan önce başlayabilir.
+    match /mazeret_donemleri/{donemId} {
+      function gecerliDonem() {
+        let veri = request.resource.data;
+        let alanlar = ['yil', 'ay', 'baslangic', 'bitis', 'guncelleme', 'guncelleyen'];
+        return veri.keys().hasAll(alanlar) && veri.keys().hasOnly(alanlar)
+          && veri.yil is int && veri.yil >= 2000 && veri.yil <= 2200
+          && veri.ay is int && veri.ay >= 1 && veri.ay <= 12
+          && donemId == string(veri.yil) + (veri.ay < 10 ? '-0' : '-') + string(veri.ay)
+          && veri.baslangic is timestamp && veri.bitis is timestamp
+          && veri.baslangic < veri.bitis
+          && veri.guncelleme == request.time
+          && veri.guncelleyen == request.auth.uid;
+      }
+
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && gecerliDonem();
+    }
+
+    // İşlem geçmişini yalnız sunucu yazar. Yönetici kayıtları inceleyebilir.
+    match /mazeret_hareketleri/{hareketId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // mazeret_bildirimleri: personel portaldan yazar (fonksiyon üzerinden),
     // admin panele okuyup durum günceller. İstemci doğrudan yazamaz.
     match /mazeret_bildirimleri/{bildirimId} {

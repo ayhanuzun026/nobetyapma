@@ -1419,8 +1419,8 @@ def debug_event_log(req: https_fn.Request) -> https_fn.Response:
 # ============================================
 # Bu üç endpoint personelin Google hesabı olmadığı için _authorized() ile
 # korunmaz; kendi kimlik/güvenlik katmanlarını kullanır. Ayrıntı:
-# kadro_portal.py. Yönetici endpoint'i (kadro_yukle) Firebase ID token +
-# admin UID allowlist ile korunur.
+# kadro_portal.py. Kadro yükleme ve yönetici mazeret işlemleri Firebase ID
+# token ve yönetici UID listesiyle korunur.
 
 # firestore.rules içindeki isAdmin() listesiyle AYNI tutulmalıdır.
 ADMIN_UIDLER = frozenset({
@@ -1439,7 +1439,7 @@ def _admin_mi(req) -> bool:
     try:
         kimlik = fb_auth.verify_id_token(token)
     except Exception as exc:
-        logger.warning("kadro_yukle: geçersiz kimlik token'ı: %s", exc)
+        logger.warning("Yönetici kimliği doğrulanamadı (%s)", type(exc).__name__)
         return False
     return str(kimlik.get("uid") or "") in ADMIN_UIDLER
 
@@ -1526,10 +1526,15 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
                      "Bilgilerinizi kontrol edin veya yöneticiye başvurun."
         }, status=403)
 
-    aylar = kp.ay_penceresi()
+    takvim_eksik = False
     try:
-        bildirimler = kp.takvim_bildirimleri(kadro["id"], aylar)
-        takvim_eksik = False
+        aylar = kp.bildirim_donemleri()
+    except Exception as exc:
+        logger.warning("Portal dönemleri okunamadı (%s)", type(exc).__name__)
+        aylar = []
+        takvim_eksik = True
+    try:
+        bildirimler = kp.takvim_bildirimleri(kadro["id"])
     except Exception as exc:
         # Takvim kesintisi girişi engellemesin. Belge yollarını günlüğe yazma.
         logger.warning("Portal takvimi okunamadı (%s)", type(exc).__name__)
@@ -1540,7 +1545,8 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         "token": kp.token_uret(kadro["id"]),
         "ad": kadro["ad"],
         "birim": kadro["birim"],
-        "aylar": [{"yil": y, "ay": a} for y, a in aylar],
+        "sunucuZamani": int(time.time() * 1000),
+        "aylar": aylar,
         "bildirimler": bildirimler,
         "takvimEksik": takvim_eksik,
         "turlar": list(kp.GECERLI_TURLER),
@@ -1549,7 +1555,7 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
 
 @https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
 def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
-    """Doğrulanmış personelden mazeret/izin bildirimini kaydeder."""
+    """Personel bildirimlerini ve yetkili yöneticinin mazeret değişikliklerini kaydeder."""
     if req.method == 'OPTIONS':
         return _cors_preflight()
     ayar_hatasi = _portal_ayarlari_kontrol(req)
@@ -1561,26 +1567,57 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     data = req.get_json(silent=True)
     if not isinstance(data, dict):
         return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
-    ip_h = kp.ip_hash(_istemci_ip(req))
-
-    kadro_doc_id = kp.token_dogrula(data.get("token"))
-    if not kadro_doc_id:
-        return _json_response({
-            "error": "Oturumun süresi doldu. Lütfen telefon ve TC bilgilerinizle "
-                     "tekrar giriş yapın."
-        }, status=401)
+    yonetici = "yoneticiId" in data
+    if yonetici:
+        if not _admin_mi(req):
+            return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, status=401)
+        kadro_doc_id, ip_h = None, ""
+    else:
+        kadro_doc_id = kp.token_dogrula(data.get("token"))
+        if not kadro_doc_id:
+            return _portal_yaniti({
+                "error": "Oturumun süresi doldu. Lütfen telefon ve TC bilgilerinizle "
+                         "tekrar giriş yapın."
+            }, status=401)
+        ip_h = kp.ip_hash(_istemci_ip(req))
 
     toplu = "bildirimler" in data
-    simdi = datetime.now(kp.TR_TZ)
+    duzeltme = None
     try:
-        satirlar = kp.bildirimleri_dogrula(data["bildirimler"] if toplu else [data], simdi)
+        ham = data["bildirimler"] if toplu else [data]
+        tekil = {"duzeltme", "yoneticiId", "sil"}
+        if toplu and (tekil.intersection(data) or (isinstance(ham, list) and any(
+                isinstance(b, dict) and tekil.intersection(b) for b in ham))):
+            raise ValueError("Her düzeltme veya silme işlemini ayrı gönderin.")
+        satirlar = kp.bildirimleri_dogrula(ham)
+        sil = data.get("sil", False)
+        if not isinstance(sil, bool):
+            raise ValueError("Silme seçeneği doğru veya yanlış olmalıdır.")
+        if "duzeltme" in data:
+            satir = satirlar[0]
+            duzeltme = kp.duzeltme_dogrula(data["duzeltme"], satir["yil"], satir["ay"])
+            if "not" not in data or yonetici:
+                satir.pop("not")
+        if yonetici:
+            kp.yonetici_id_dogrula(data["yoneticiId"])
+        if sil or yonetici:
+            if not duzeltme or duzeltme["tur"] != "mazeret" or satirlar[0]["tur"] != "mazeret":
+                raise ValueError("Bu işlem yalnızca mevcut bir mazeret için yapılabilir.")
+            if sil and duzeltme["gunler"] != satirlar[0]["gunler"]:
+                raise ValueError("Silinecek günler mevcut mazeretle eşleşmelidir.")
     except ValueError as ve:
-        return _json_response({"error": str(ve)}, status=400)
+        return _portal_yaniti({"error": str(ve)}, status=400)
 
     try:
-        sonuc = kp.bildirimleri_yaz(kadro_doc_id, satirlar, ip_h, simdi)
+        sonuc = kp.bildirimleri_yaz(kadro_doc_id, satirlar, ip_h, duzeltme=duzeltme,
+                                    yonetici_id=data.get("yoneticiId"), sil=sil)
     except kp.BildirimEngeli as engel:
-        return _json_response({"error": str(engel)}, status=engel.durum)
+        hata = {"error": str(engel)}
+        if engel.kod:
+            hata["kod"] = engel.kod
+        if engel.donem:
+            hata["donem"] = engel.donem
+        return _portal_yaniti(hata, status=engel.durum)
 
     if toplu:
         return _portal_yaniti({"ok": True, "bildirimler": sonuc}, status=200)

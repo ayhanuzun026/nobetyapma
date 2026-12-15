@@ -23,14 +23,15 @@ function preparation() {
     gorevKotaOverrides: {}, gorevHavuzlari: {}, getOzelGorevler: () => [],
     normalizeGorevAdi: s => s, hedeflerBayatMi: () => false,
     cozumGirdiImzasiOlustur: () => 'current', cozumGecerliMi: () => false,
-    hazirlikKapasiteSonucu: null, hedefTablosuGuncelle() {},
+    hazirlikKapasiteSonucu: null, mazeretKiyas: null, bekleyenHazirlikKarari: null, hedefTablosuGuncelle() {},
     kaydetDebounced() {}, ozelGorevSectionGuncelle() {},
     render(total = required) {
       ctx.hazirlikAnaliziGoster(required, total, 31);
       return panel.innerHTML;
     }
   };
-  const names = ['getGunTipi', 'personelIzinliMi', 'personelIzinGunSet', 'personelIzinGunSayisi',
+  const names = ['getGunTipi', 'getGunSayisi', 'personelIzinliMi', 'personelIzinGunSet', 'personelIzinGunSayisi',
+    'mazeretKiyasOlustur', 'hazirlikTakvimi', 'mazeretRiskHtml', 'portalHazirlikGuncelle',
     'araGunIhlaliVar', 'kisiMusaitlikHesapla', 'escapeHtml', 'manuelAtamaSlotIdxBul',
     'ortoolsOnKontrolYap', 'hazirlikAnaliziGoster', 'hedefDuzenle', 'hedefleriHesaplaOrtoolsAsync',
     'yillikDengeGoster', 'hedefKapasitesiniDogrula'];
@@ -121,6 +122,108 @@ test('two fixed staff cannot cover the remaining third slot', () => {
   assert.match(text, /Kritik sorun var/);
   assert.match(text, /1\. gün \(0 kişi, 1 görev\)/);
   assert.doesNotMatch(text, /Tahmini Bos Slot|Hazir|Kapasite doğrulandı/);
+});
+
+test('calendar counts overlapping leave once and compares available staff with open slots only', () => {
+  const ui = preparation();
+  ui.personelListesi.length = 5;
+  const [a, b, c, d, e] = ui.personelListesi;
+  a.mazeretler = [1, 1];
+  a.yillikIzinler = [1, 2];
+  b.egitimler = [1];
+  c.raporlar = [1];
+  d.nobetIzinleri = [1];
+  ui.manuelAtamalar = [{ personelId: e.id, gun: 1, gorevId: 0 }];
+  const { gunler } = ui.portalHazirlikGuncelle([], false);
+  assert.equal(gunler[0].mazeretli, 4);
+  assert.equal(gunler[0].musaitSayisi, 0);
+  assert.equal(gunler[0].kalanSlot, 2);
+  assert.equal(gunler[0].risk, 'kritik');
+  assert.equal(gunler[1].musaitSayisi, 3);
+  assert.equal(gunler[1].risk, 'uyari');
+  assert.equal(gunler[3].risk, 'iyi');
+  assert.match(ui.render(), /heat-cell heat-4/);
+});
+
+test('all Saturdays and Sundays trigger a warning regardless of Friday or holiday duty type', () => {
+  const ui = preparation();
+  const weekends = [3, 4, 10, 11, 17, 18, 24, 25, 31];
+  ui.resmiTatiller = [{ gun: 3, tip: 'prs' }, { gun: 29, tip: 'cmt' }];
+  Object.assign(ui.personelListesi[0], { ad: '<A>', mazeretler: weekends });
+  ui.personelListesi[1].mazeretler = [...weekends.slice(1), 2, 9, 16, 23, 30, 29];
+  const result = ui.portalHazirlikGuncelle([], false);
+  assert.deepEqual(Array.from(result.kapali), ['<A>']);
+  const text = ui.mazeretRiskHtml(result);
+  assert.match(text, /&lt;A&gt;/);
+  assert.doesNotMatch(text, /<A>/);
+  assert.match(text, /karşılaştırma yapılmadı/);
+});
+
+test('increase uses the previous three months with recorded MZ data and unambiguous identity', () => {
+  const ui = preparation();
+  const days = count => Array.from({ length: count }, (_, i) => i + 1);
+  ui.personelListesi = [
+    { id: 100, sicil: 'X', ad: 'A', mazeretler: [...days(6), 6, 32] },
+    { id: 2.25, ad: 'B', mazeretler: days(10) },
+    { id: 3, sicil: 'Z', ad: 'C', mazeretler: days(10) },
+    { id: 4, ad: 'D', mazeretler: days(4), raporlar: [5, 6, 7] },
+  ];
+  const month = (ay, n) => ({ yil: 2026, ay, personelListesi: [
+    { id: 1, sicil: 'X', mazeretler: [...days(n), 1, 0, 33] },
+    { id: '2.25', mazeretler: days(7) },
+    { id: 3, sicil: 'Y', mazeretler: days(2) },
+    { id: 4, mazeretler: days(2) }
+  ] });
+  const empty = { yil: 2026, ay: 8, personelListesi: [{ id: 100, sicil: 'X', mazeretler: [] }] };
+  const history = [month(6, 20), month(7, 4), empty, month(9, 2), month(9, 20), month(10, 20), month(11, 20)];
+  const { karsilastirilan, artis } = ui.portalHazirlikGuncelle(history, false);
+  assert.equal(karsilastirilan, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(artis)), [{ ad: 'A', adet: 6, aySayisi: 2, ortalama: 3 }]);
+  ui.personelListesi[1].mazeretler.push(11);
+  assert.match(ui.render(), /B · 2 ay ortalaması 7 gün → bu ay 11 gün/);
+  ui.personelListesi = ui.personelListesi.map(p => ({ ...p }));
+  assert.match(ui.render(), /karşılaştırma yapılmadı/);
+  assert.equal(ui.portalHazirlikGuncelle([empty], false).karsilastirilan, 0);
+});
+
+test('comparison crosses the new year and ignores duplicate employee numbers on either side', () => {
+  const ui = preparation();
+  ui.getYilAy = () => ({ yil: 2027, ay: 1 });
+  ui.personelListesi = [{ id: '1', sicil: 'X', mazeretler: [1, 2, 3, 4], ad: 'A' }];
+  const history = [{ yil: 2026, ay: 12, personelListesi: [{ id: '2', sicil: 'X', mazeretler: [2] }] }];
+  const compare = () => ui.portalHazirlikGuncelle(history, false);
+  assert.equal(compare().artis.length, 1);
+  ui.personelListesi.push({ id: '3', sicil: 'X', mazeretler: [], ad: 'B' });
+  assert.equal(compare().karsilastirilan, 0);
+  ui.personelListesi.pop();
+  history[0].personelListesi.push({ id: '1', sicil: 'X', mazeretler: [1, 2] });
+  assert.equal(compare().karsilastirilan, 0);
+});
+
+test('ledger closure refreshes local panels without saving, invalidating a plan or changing targets', () => {
+  const ui = preparation();
+  const panels = Object.fromEntries(['portal-analiz', 'portal-risk', 'hazirlik-analizi', 'inp-aragun']
+    .map(id => [id, { style: {}, innerHTML: '', value: '2' }]));
+  panels['portal-risk'].querySelector = () => ({ open: true });
+  ui.document.getElementById = id => panels[id];
+  ui.kaydetDebounced = ui.hedefleriBayatIsaretle = () => assert.fail('Unexpected write');
+  delete ui.personelListesi[0].hedef;
+  const before = JSON.stringify(ui.personelListesi);
+  ui.portalHazirlikGuncelle([], false);
+  assert.equal(panels['hazirlik-analizi'].innerHTML, '');
+  ui.portalHazirlikGuncelle([], true);
+  assert.match(panels['portal-risk'].innerHTML, /<details open>/);
+  assert.match(panels['portal-analiz'].innerHTML, /Defter kapandı/);
+  assert.match(panels['hazirlik-analizi'].innerHTML, /Günlük mazeret yoğunluğu/);
+  assert.equal(JSON.stringify(ui.personelListesi), before);
+  ui.bekleyenHazirlikKarari = {};
+  panels['hazirlik-analizi'].innerHTML = 'pending';
+  ui.portalHazirlikGuncelle([], true);
+  assert.equal(panels['hazirlik-analizi'].innerHTML, 'pending');
+  ui.personelListesi = [];
+  ui.portalHazirlikGuncelle([], false);
+  assert.equal(panels['portal-risk'].hidden, true);
+  assert.equal(panels['portal-analiz'].innerHTML, '');
 });
 
 test('current capacity, stale capacity, locks and surplus have distinct messages', () => {
