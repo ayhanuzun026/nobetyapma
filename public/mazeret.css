@@ -134,6 +134,7 @@ textarea {display:block; resize:vertical; padding:12px}
 #diger-taslaklar {color:var(--vurgu)}
 #btn-listeye-ekle {width:100%; min-height:46px; margin-top:18px; border-color:var(--vurgu); background:var(--hafif); font-size:1rem}
 #liste-alani {border-top:1px solid var(--cizgi); margin-top:22px; padding-top:16px}
+#liste-sonuc {background:var(--nane); color:var(--yesil); padding:10px 12px; border-radius:10px; font-size:.9rem; font-weight:600; margin:0 0 12px}
 #liste-alani h3 {font-size:1.04rem}
 #liste-sayisi {color:var(--soluk); font-size:.85rem}
 #liste-ipucu {margin-top:0; text-align:center}

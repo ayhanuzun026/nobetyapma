@@ -57,6 +57,12 @@
             "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
           }
         ]
+      },
+      {
+        "source": "/mazeret.*",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
+        ]
       }
     ],
     "rewrites": [

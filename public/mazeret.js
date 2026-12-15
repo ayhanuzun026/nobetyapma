@@ -112,7 +112,7 @@ function oturumuKapat() {
     'ozet-not', 'basari-metni', 'referans-kod', 'kopya-durum', 'secim-gunler', 'secim-sayisi',
     'ay-secici', 'gun-izgara', 'diger-taslaklar', 'kontrol-aciklama', 'bildirim-listesi',
     'toplu-ozet', 'toplu-referans', 'duzenleme', 'liste-sayisi', 'takvim-satirlari',
-    'takvim-cakisma', 'durum-anahtar']) el(id).textContent = '';
+    'takvim-cakisma', 'durum-anahtar', 'liste-sonuc']) el(id).textContent = '';
   el('takvim-kayitlar').querySelector('summary').textContent = '';
   kartGoster('kimlik');
 }
@@ -329,6 +329,7 @@ function takvimIsaretleriniGuncelle() {
 
 function secimiGuncelle() {
   const gunler = siraliGunler();
+  el('liste-sonuc').hidden = true;
   takvimIsaretleriniGuncelle();
   oturum.aylar.forEach((a, i) => {
     const b = el('ay-secici').children[i];
@@ -342,6 +343,8 @@ function secimiGuncelle() {
   el('secim-sayisi').textContent = gunler.length ? `${gunler.length} gün seçildi` : 'Henüz gün seçilmedi';
   el('secim-gunler').textContent = gunOzeti(gunler);
   el('btn-listeye-ekle').disabled = el('btn-temizle').disabled = !gunler.length;
+  el('btn-listeye-ekle').textContent = oturum.duzenlenen ? 'Değişiklikleri kaydet'
+    : gunler.length ? `+ Listeye ekle (${gunler.length} gün)` : '+ Listeye ekle';
   incelemeDugmesi();
 }
 
@@ -444,7 +447,6 @@ function duzenle(kayit) {
   oturum.duzenlenen = kayit;
   el('liste-alani').hidden = !!kayit;
   el('duzenleme').hidden = el('btn-vazgec').hidden = !kayit;
-  el('btn-listeye-ekle').textContent = kayit ? 'Değişiklikleri kaydet' : '+ Listeye ekle';
   if (kayit) {
     el('duzenleme').textContent = `Düzenleniyor · ${bildirimMetni(kayit)}`;
     oturum.oncekiAy = aktif;
@@ -459,7 +461,8 @@ function duzenle(kayit) {
 function listeyeEkle() {
   if (!aktif.gunler.size) return;
   const kayit = taslagiOku();
-  if (oturum.duzenlenen) {
+  const duzenleme = !!oturum.duzenlenen;
+  if (duzenleme) {
     const taslak = oturum.aylar.find(a => a.yil === aktif.yil && a.ay === aktif.ay);
     const cakisan = kayit.gunler.filter(g => taslak.gunler.has(g));
     if (cakisan.length) return uyari(`${gunOzeti(cakisan)} ${ayAdi(aktif)} henüz eklemediğiniz seçimlerinizde var.`);
@@ -472,8 +475,11 @@ function listeyeEkle() {
     taslagiTemizle();
     listeyiCiz();
     aySec(aktif);
-    el('liste-alani').scrollIntoView({block: 'nearest'});
   }
+  const sonuc = el('liste-sonuc');
+  sonuc.textContent = `✓ ${bildirimMetni(kayit)} ${duzenleme ? 'güncellendi' : 'listeye eklendi'}.`;
+  sonuc.hidden = false;
+  sonuc.scrollIntoView({block: 'center'});
 }
 
 function incele() {

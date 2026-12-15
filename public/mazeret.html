@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css">
-  <script defer src="mazeret.js"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261215-2">
+  <script defer src="mazeret.js?v=20261215-2"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -118,12 +118,13 @@
               <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Kısa bir not ekleyebilirsiniz"></textarea>
               <p class="ipucu">Not çizelgede görünmez. Sağlık bilgisi paylaşmayın.</p>
             </div>
-            <button class="ikincil" id="btn-listeye-ekle" disabled>+ Listeye ekle</button>
+            <button type="button" class="ikincil" id="btn-listeye-ekle" disabled>+ Listeye ekle</button>
             <button class="alt" id="btn-vazgec" hidden>Düzenlemeden vazgeç</button>
             <p class="ipucu" id="diger-taslaklar" hidden></p>
           </div>
         </div>
         <div id="liste-alani">
+          <p id="liste-sonuc" role="status" hidden></p>
           <div class="satir" id="liste-baslik" hidden>
             <h3>Gönderilecekler</h3>
             <span id="liste-sayisi" role="status"></span>

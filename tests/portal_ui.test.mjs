@@ -22,7 +22,7 @@ const csp = JSON.parse(readFileSync('firebase.json')).hosting.headers[0].headers
 
 async function sayfa(t, url = '/mazeret.html', yanitlar = [], kimlik = oturum) {
   tarayici ??= await chromium.launch({executablePath, headless: true});
-  const p = await tarayici.newPage({viewport: {width: 390, height: 844}, locale: 'tr-TR'});
+  const p = await tarayici.newPage({viewport: {width: 390, height: 844}, locale: 'tr-TR', hasTouch: true});
   p.setDefaultTimeout(5000);
   const hatalar = [], istekler = [];
   p.on('pageerror', err => hatalar.push(err.message));
@@ -67,6 +67,34 @@ async function gorunum(p, isim, genislik, secici = 'main') {
     await p.screenshot({path: `${process.env.PORTAL_PREVIEW}/${isim}-${genislik}.png`, fullPage: secici === 'main'});
   }
 }
+
+portalTest('Telefon ekranında takvimden seçilen gün tek dokunuşla listeye eklenir', async t => {
+  const {p, istekler} = await sayfa(t, '/mazeret.html?donem=2028-01');
+  await p.setViewportSize({width: 360, height: 720});
+  const versions = await p.evaluate(() => Array.from(
+    document.querySelectorAll('script[src], link[rel="stylesheet"]'),
+    tag => new URL(tag.src || tag.href).searchParams.get('v')
+  ));
+  assert.equal(versions.length, 2);
+  assert.ok(versions[0] && versions[0] === versions[1]);
+  await giris(p);
+  const ekle = p.locator('#btn-listeye-ekle');
+  assert.ok(await ekle.isDisabled());
+  for (const gun of [4, 17]) {
+    await p.tap('[data-gun="' + gun + '"]');
+    assert.ok(await ekle.isEnabled());
+    assert.match(await ekle.textContent(), /1 gün/);
+    await ekle.tap();
+    assert.ok(await ekle.isDisabled());
+    assert.ok(await p.isVisible('#liste-sonuc'));
+    assert.match(await p.textContent('#liste-sonuc'), new RegExp(gun + ' Ocak 2028 listeye eklendi'));
+    assert.ok(await p.isDisabled('[data-gun="' + gun + '"]'));
+  }
+  assert.equal(await p.locator('#bildirim-listesi article').count(), 2);
+  await p.tap('#btn-incele');
+  assert.equal(await p.locator('#toplu-ozet article').count(), 2);
+  assert.equal(istekler.length, 1);
+});
 
 portalTest('Üç telefon biçimi aynı numarayı gönderir ve şifrenin başındaki sıfırları korur', async t => {
   const {p, istekler} = await sayfa(t);
