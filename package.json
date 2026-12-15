@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:frontend": "node --test tests/frontend_regression.test.mjs",
+    "test:frontend": "node --test tests/frontend_regression.test.mjs tests/history_import.test.mjs tests/preparation.test.mjs",
     "test:config": "node --test tests/config_regression.test.mjs",
     "test:sync": "node --test tests/cloud_sync.test.mjs tests/result_persistence.test.mjs",
     "test:rules": "node --test tests/firebase_rules.test.mjs",

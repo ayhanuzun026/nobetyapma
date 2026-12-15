@@ -814,6 +814,12 @@
     .preview-empty {
       color: #cbd5e1;
     }
+    .denge-kart { margin-top:12px; padding:12px 15px; border:1px solid #cbdde8; border-radius:10px; background:#f6fafc; color:#18394c; font-size:13px; }
+    .denge-kart summary { cursor:pointer; font-weight:700; line-height:2; }
+    .denge-kart label { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0 6px; }
+    .denge-kart select { padding:7px; border:1px solid #b2c7d7; border-radius:6px; max-width:100%; background:white; color:#173449; }
+    .denge-kart .custom-table th[scope="row"] { text-align:left; color:#173449; background:#e8f1f6; }
+    .denge-kart p { margin:8px 0; }
   </style>
 </head>
 
@@ -1307,6 +1313,8 @@
             title="Hedefleri hızlıca yeniden hesaplatır">
             <i class="fa-solid fa-bullseye"></i> Hedefleri Görüntüle
           </button>
+          <button id="hedef-kapasite-kontrol" class="btn btn-sm btn-secondary" type="button"
+            onclick="hedefKapasitesiniDogrula(this)">Kapasiteyi kontrol et</button>
           <button class="btn btn-warning btn-sm" onclick="verileriSifirla()"
             title="Tüm hesaplamaları ve cache'i temizle">
             <i class="fa-solid fa-trash-can"></i> Sıfırla
@@ -1319,6 +1327,7 @@
 
       <!-- Uyarılar -->
       <div id="hedef-uyarilar" class="mt-3"></div>
+      <div id="yillik-denge" hidden></div>
 
       <!-- Hedef Tablosu -->
       <div class="table-responsive mt-3">
@@ -1789,6 +1798,12 @@
       hazirlikKismiCozumOnayi = null;
       aktifPlanKontrati = null;
       aktifPlanHash = null;
+      window.ortoolsIstatistikler = null;
+      const dengePaneli = document.getElementById('yillik-denge');
+      if (dengePaneli) {
+        dengePaneli.hidden = true;
+        dengePaneli.innerHTML = '';
+      }
       const hazirlikPaneli = document.getElementById('hazirlik-analizi');
       if (hazirlikPaneli) {
         hazirlikPaneli.innerHTML = '';
@@ -1952,7 +1967,7 @@
     } else {
       document.getElementById('login-screen').style.display = 'none';
       document.getElementById('main-app').style.display = 'block';
-      Promise.resolve().then(() => yukle());
+      document.addEventListener('DOMContentLoaded', () => yukle(), { once: true });
     }
 
     // Firebase auth hata kodunu kullanıcı diline çevirir. Kod HER ZAMAN
@@ -3037,29 +3052,138 @@
         .replace(/\s+/g, ' ');
     }
 
+    function gecmisHucreDegeri(cell) {
+      const val = cell.value;
+      if (val?.richText) return val.richText.map(r => r.text).join('');
+      if (val && typeof val === 'object' && val.result !== undefined) return val.result;
+      return val;
+    }
+
+    function gecmisAdedi(val, gorevMi = false) {
+      if (val == null || String(val).trim() === '') return null;
+      const metin = String(val).trim();
+      const eslesme = metin.match(gorevMi ? /^(?:x\s*)?(\d+)$/i : /^(\d+)$/);
+      return eslesme && Number.isSafeInteger(Number(eslesme[1])) ? Number(eslesme[1]) : NaN;
+    }
+
+    function gecmisExcelUygula(sheet, bloklar, alanlar, gorevMi) {
+      // Bütün satırları onaydan önce doğrula. Personel ve yılı ayrı tutarak
+      // farklı ay bloklarını birleştir, aynı aya iki kaynaktan yazma.
+      const kisiler = new Map();
+      for (const kisi of personelListesi) {
+        const ad = normalizeAd(kisi.ad);
+        kisiler.set(ad, kisiler.has(ad) ? null : kisi);
+      }
+      const atlanan = new Set();
+      const plan = new Map();
+      const donemler = new Set();
+      const eksikDonemler = new Set();
+      let eklenen = 0, degisen = 0, silinebilir = 0;
+      for (const { yil, ayBloklari, veriBaslangic, veriSon } of bloklar) {
+        if (new Set(ayBloklari.map(b => b.ay)).size !== ayBloklari.length) {
+          throw new Error(yil + ' yılı için aynı ay başlığı tekrarlanıyor.');
+        }
+        for (let r = veriBaslangic; r <= veriSon; r++) {
+          const satir = sheet.getRow(r);
+          const ad = String(gecmisHucreDegeri(satir.getCell(2)) ?? '').trim();
+          const anahtar = normalizeAd(ad);
+          if (!anahtar || anahtar.includes('ad soyad') || anahtar === 'sira') continue;
+          const kisi = kisiler.get(anahtar);
+          if (!kisi) {
+            atlanan.add(ad + (kisi === null ? ' (aynı isimli kişiler)' : ' (eşleşmedi)'));
+            continue;
+          }
+          for (const { ay, baslangicCol } of ayBloklari) {
+            const sayilar = Object.create(null);
+            alanlar.forEach((alan, i) => {
+              const val = gecmisHucreDegeri(satir.getCell(baslangicCol + i));
+              const sayi = gecmisAdedi(val, gorevMi);
+              if (Number.isNaN(sayi)) {
+                throw new Error(r + '. satır, ' + (baslangicCol + i) + '. sütun için sıfır veya pozitif tam sayı girin.');
+              }
+              if (sayi !== null) sayilar[alan] = sayi;
+            });
+            if (!Object.keys(sayilar).length) continue;
+            if (!plan.has(kisi)) plan.set(kisi, {});
+            const yillar = plan.get(kisi);
+            yillar[yil] ??= {};
+            if (yillar[yil][ay]) {
+              throw new Error(ad + ' için ' + AY_ISIMLERI[ay] + ' ' + yil + ' birden fazla satırda yer alıyor.');
+            }
+            yillar[yil][ay] = sayilar;
+            donemler.add(yil + '-' + String(ay).padStart(2, '0'));
+          }
+        }
+      }
+      const uyari = atlanan.size ? '\nAtlanan isim sayısı ' + atlanan.size + '\n' + [...atlanan].join(', ') : '';
+      if (!plan.size) return alert('Eşleşen ve veri içeren satır bulunamadı. Geçmiş değişmedi.' + uyari);
+
+      for (const [kisi, yillar] of plan) {
+        for (const [yil, aylar] of Object.entries(yillar)) {
+          const eskiYil = kisi.yillikGecmis?.[yil] || {};
+          for (const [ay, sayilar] of Object.entries(aylar)) {
+            const eski = (gorevMi ? eskiYil[ay]?.gorevler : eskiYil[ay]) || {};
+            for (const [alan, sayi] of Object.entries(sayilar)) {
+              if (!Object.hasOwn(eski, alan)) eklenen++;
+              else if (eski[alan] !== sayi) degisen++;
+            }
+          }
+          for (const [ay, veri] of Object.entries(eskiYil)) {
+            const alanAdlari = gorevMi ? Object.keys(veri?.gorevler || {}) : GUN_TIPLERI.filter(t => Object.hasOwn(veri || {}, t));
+            const eksik = alanAdlari.filter(t => !Object.hasOwn(aylar[ay] || {}, t)).length;
+            if (eksik) eksikDonemler.add(yil + '-' + String(ay).padStart(2, '0'));
+            silinebilir += eksik;
+          }
+        }
+      }
+
+      const tur = gorevMi ? 'Görev' : 'Gün tipi';
+      const ozet = tur + ' çetelesi · ' + plan.size + ' kişi\n' + [...donemler].sort().join(', ')
+        + '\n' + eklenen + ' yeni değer, ' + degisen + ' değişiklik. Girilen sıfırlar kaydedilir.' + uyari;
+      let yenile = false;
+      if (silinebilir) {
+        const secim = prompt(ozet + '\n\n1 — Dolu hücreleri aktar, boş hücrelerde mevcut değerleri koru.'
+          + '\n2 — Eşleşen kişi ve yıllarda bu çetele türünü yenile. Dosyada bulunmayan ' + silinebilir
+          + ' değer silinir.\nEtkilenen aylar ' + [...eksikDonemler].sort().join(', ')
+          + '\nİptal ile aktarımı durdurabilirsiniz.', '1');
+        if (secim !== '1' && secim !== '2') return;
+        yenile = secim === '2';
+      }
+      const silinen = yenile ? silinebilir : 0;
+      if (!eklenen && !degisen && !silinen) return alert('Geçmiş zaten güncel. Değişiklik yapılmadı.' + uyari);
+      const silmeOzeti = silinen ? '\nSilme yapılacak aylar ' + [...eksikDonemler].sort().join(', ') : '';
+      if (!confirm(silinen + ' değer silinecek.' + silmeOzeti + '\n' + ozet + '\nDeğişiklikleri uygulamak istiyor musunuz?')) return;
+
+      for (const [kisi, yillar] of plan) {
+        kisi.yillikGecmis ??= {};
+        for (const [yil, aylar] of Object.entries(yillar)) {
+          const yilVerisi = kisi.yillikGecmis[yil] ??= {};
+          if (yenile) {
+            for (const veri of Object.values(yilVerisi)) {
+              if (!veri) continue;
+              if (gorevMi) delete veri.gorevler;
+              else for (const tip of GUN_TIPLERI) delete veri[tip];
+            }
+          }
+          for (const [ay, sayilar] of Object.entries(aylar)) {
+            const veri = yilVerisi[ay] ??= {};
+            const hedef = gorevMi ? (veri.gorevler ??= {}) : veri;
+            Object.assign(hedef, sayilar);
+          }
+        }
+      }
+      if (gorevMi) hedefleriBayatIsaretle('Görev çeteleme geçmişi yüklendi.');
+      else hedefleriBayatIsaretle('Geçmiş Excel verisi yüklendi.');
+      ozetTablosuGuncelle();
+      kaydetDebounced();
+      alert(plan.size + ' kişinin çetelesi güncellendi.' + uyari);
+    }
+
     async function gecmisExcelYukle(input) {
       if (!input.files || !input.files[0]) return;
       const file = input.files[0];
 
-      const AY_ESLESTIR = {
-        'ocak': 1, 'şubat': 2, 'subat': 2, 'mart': 3, 'nisan': 4, 'nısan': 4,
-        'mayis': 5, 'mayıs': 5, 'haziran': 6, 'temmuz': 7, 'agustos': 8, 'ağustos': 8,
-        'eylul': 9, 'eylül': 9, 'ekim': 10, 'kasim': 11, 'kasım': 11, 'aralik': 12, 'aralık': 12
-      };
-      // Her ay bloğu 6 sütun: [0]=H.İÇİ→hici, [1]=PRŞ→prs, [2]=CUM→cum, [3]=CMT→cmt, [4]=PZR→pzr, [5]=TP→atla
-      const GUN_TIPI_SIRA = ['hici', 'prs', 'cum', 'cmt', 'pzr'];
-
-      function hucreDegerAl(cell) {
-        let val = cell.value;
-        if (val && typeof val === 'object' && val.richText) {
-          val = val.richText.map(r => r.text).join('');
-        }
-        if (val && typeof val === 'object' && val.result !== undefined) {
-          val = val.result; // formül sonucu
-        }
-        return val;
-      }
-
+      const ilkImza = cozumGirdiImzasiOlustur();
       // Bir satırda ay başlıklarını tespit et
       function ayBasliklariBul(sheet, satirNo) {
         const ayBloklari = [];
@@ -3068,14 +3192,16 @@
         let col = 3; // C sütunundan başla
         while (col <= maxCol) {
           const cell = satir.getCell(col);
-          let val = hucreDegerAl(cell);
+          let val = gecmisHucreDegeri(cell);
           if (val == null || !String(val).trim()) { col++; continue; }
-          const strVal = String(val).trim().toLowerCase();
-          if (strVal === 'toplam' || strVal === 't.n' || strVal === 'top' || strVal === 'genel toplam') break;
-          const ayNo = AY_ESLESTIR[strVal];
-          if (ayNo) {
+          const strVal = normalizeAd(val);
+          if (['toplam', 't.n', 'top', 'genel toplam', 'toplm'].includes(strVal)) break;
+          const ayNo = AY_ISIMLERI.findIndex(ad => normalizeAd(ad) === strVal);
+          if (ayNo > 0) {
             ayBloklari.push({ ay: ayNo, baslangicCol: col });
             col += 6;
+          } else if (ayBloklari.length && col === ayBloklari.at(-1).baslangicCol + 6) {
+            throw new Error(satirNo + '. satır, ' + col + '. sütundaki ay başlığı tanınmadı.');
           } else {
             col++;
           }
@@ -3090,17 +3216,17 @@
         const toplamSatir = sheet.rowCount || 500;
 
         for (let r = 1; r <= toplamSatir; r++) {
-          const aVal = hucreDegerAl(sheet.getRow(r).getCell(1));
+          const aVal = gecmisHucreDegeri(sheet.getRow(r).getCell(1));
           if (aVal == null) continue;
-          const parsed = parseInt(String(aVal));
+          const parsed = Number(String(aVal).trim());
           // Yıl satırı bulundu (2000-2100 arası sayı)
-          if (parsed >= 2000 && parsed <= 2100) {
+          if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) {
             const ayBloklari = ayBasliklariBul(sheet, r);
             if (ayBloklari.length > 0) {
               // Veri başlangıcını bul: yıl satırından sonra "Sıra" veya "Ad Soyad" içeren satır + 1
               let veriBaslangic = r + 2; // varsayılan: 2 satır sonra
               for (let s = r + 1; s <= Math.min(r + 5, toplamSatir); s++) {
-                const bVal = hucreDegerAl(sheet.getRow(s).getCell(2));
+                const bVal = gecmisHucreDegeri(sheet.getRow(s).getCell(2));
                 if (bVal && normalizeAd(String(bVal)).includes('ad soyad')) {
                   veriBaslangic = s + 1;
                   break;
@@ -3109,11 +3235,12 @@
               // Blok sonu: sonraki blok başlangıcı veya boş satırlar
               let veriSon = toplamSatir;
               for (let s = veriBaslangic; s <= toplamSatir; s++) {
-                const aCheck = hucreDegerAl(sheet.getRow(s).getCell(1));
+                const aCheck = gecmisHucreDegeri(sheet.getRow(s).getCell(1));
                 // Yeni blok başlığı (başlık metni veya büyük yıl sayısı)
-                if (aCheck && typeof aCheck === 'string' && (
+                if ((Number(aCheck) >= 2000 && Number(aCheck) <= 2100 && ayBasliklariBul(sheet, s).length)
+                    || (aCheck && typeof aCheck === 'string' && (
                   normalizeAd(aCheck).includes('hastane') || normalizeAd(aCheck).includes('çeteleme') || normalizeAd(aCheck).includes('ceteleme')
-                )) {
+                ))) {
                   veriSon = s - 1;
                   break;
                 }
@@ -3143,10 +3270,10 @@
         if (bloklar.length === 0) {
           // Eski format: A1=yıl, satır 1'de ay başlıkları, satır 4'ten veri
           let yil = null;
-          const a1Val = hucreDegerAl(sheet.getRow(1).getCell(1));
+          const a1Val = gecmisHucreDegeri(sheet.getRow(1).getCell(1));
           if (a1Val != null) {
-            const parsed = parseInt(String(a1Val));
-            if (parsed >= 2000 && parsed <= 2100) yil = parsed;
+            const parsed = Number(String(a1Val).trim());
+            if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) yil = parsed;
           }
           const ayBloklari = ayBasliklariBul(sheet, 1);
           if (ayBloklari.length > 0 && yil) {
@@ -3159,8 +3286,8 @@
           const buYil = new Date().getFullYear();
           const yilStr = prompt('Çeteleme formatı otomatik tespit edilemedi.\nYılı girin:', String(buYil));
           if (!yilStr) { input.value = ''; return; }
-          const yil = parseInt(yilStr);
-          if (isNaN(yil) || yil < 2000 || yil > 2100) {
+          const yil = Number(yilStr);
+          if (!Number.isInteger(yil) || yil < 2000 || yil > 2100) {
             alert('Geçersiz yıl: ' + yilStr);
             input.value = '';
             return;
@@ -3171,7 +3298,7 @@
             if (ayBloklari.length > 0) {
               let veriBaslangic = r + 1;
               for (let s = r + 1; s <= Math.min(r + 5, sheet.rowCount || 500); s++) {
-                const bVal = hucreDegerAl(sheet.getRow(s).getCell(2));
+                const bVal = gecmisHucreDegeri(sheet.getRow(s).getCell(2));
                 if (bVal && normalizeAd(String(bVal)).includes('ad soyad')) {
                   veriBaslangic = s + 1;
                   break;
@@ -3188,97 +3315,14 @@
           }
         }
 
-        // Tespit edilen blokları göster
-        const yillar = [...new Set(bloklar.map(b => b.yil))];
-        const tumAylar = [...new Set(bloklar.flatMap(b => b.ayBloklari.map(a => a.ay)))].sort((a, b) => a - b);
-
-        // Eski veriyi silme seçeneği
-        const silSecim = confirm(
-          `Tespit edilen yıl: ${yillar.join(', ')}\nAylar: ${tumAylar.map(a => AY_ISIMLERI[a]).join(', ')}\nBlok sayısı: ${bloklar.length}\n\n` +
-          `Mevcut ${yillar.join('/')} geçmiş verilerini silip üzerine yazmak ister misiniz?\n\n` +
-          `[Tamam] = Eski veri silinir, sadece Excel'deki yüklenir\n` +
-          `[İptal] = Eski verinin üzerine eklenir (var olan aylar güncellenir)`
-        );
-
-        // Tüm blokları işle
-        let eslesenSayisi = 0;
-        const eslesmeyenler = [];
-        const eslesen = new Set(); // Aynı personel birden fazla blokta olabilir
-
-        bloklar.forEach(blok => {
-          const { yil, ayBloklari, veriBaslangic, veriSon } = blok;
-
-          for (let rowNum = veriBaslangic; rowNum <= veriSon; rowNum++) {
-            const row = sheet.getRow(rowNum);
-            const adVal = hucreDegerAl(row.getCell(2));
-            if (!adVal || !String(adVal).trim()) continue;
-            const excelAd = String(adVal).trim();
-
-            // "Sıra" veya "Ad Soyad" başlık satırını atla
-            if (normalizeAd(excelAd).includes('ad soyad') || normalizeAd(excelAd) === 'sıra') continue;
-
-            const eslesme = personelListesi.find(p => normalizeAd(p.ad) === normalizeAd(excelAd));
-            if (!eslesme) {
-              if (!eslesmeyenler.includes(excelAd)) eslesmeyenler.push(excelAd);
-              continue;
-            }
-
-            if (!eslesme.yillikGecmis) eslesme.yillikGecmis = {};
-            if (!eslesme.yillikGecmis[yil]) eslesme.yillikGecmis[yil] = {};
-            if (silSecim && !eslesen.has(eslesme.id + '_' + yil)) {
-              Object.keys(eslesme.yillikGecmis[yil]).forEach(ay => {
-                const ayData = eslesme.yillikGecmis[yil][ay];
-                if (ayData) {
-                  delete ayData.hici;
-                  delete ayData.prs;
-                  delete ayData.cum;
-                  delete ayData.cmt;
-                  delete ayData.pzr;
-                }
-              });
-              eslesen.add(eslesme.id + '_' + yil);
-            }
-
-            ayBloklari.forEach(ab => {
-              let hasData = false;
-              const gunVerileri = {};
-              GUN_TIPI_SIRA.forEach((tip, i) => {
-                const cellVal = hucreDegerAl(row.getCell(ab.baslangicCol + i));
-                const deger = parseInt(cellVal) || 0;
-                gunVerileri[tip] = deger;
-                if (deger > 0) hasData = true;
-              });
-              if (hasData) {
-                if (!eslesme.yillikGecmis[yil][ab.ay]) eslesme.yillikGecmis[yil][ab.ay] = {};
-                Object.assign(eslesme.yillikGecmis[yil][ab.ay], gunVerileri);
-              }
-            });
-
-            if (!eslesen.has(eslesme.id)) {
-              eslesenSayisi++;
-              eslesen.add(eslesme.id);
-            }
-          }
-        });
-
-        // Sonuç bildirimi
-        let mesaj = `${eslesenSayisi} personelin ${yillar.join('/')} yılı geçmiş verisi yüklendi.`;
-        mesaj += `\nAylar: ${tumAylar.map(a => AY_ISIMLERI[a]).join(', ')}`;
-        if (silSecim) mesaj += `\n(Eski veri silindi)`;
-        if (eslesmeyenler.length > 0) {
-          mesaj += `\n\nEşleşmeyen isimler (${eslesmeyenler.length}):\n` + eslesmeyenler.join(', ');
-        }
-        alert(mesaj);
-
-        // UI güncelle
-        hedefleriBayatIsaretle('Geçmiş Excel verisi yüklendi.');
-        ozetTablosuGuncelle();
-        kaydetDebounced();
+        if (ilkImza !== cozumGirdiImzasiOlustur()) throw new Error('Dönem veya personel değişti. Dosyayı tekrar seçin.');
+        gecmisExcelUygula(sheet, bloklar, GUN_TIPLERI, false);
       } catch (e) {
         console.error('Geçmiş Excel yükleme hatası:', e);
-        alert('Excel dosyası okunamadı: ' + e.message);
+        alert('Çetele aktarılamadı. ' + e.message);
+      } finally {
+        input.value = '';
       }
-      input.value = '';
     }
 
     // ============================================
@@ -3295,31 +3339,7 @@
       if (!input.files || !input.files[0]) return;
       const file = input.files[0];
 
-      const AY_ESLESTIR = {
-        'ocak': 1, 'şubat': 2, 'subat': 2, 'mart': 3, 'nisan': 4, 'nısan': 4,
-        'mayis': 5, 'mayıs': 5, 'haziran': 6, 'temmuz': 7, 'agustos': 8, 'ağustos': 8,
-        'eylul': 9, 'eylül': 9, 'ekim': 10, 'kasim': 11, 'kasım': 11, 'aralik': 12, 'aralık': 12
-      };
-
-      function hucreDegerAl(cell) {
-        let val = cell.value;
-        if (val && typeof val === 'object' && val.richText) {
-          val = val.richText.map(r => r.text).join('');
-        }
-        if (val && typeof val === 'object' && val.result !== undefined) {
-          val = val.result;
-        }
-        return val;
-      }
-
-      // "x2", "X1", "x3" → 2, 1, 3 parse et
-      function xDegerParse(val) {
-        if (val == null) return 0;
-        const str = String(val).trim().toLowerCase();
-        if (!str) return 0;
-        const match = str.match(/x?\s*(\d+)/);
-        return match ? parseInt(match[1]) : 0;
-      }
+      const ilkImza = cozumGirdiImzasiOlustur();
 
       try {
         const arrayBuffer = await file.arrayBuffer();
@@ -3331,18 +3351,18 @@
         // Yıl bilgisini bul: A3 veya A1'de olabilir
         let yil = null;
         for (const rowNum of [3, 1, 2]) {
-          const val = hucreDegerAl(sheet.getRow(rowNum).getCell(1));
+          const val = gecmisHucreDegeri(sheet.getRow(rowNum).getCell(1));
           if (val != null) {
-            const parsed = parseInt(String(val));
-            if (parsed >= 2000 && parsed <= 2100) { yil = parsed; break; }
+            const parsed = Number(String(val).trim());
+            if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) { yil = parsed; break; }
           }
         }
         if (!yil) {
           const buYil = new Date().getFullYear();
           const yilStr = prompt('Çeteleme yılı bulunamadı. Hangi yıla ait?', String(buYil));
           if (!yilStr) { input.value = ''; return; }
-          yil = parseInt(yilStr);
-          if (isNaN(yil) || yil < 2000 || yil > 2100) {
+          yil = Number(yilStr);
+          if (!Number.isInteger(yil) || yil < 2000 || yil > 2100) {
             alert('Geçersiz yıl: ' + yilStr);
             input.value = '';
             return;
@@ -3358,7 +3378,7 @@
         // C5'ten (col 3) itibaren ilk bloğun görev isimlerini oku
         // İkinci bloğun başlangıcı = ilk görev isminin tekrarladığı yer
         const ilkGorevCol = 3;
-        const ilkGorevAd = hucreDegerAl(satir5.getCell(ilkGorevCol));
+        const ilkGorevAd = gecmisHucreDegeri(satir5.getCell(ilkGorevCol));
         if (!ilkGorevAd || !String(ilkGorevAd).trim()) {
           alert('Görev isimleri satır 5, C sütunundan bulunamadı.');
           input.value = '';
@@ -3369,14 +3389,12 @@
 
         // İlk görev isminden sonraki farklı isimleri oku, tekrar edince dur
         for (let c = ilkGorevCol + 1; c <= maxCol; c++) {
-          const v = hucreDegerAl(satir5.getCell(c));
+          const v = gecmisHucreDegeri(satir5.getCell(c));
           if (!v || !String(v).trim()) break;
           const norm = normalizeAd(v);
           if (norm === ilkGorevNorm) break; // İkinci ay bloğunun başı — dur
           gorevIsimleri.push(String(v).trim());
         }
-
-        const gorevSayisi = gorevIsimleri.length;
 
         // Ay bloklarını satır 5'ten tespit et (ilk görev isminin tekrarladığı her yer = yeni ay)
         // Bu yöntem merge sorunlarından etkilenmez
@@ -3386,7 +3404,7 @@
         // Satır 5'te ilk görev isminin tekrarladığı tüm sütunları bul
         const ayBaslangicSutunlari = [];
         for (let c = ilkGorevCol; c <= maxCol; c++) {
-          const v = hucreDegerAl(satir5.getCell(c));
+          const v = gecmisHucreDegeri(satir5.getCell(c));
           if (!v || !String(v).trim()) continue;
           if (normalizeAd(v) === ilkGorevNorm) {
             ayBaslangicSutunlari.push(c);
@@ -3396,17 +3414,15 @@
         // Her ay başlangıç sütunu için satır 3'ten ay ismini bul
         ayBaslangicSutunlari.forEach(ayCol => {
           // Satır 3'te bu sütundaki ay ismini oku
-          const ayVal = hucreDegerAl(satir3.getCell(ayCol));
-          if (!ayVal) return;
-          const ayStr = String(ayVal).trim().toLowerCase();
+          const ayVal = gecmisHucreDegeri(satir3.getCell(ayCol));
+          const ayStr = normalizeAd(ayVal);
 
           // TOPLAM bloğunu atla
           if (ayStr === 'toplam' || ayStr === 'top' || ayStr === 'genel toplam' || ayStr === 'toplm') return;
 
-          const ayNo = AY_ESLESTIR[ayStr];
-          if (ayNo) {
-            ayBloklari.push({ ay: ayNo, baslangicCol: ayCol });
-          }
+          const ayNo = AY_ISIMLERI.findIndex(ad => normalizeAd(ad) === ayStr);
+          if (ayNo <= 0) throw new Error(ayCol + '. sütundaki görev ayı tanınmadı.');
+          ayBloklari.push({ ay: ayNo, baslangicCol: ayCol });
         });
 
         if (ayBloklari.length === 0) {
@@ -3415,85 +3431,23 @@
           return;
         }
 
-        // Eski veriyi silme seçeneği
-        const debugBilgi = ayBloklari.map(b => `${AY_ISIMLERI[b.ay]}→sütun${b.baslangicCol}`).join(', ');
-        const silSecim = confirm(
-          `${yil} yılı — Görev Çeteleme\n` +
-          `Aylar: ${debugBilgi}\n` +
-          `Görevler (${gorevSayisi}): ${gorevIsimleri.join(', ')}\n\n` +
-          `Mevcut görev geçmiş verilerini silip üzerine yazmak ister misiniz?\n\n` +
-          `[Tamam] = Eski görev verisi silinir\n` +
-          `[İptal] = Üzerine eklenir`
-        );
-
-        // Veri satırlarını oku (satır 6'dan itibaren)
-        let eslesenSayisi = 0;
-        const eslesmeyenler = [];
-        const toplamSatir = sheet.rowCount || 500;
-
-        for (let rowNum = 6; rowNum <= toplamSatir; rowNum++) {
-          const row = sheet.getRow(rowNum);
-          // B sütunu (col 2) = Ad Soyad
-          const adVal = hucreDegerAl(row.getCell(2));
-          if (!adVal || !String(adVal).trim()) continue;
-          const excelAd = String(adVal).trim();
-
-          // Personel eşleştir
-          const eslesme = personelListesi.find(p => normalizeAd(p.ad) === normalizeAd(excelAd));
-          if (!eslesme) {
-            eslesmeyenler.push(excelAd);
-            continue;
-          }
-
-          // yillikGecmis yapısını hazırla
-          if (!eslesme.yillikGecmis) eslesme.yillikGecmis = {};
-          if (!eslesme.yillikGecmis[yil]) eslesme.yillikGecmis[yil] = {};
-
-          // Sil seçildiyse o yılın görev verilerini temizle
-          if (silSecim) {
-            Object.keys(eslesme.yillikGecmis[yil]).forEach(ay => {
-              if (eslesme.yillikGecmis[yil][ay] && eslesme.yillikGecmis[yil][ay].gorevler) {
-                eslesme.yillikGecmis[yil][ay].gorevler = {};
-              }
-            });
-          }
-
-          // Her ay bloğu için verileri oku
-          ayBloklari.forEach(blok => {
-            const ay = blok.ay;
-            if (!eslesme.yillikGecmis[yil][ay]) eslesme.yillikGecmis[yil][ay] = {};
-            if (!eslesme.yillikGecmis[yil][ay].gorevler) eslesme.yillikGecmis[yil][ay].gorevler = {};
-
-            gorevIsimleri.forEach((gorevAdi, i) => {
-              const cellVal = hucreDegerAl(row.getCell(blok.baslangicCol + i));
-              const deger = xDegerParse(cellVal);
-              if (deger > 0) {
-                eslesme.yillikGecmis[yil][ay].gorevler[gorevAdi] = deger;
-              }
-            });
-          });
-
-          eslesenSayisi++;
+        if (ilkImza !== cozumGirdiImzasiOlustur()) throw new Error('Dönem veya personel değişti. Dosyayı tekrar seçin.');
+        if (new Set(gorevIsimleri.map(normalizeAd)).size !== gorevIsimleri.length
+            || gorevIsimleri.some(ad => ['__proto__', 'prototype', 'constructor'].includes(ad))) {
+          throw new Error('Görev başlıklarını kontrol edin. Her görev bir defa yer almalı.');
         }
-
-        // Sonuç bildirimi
-        let mesaj = `${eslesenSayisi} personelin ${yil} yılı görev çeteleme verisi yüklendi.`;
-        mesaj += `\nAylar: ${ayBloklari.map(b => AY_ISIMLERI[b.ay]).join(', ')}`;
-        mesaj += `\nGörevler: ${gorevIsimleri.join(', ')}`;
-        if (eslesmeyenler.length > 0) {
-          mesaj += `\n\nEşleşmeyen isimler (${eslesmeyenler.length}):\n` + eslesmeyenler.join(', ');
+        for (const blok of ayBloklari) {
+          if (gorevIsimleri.some((ad, i) => normalizeAd(gecmisHucreDegeri(satir5.getCell(blok.baslangicCol + i))) !== normalizeAd(ad))) {
+            throw new Error(AY_ISIMLERI[blok.ay] + ' ayı görev sırası ilk aydan farklı.');
+          }
         }
-        alert(mesaj);
-
-        // UI güncelle
-        hedefleriBayatIsaretle('Görev çeteleme geçmişi yüklendi.');
-        ozetTablosuGuncelle();
-        kaydetDebounced();
+        gecmisExcelUygula(sheet, [{ yil, ayBloklari, veriBaslangic: 6, veriSon: sheet.rowCount }], gorevIsimleri, true);
       } catch (e) {
         console.error('Görev çeteleme yükleme hatası:', e);
-        alert('Excel dosyası okunamadı: ' + e.message);
+        alert('Çetele aktarılamadı. ' + e.message);
+      } finally {
+        input.value = '';
       }
-      input.value = '';
     }
 
     function gecmisTabloGuncelle() {
@@ -3519,7 +3473,7 @@
       // Body
       tbody.innerHTML = '';
       const yilToplam = { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0, toplam: 0 };
-      const gorevToplam = {};
+      const gorevToplam = Object.create(null);
       ozelGorevler.forEach(g => gorevToplam[g] = 0);
 
       for (let ay = 1; ay <= 12; ay++) {
@@ -3528,22 +3482,22 @@
 
         let ayToplam = 0;
         GUN_TIPLERI.forEach(tip => {
-          ayToplam += ayData[tip] || 0;
-          yilToplam[tip] += ayData[tip] || 0;
+          ayToplam += gecmisAdedi(ayData[tip]) || 0;
+          yilToplam[tip] += gecmisAdedi(ayData[tip]) || 0;
         });
         yilToplam.toplam += ayToplam;
 
         let html = `<td style="font-weight:700;">${AY_ISIMLERI[ay]}</td>`;
         GUN_TIPLERI.forEach(tip => {
-          html += `<td><input type="number" class="inp-cell gecmis-tip-input" value="${ayData[tip] || 0}" min="0"
+          html += `<td><input type="number" class="inp-cell gecmis-tip-input" value="${escapeHtml(ayData[tip] ?? '')}" placeholder="–" min="0"
         data-personel-id="${escapeHtml(personel.id)}" data-yil="${yil}" data-ay="${ay}" data-tip="${tip}"></td>`;
         });
-        html += `<td><strong>${ayToplam}</strong></td>`;
+        html += `<td><strong>${GUN_TIPLERI.some(t => Object.hasOwn(ayData, t)) ? ayToplam : '–'}</strong></td>`;
 
         ozelGorevler.forEach(g => {
-          const val = ayData.gorevler?.[g] || 0;
-          gorevToplam[g] += val;
-          html += `<td style="background:#eff6ff;"><input type="number" class="inp-cell gecmis-gorev-input" value="${val}" min="0" style="background:#eff6ff;"
+          const val = ayData.gorevler?.[g] ?? '';
+          gorevToplam[g] += gecmisAdedi(val) || 0;
+          html += `<td style="background:#eff6ff;"><input type="number" class="inp-cell gecmis-gorev-input" value="${escapeHtml(val)}" placeholder="–" min="0" style="background:#eff6ff;"
         data-personel-id="${escapeHtml(personel.id)}" data-yil="${yil}" data-ay="${ay}" data-gorev="${escapeHtml(g)}"></td>`;
         });
 
@@ -3563,45 +3517,45 @@
       footHtml += '</tr>';
       tfoot.innerHTML = footHtml;
 
-      tbody.querySelectorAll('.gecmis-tip-input').forEach(input => {
-        input.addEventListener('blur', () => {
-          gecmisGuncelle(input.dataset.personelId, parseInt(input.dataset.yil, 10), parseInt(input.dataset.ay, 10), input.dataset.tip, input.value);
-        });
-      });
-      tbody.querySelectorAll('.gecmis-gorev-input').forEach(input => {
-        input.addEventListener('blur', () => {
-          gecmisGorevGuncelle(input.dataset.personelId, parseInt(input.dataset.yil, 10), parseInt(input.dataset.ay, 10), input.dataset.gorev, input.value);
+      tbody.querySelectorAll('.gecmis-tip-input, .gecmis-gorev-input').forEach(input => {
+        input.addEventListener('change', () => {
+          const { personelId, yil, ay, tip, gorev } = input.dataset;
+          const sayi = gecmisAdedi(input.value);
+          if (!input.validity.valid || Number.isNaN(sayi)) {
+            input.value = input.defaultValue;
+            alert('Lütfen sıfır veya pozitif bir tam sayı girin.');
+            return;
+          }
+          if (gecmisGuncelle(personelId, yil, ay, tip ?? gorev, sayi, tip === undefined)) {
+            input.defaultValue = input.value;
+          }
         });
       });
     }
 
-    function gecmisGuncelle(personelId, yil, ay, tip, deger) {
-      const personel = personelListesi.find(p => p.id == personelId);
-      if (!personel) return;
-
-      if (!personel.yillikGecmis) personel.yillikGecmis = {};
-      if (!personel.yillikGecmis[yil]) personel.yillikGecmis[yil] = {};
-      if (!personel.yillikGecmis[yil][ay]) personel.yillikGecmis[yil][ay] = {};
-
-      personel.yillikGecmis[yil][ay][tip] = parseInt(deger) || 0;
-      hedefleriBayatIsaretle('Geçmiş gün tipi verisi değişti.');
+    function gecmisGuncelle(personelId, yil, ay, alan, sayi, gorevMi) {
+      const kisi = personelListesi.find(p => String(p.id) === personelId);
+      if (!kisi || ['__proto__', 'prototype', 'constructor'].includes(alan)) return false;
+      const veri = kisi.yillikGecmis?.[yil]?.[ay];
+      const eski = gorevMi ? veri?.gorevler : veri;
+      if (sayi === null) {
+        if (!eski || !Object.hasOwn(eski, alan)) return false;
+        delete eski[alan];
+        if (gorevMi && !Object.keys(eski).length) delete veri.gorevler;
+        if (!Object.keys(veri).length) delete kisi.yillikGecmis[yil][ay];
+      } else {
+        if (!Number.isSafeInteger(sayi) || sayi < 0 || eski?.[alan] === sayi) return false;
+        kisi.yillikGecmis ??= {};
+        kisi.yillikGecmis[yil] ??= {};
+        const ayVerisi = kisi.yillikGecmis[yil][ay] ??= {};
+        const hedef = gorevMi ? (ayVerisi.gorevler ??= {}) : ayVerisi;
+        hedef[alan] = sayi;
+      }
+      if (gorevMi) hedefleriBayatIsaretle('Geçmiş görev verisi değişti.');
+      else hedefleriBayatIsaretle('Geçmiş gün tipi verisi değişti.');
       ozetTablosuGuncelle();
       kaydetDebounced();
-    }
-
-    function gecmisGorevGuncelle(personelId, yil, ay, gorevAdi, deger) {
-      const personel = personelListesi.find(p => p.id == personelId);
-      if (!personel) return;
-
-      if (!personel.yillikGecmis) personel.yillikGecmis = {};
-      if (!personel.yillikGecmis[yil]) personel.yillikGecmis[yil] = {};
-      if (!personel.yillikGecmis[yil][ay]) personel.yillikGecmis[yil][ay] = {};
-      if (!personel.yillikGecmis[yil][ay].gorevler) personel.yillikGecmis[yil][ay].gorevler = {};
-
-      personel.yillikGecmis[yil][ay].gorevler[gorevAdi] = parseInt(deger) || 0;
-      hedefleriBayatIsaretle('Geçmiş görev verisi değişti.');
-      ozetTablosuGuncelle();
-      kaydetDebounced();
+      return true;
     }
 
     function excelYukle(input) {
@@ -5506,45 +5460,41 @@
 
     // Kişinin hangi gün tiplerinde müsait olduğunu ve kaç gün müsait olduğunu hesapla
     function kisiMusaitlikHesapla(personel, gunSayisi, yil, ay, araGun) {
-      const musaitGunler = { hici: [], prs: [], cum: [], cmt: [], pzr: [] };
-
-      for (let d = 1; d <= gunSayisi; d++) {
-        const mazeretli = personelIzinliMi(personel, d);
-        if (!mazeretli) {
-          const tip = getGunTipi(yil, ay, d);
-          musaitGunler[tip].push(d);
+      const kisiyeAit = x => String(x.personelId) === String(personel.id);
+      const izinler = personelIzinGunSet(personel);
+      const manuel = manuelAtamalar.filter(kisiyeAit);
+      const sabit = new Set(manuel.map(m => Number(m.gun)));
+      const istisnalar = new Set(araGunIstisnalari.filter(kisiyeAit)
+        .map(x => Math.min(x.gun1, x.gun2) + '-' + Math.max(x.gun1, x.gun2)));
+      const cakisir = (a, b) => araGunIhlaliVar(a, b, araGun)
+        && !istisnalar.has(Math.min(a, b) + '-' + Math.max(a, b));
+      const sinir = Number(personel.maxNobet ?? gunSayisi);
+      const manuelCakisma = sabit.size !== manuel.length || sabit.size > sinir ||
+        manuel.some(m => izinler.has(Number(m.gun)) && m.mazeretOnayli !== true) ||
+        [...sabit].some(a => [...sabit].some(b => cakisir(a, b)));
+      const serbestGunler = new Set();
+      if (manuelCakisma) return { maxNobet: 0, serbestGunler, manuelCakisma };
+      if (sabit.size < sinir) {
+        for (let d = 1; d <= gunSayisi; d++) {
+          if (!sabit.has(d) && !izinler.has(d) && ![...sabit].some(a => cakisir(a, d))) serbestGunler.add(d);
         }
       }
 
-      // Ara gün kuralını hesaba katarak maksimum nöbet sayısını simüle et
-      // ZORLUK SIRASI: Cmt (24s) > Pzr = Cum (16s) > Prş = H.İçi (8s)
-      const secilenGunler = [];
-      const tipMax = { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0 };
-      const oncelikSirasi = ['cmt', 'pzr', 'cum', 'prs', 'hici']; // Zorluk sırasına göre
-
-      oncelikSirasi.forEach(tip => {
-        musaitGunler[tip].sort((a, b) => a - b).forEach(gun => {
-          const uygun = secilenGunler.every(secilen => !araGunIhlaliVar(secilen, gun, araGun));
-          if (uygun) {
-            secilenGunler.push(gun);
-            tipMax[tip]++;
-          }
-        });
-      });
-
-      return {
-        musaitGunler: musaitGunler, // Ham müsait günler listesi
-        musaitGunSayisi: {
-          hici: musaitGunler.hici.length,
-          prs: musaitGunler.prs.length,
-          cum: musaitGunler.cum.length,
-          cmt: musaitGunler.cmt.length,
-          pzr: musaitGunler.pzr.length
-        },
-        maxNobet: secilenGunler.length,
-        tipMax: tipMax,
-        secilenGunler: secilenGunler // Debug için
-      };
+      // En fazla 31 gün. İstisnalar varken yalnız son nöbeti denetlemek
+      // yetmez. Bir gün seçilince onunla çakışan tüm adayları ele.
+      const bellek = new Map();
+      function enFazla(adaylar) {
+        if (adaylar.length < 2) return adaylar.length;
+        const anahtar = adaylar.join(',');
+        if (bellek.has(anahtar)) return bellek.get(anahtar);
+        const [ilk, ...kalan] = adaylar;
+        const secilirse = 1 + enFazla(kalan.filter(d => !cakisir(ilk, d)));
+        const sonuc = Math.max(secilirse, enFazla(kalan));
+        bellek.set(anahtar, sonuc);
+        return sonuc;
+      }
+      const maxNobet = Math.min(sinir, sabit.size + enFazla([...serbestGunler]));
+      return { maxNobet, serbestGunler, manuelCakisma };
     }
 
     // Birlikte tutulacakların ORTAK müsait günlerini hesapla
@@ -5588,6 +5538,19 @@
         }
 
         if (result.basari && result.hedefler) {
+          const kisiler = new Map(personelListesi.map(p => [String(p.id), p]));
+          const gorulen = new Set();
+          if (!Array.isArray(result.hedefler) || kisiler.size !== personelListesi.length ||
+              result.hedefler.length !== kisiler.size || result.hedefler.some(h => {
+                const id = String(h?.id);
+                if (h?.id == null || !kisiler.has(id) || gorulen.has(id)) return true;
+                gorulen.add(id);
+                const degerler = GUN_TIPLERI.map(t => h['hedef_' + t]);
+                return degerler.some(n => !Number.isSafeInteger(n) || n < 0)
+                  || degerler.reduce((s, n) => s + n, 0) !== h.hedef_toplam;
+              })) {
+            throw new Error('Hedef yanıtı eksik veya tutarsız. Hedefler değiştirilmedi. Lütfen yeniden hesaplayın.');
+          }
           console.log(`[HEDEF] ${result.hedefler.length} kişiye hedef atandı`);
           if (result.istatistikler) {
             const ist = result.istatistikler;
@@ -5614,45 +5577,18 @@
             haftaSonu: aralik('we')
           };
           window.ortoolsIstatistikler = {
-            ...(window.ortoolsIstatistikler || {}),
-            hedef_adalet_ozeti: hedefAdaletOzeti
+            ...(result.istatistikler || {}),
+            hedef_adalet_ozeti: hedefAdaletOzeti,
+            gun_tipi_dengesi: result.hedefler.filter(h => h.adalet?.tip_adaylari)
+              .map(h => ({ id: String(h.id), a: h.adalet }))
           };
           console.log('[HEDEF][ADALET] Hedef araliklari:', hedefAdaletOzeti);
 
-          // OR-Tools sonuçlarını personel hedeflerine uygula
-          let eslesmeyen = 0;
-          const eslestirilenIds = new Set(); // Duplicate ID kontrolü için
-          // Backend yalnızca kısıtlı kişilerin görev kotalarını üretir. Bu
-          // kotalar korunur, kalan personel ve kapasite frontend'de tamamlanır.
+          // Yanıt önce bütünüyle doğrulandı. Ad eşleştirmesiyle yanlış
+          // kişiye veya önceki aya ait bir hedefin taşınmasına izin verme.
           const backendKotalari = {};
           result.hedefler.forEach(h => {
-            // Önce ID ile bul, duplicate varsa ad ile eşleştir
-            let p = null;
-            const idMatches = personelListesi.filter(x => String(x.id) === String(h.id));
-            if (idMatches.length === 1) {
-              p = idMatches[0];
-            } else if (idMatches.length > 1) {
-              // Duplicate ID var - ad ile eşleştir
-              p = idMatches.find(x => x.ad === h.ad);
-              if (!p) p = personelListesi.find(x => x.ad === h.ad);
-              console.warn('Duplicate ID tespit edildi, ad ile eşleştiriliyor:', h.id, h.ad);
-            } else {
-              // ID ile bulunamadı - ad ile dene
-              p = personelListesi.find(x => x.ad === h.ad);
-            }
-
-            if (!p) {
-              console.warn('Personel bulunamadı:', h.id, h.ad);
-              eslesmeyen += 1;
-              return;
-            }
-
-            // Aynı kişiye iki kez hedef yazılmasın
-            if (eslestirilenIds.has(p.id + '_' + p.ad)) {
-              console.warn('Bu kişiye zaten hedef yazıldı:', p.ad);
-              return;
-            }
-            eslestirilenIds.add(p.id + '_' + p.ad);
+            const p = kisiler.get(String(h.id));
 
             // Önceki ay/plan kotasının yeni hedefe sızmasını engelle.
             // Açık kullanıcı override'ı aşağıda yeniden uygulanır.
@@ -5701,9 +5637,7 @@
             p.hedefWD = h.hedef_wd || 0;
 
             // Birlikte günleri kaydet
-            if (h.birlikte_gunler && h.birlikte_gunler.length > 0) {
-              p.birlikteGunler = h.birlikte_gunler;
-            }
+            p.birlikteGunler = h.birlikte_gunler || [];
 
             // Görev kotalarını kaydet
             const backendKota = (h.gorev_kotalari && Object.keys(h.gorev_kotalari).length > 0)
@@ -5744,17 +5678,13 @@
             console.log(`[HEDEF] Backend kişi görev kotaları korunuyor: ${Object.keys(backendKotalari).length} kişi`);
           }
 
-          // Tabloyu güncelle
-          hedefTablosuGuncelle();
+          // Özel görev bölümü varsayılan kapasite ayarlarını da tamamlar.
+          // Son imzayı ve uyarı durumunu hedef tablosundan önce güncelle.
           ozelGorevSectionGuncelle();
           hedeflerImzasi = cozumGirdiImzasiOlustur();
           mazeretDegisti = false;
+          hedefTablosuGuncelle();
           kaydetDebounced();
-
-          console.log(`[HEDEF] OR-Tools hedef hesaplama başarılı: ${personelListesi.length} kişi eşleştirildi`);
-          if (eslesmeyen > 0) {
-            console.warn(`[HEDEF] ⚠️ ${eslesmeyen} kişi eşleştirilemedi!`);
-          }
           return true;
         }
         // Başarısız sonuç: imza yazılmaz, bayatlık kendiliğinden sürer.
@@ -7541,6 +7471,66 @@
       console.groupEnd();
     }
 
+    // Yalnızca son hedef hesabından gelen, bu döneme ait tahminleri göster.
+    function yillikDengeGoster() {
+      const panel = document.getElementById('yillik-denge');
+      if (!panel) return;
+      const veriler = window.ortoolsIstatistikler?.gun_tipi_dengesi;
+      if (!veriler?.length || !aktifPlanKontrati || hedeflerBayatMi()) {
+        panel.replaceChildren();
+        panel.hidden = true;
+        return;
+      }
+      const adlar = { hici: 'Pzt–Çar', prs: 'Perşembe', cum: 'Cuma', cmt: 'Cumartesi', pzr: 'Pazar' };
+      const ad = new Map(personelListesi.map(p => [String(p.id), p.ad]));
+      const sayi = v => Number.isFinite(v) ? v.toLocaleString('tr-TR', { maximumFractionDigits: 3 }) : '—';
+      const fark = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + sayi(v) : '—';
+      const engel = (a, t) => a.devir_once?.[t] < 0 && a.tip_adaylari?.[t] === 0;
+      const engelli = veriler.filter(({ a }) => GUN_TIPLERI.some(t => engel(a, t)));
+      const onceki = panel.querySelector('select')?.value;
+      const acik = panel.querySelector('details')?.open;
+      const sirali = [...veriler].sort((x, y) => Number(engelli.includes(y)) - Number(engelli.includes(x))
+        || String(ad.get(x.id)).localeCompare(String(ad.get(y.id)), 'tr'));
+      const secili = Math.max(0, sirali.findIndex(x => x.id === onceki));
+      panel.hidden = false;
+      panel.innerHTML = `<details class="denge-kart" ${acik ? 'open' : ''}>
+        <summary>Yıllık denge ve gün seçenekleri <span class="badge badge-info">${veriler.filter(x => x.a.gecmis_kullanildi).length} kişi karşılaştırıldı</span>
+        ${engelli.length ? `<span class="badge badge-warn">${engelli.length} kişide eksik gün türü için uygun gün yok</span>` : ''}</summary>
+        <label>Personel <select aria-label="Yıllık denge için personel">${sirali.map(({ id }, i) =>
+          `<option value="${escapeHtml(id)}" ${i === secili ? 'selected' : ''}>${escapeHtml(ad.get(id) || id)}${engelli.includes(sirali[i]) ? ' · gün kısıtı' : ''}</option>`).join('')}</select></label>
+        <div class="denge-detay" aria-live="polite"></div></details>`;
+      const sec = panel.querySelector('select');
+      const detay = () => {
+        const { a } = sirali[sec.selectedIndex];
+        const aylar = a.kayitli_aylar || [];
+        const aylik = a.aylik_gerceklesen_hedef || {};
+        const satir = (t, baslik) => {
+          const alt = a.telafi_tercihleri?.[t];
+          let tercih = '';
+          if (!adlar[t]) tercih = '';
+          else if (a.kilitli) tercih = 'Hedef kilitli';
+          else if (alt && adlar[alt.tip]) {
+            tercih = `${adlar[alt.tip]} · ${fark(alt.saat_farki)} sa · ${alt.hedefte ? 'hedefe girdi' : 'hedefe girmedi'}`;
+          } else if (engel(a, t)) tercih = 'Uygun gün yok. Açık devam ediyor.';
+          else if (a.devir_once?.[t] < 0) tercih = aylik[t] > 0 ? 'Hedefe girdi' : 'Bu ay karşılanmadı';
+          return `<tr><th scope="row">${baslik}</th><td>${sayi(a.gecmis?.[t])}</td><td>${sayi(a.gecmis_aylik_ortalama?.[t])}</td>
+            <td>${fark(a.devir_once?.[t])}</td><td>${sayi(a.tip_adaylari?.[t])}</td><td><strong>${sayi(aylik[t])}</strong></td>
+            <td>${fark(a.devir_sonra?.[t])}</td><td>${tercih}</td></tr>`;
+        };
+        panel.querySelector('.denge-detay').innerHTML = `
+          <p>Grup <b>${escapeHtml(a.adalet_grubu)}</b> · Katsayı ${sayi(a.is_yuku_katsayisi)} ·
+          ${aylar.length ? 'Kayıtlı aylar ' + aylar.map(m => escapeHtml(AY_ISIMLERI[m])).join(', ') : 'Kayıtlı ay listesi yok'}</p>
+          ${!a.gecmis_kullanildi ? `<p class="help">${escapeHtml(a.aciklama)}</p>` : ''}
+          <div class="table-responsive"><table class="custom-table">
+          <thead><tr><th>Gün tipi</th><th>Geçmiş</th><th>Ay ort.</th><th>Önceki fark</th><th>Aday gün</th><th>Bu ay</th><th>Yeni fark</th><th>Tercih / durum</th></tr></thead>
+          <tbody>${GUN_TIPLERI.map(t => satir(t, adlar[t])).join('')}${satir('toplam', 'Nöbet sayısı')}${satir('saat', 'Saat')}</tbody></table></div>
+          <p class="help">Fark, aynı grupta iş yükü katsayısına göre beklenen aylık ortalamadan sapmadır. Eksi değer daha az, artı değer daha çok görev alındığını gösterir. Yeni fark, hedefler gerçekleşirse beklenen değerdir.</p>
+          <p class="help">Aday gün sayısı diğer kişilerin atamalarıyla azalabilir. Alternatifler pazartesi–perşembe ve cuma–pazar gruplarının kendi içinde değerlendirilir. Saat farkı tek nöbet içindir. Geçmişe yalnız gerçekleşen gün türü yazılır.</p>`;
+      };
+      sec.onchange = detay;
+      detay();
+    }
+
     function hedefTablosuGuncelle() {
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
@@ -7564,14 +7554,16 @@
         });
       });
 
-      const ortalama = Math.ceil(kapasite.toplam / Math.max(1, personelListesi.length));
+      const ortalama = personelListesi.length ? kapasite.toplam / personelListesi.length : 0;
+      const guncelListe = cozumGecerliMi() ? hesaplananListe : null;
+      const hedefBayat = !guncelListe && hedeflerBayatMi();
 
       ozetDiv.innerHTML = `
     <span class="badge ${kapasite.toplam === atananToplam.toplam ? 'badge-ok' : 'badge-warn'}">
       Toplam: ${atananToplam.toplam} / ${kapasite.toplam}
     </span>
     <span class="badge badge-info">
-      Ortalama: ${ortalama} nöbet/kişi
+      Kişi başına ihtiyaç: ${personelListesi.length ? ortalama.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'} nöbet
     </span>
     ${GUN_TIPLERI.map(t => `
       <span class="badge ${kapasite[t] === atananToplam[t] ? 'badge-ok' : 'badge-warn'}">
@@ -7584,13 +7576,12 @@
       const uyarilarDiv = document.getElementById('hedef-uyarilar');
       let uyariHtml = '';
 
-      // STALE DATA UYARISI
-      if (mazeretDegisti) {
+      if (hedefBayat) {
         uyariHtml += `
       <div class="stale-data-uyari">
         <div>
-          <div class="uyari-text">&#9888; Mazeretler degisti!</div>
-          <div class="uyari-detail">Step 4'te mazeret degisikligi yapildi. Hedefleri yeniden hesaplayarak guncelleyin.</div>
+          <div class="uyari-text">&#9888; ${mazeretDegisti ? 'Mazeretler değişti.' : 'Hedefler henüz doğrulanmadı.'}</div>
+          <div class="uyari-detail">Güncel ayarlarla hedefleri hesaplayın. Kilitli hedefler korunur.</div>
         </div>
         <button class="btn btn-warning btn-sm" onclick="hedefleriHesapla()">
           <i class="fa-solid fa-calculator"></i> Yeniden Hesapla
@@ -7600,12 +7591,12 @@
       }
 
       // MIN NÖBET AÇIĞI (112 profili): mesai hedefine ulaşamayan kişiler + nasıl tamamlanır
-      const minNobetAciklari = window.ortoolsIstatistikler?.min_nobet_aciklari || [];
+      const minNobetAciklari = hedefBayat ? [] : window.ortoolsIstatistikler?.min_nobet_aciklari || [];
       if (minNobetAciklari.length > 0) {
         uyariHtml += `
       <div class="rule-box" style="background:#fee2e2; border-left:4px solid #dc2626;">
         <strong>⚠️ ${minNobetAciklari.length} kişi min nöbetine ulaşamadı</strong>
-        <div class="help">112 profili: mesai saatinden hesaplanan asgari nöbet doldurulamadı. Çizelge yine de üretildi; aşağıdaki adımlarla açığı kapatabilirsiniz.</div>
+        <div class="help">112 profilinde mesai saatinden hesaplanan asgari nöbet hedefinde açık var. Aşağıdaki önerileri inceleyin.</div>
         <div class="mt-3">
           ${minNobetAciklari.map(a => `
           <div style="padding:6px 8px; margin:4px 0; background:#fff; border-radius:6px;">
@@ -7621,7 +7612,7 @@
         uyariHtml += `
       <div class="rule-box" style="background:#dbeafe; border-left:4px solid #2563eb;">
         <strong>📌 ${manuelAtamalar.length} Manuel Atama</strong>
-        <div class="help">Bu atamalar değiştirilemez ve hedef hesabına dahil edilmiştir.</div>
+        <div class="help">Hedefler hesaplanırken bu atamalar sabit tutulur.</div>
         <div class="mt-3">
           ${manuelAtamalar.map(m => {
           const p = personelListesi.find(x => String(x.id) === String(m.personelId));
@@ -7634,9 +7625,8 @@
       }
 
       // Fazla atama uyarısı
-      const fazlaAtamalar = personelListesi.filter(p => {
+      const fazlaAtamalar = hedefBayat ? [] : personelListesi.filter(p => {
         const toplam = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
-        const ortalama = Math.ceil(kapasite.toplam / Math.max(1, personelListesi.length));
         return toplam > ortalama + 2;
       });
 
@@ -7655,11 +7645,10 @@
     `;
       }
 
-      const guncelListe = cozumGecerliMi() ? hesaplananListe : null;
       const gercekGunler = guncelListe
         ? hesaplaGercekBirlikteGunMap(guncelListe.atanan, guncelListe.siraliGorevler)
         : null;
-      uyariHtml += birlikteOzetHtml(gercekGunler);
+      if (!hedefBayat) uyariHtml += birlikteOzetHtml(gercekGunler);
       uyarilarDiv.innerHTML = uyariHtml;
 
       // Tablo
@@ -7690,14 +7679,14 @@
         const yillik = yillikToplamHesapla(p);
         const yillikToplam = GUN_TIPLERI.reduce((s, t) => s + yillik[t], 0);
 
-        let durum = '✅';
-        let durumClass = 'badge-ok';
+        let durum = hedefBayat ? 'Taslak' : '✅';
+        let durumClass = hedefBayat ? 'badge-info' : 'badge-ok';
 
         // WE/WD denge kontrolü
-        if (weAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWE !== 0) {
+        if (!hedefBayat && weAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWE !== 0) {
           durum = '⚠️ WE yok';
           durumClass = 'badge-warn';
-        } else if (wdAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWD !== 0) {
+        } else if (!hedefBayat && wdAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWD !== 0) {
           durum = '⚠️ WD yok';
           durumClass = 'badge-warn';
         }
@@ -7754,6 +7743,7 @@
   `;
 
       // Hazırlık analizini göster
+      yillikDengeGoster();
       hazirlikAnaliziGoster(kapasite, atananToplam, gunSayisi);
     }
 
@@ -7763,7 +7753,8 @@
     function hazirlikAnaliziGoster(kapasite, atananToplam, gunSayisi) {
       const container = document.getElementById('hazirlik-analizi');
       if (!container) return;
-      const kesinDurum = String(hazirlikKapasiteSonucu?.durum || '').toUpperCase();
+      const kapasiteGuncel = hazirlikKapasiteSonucu?._girdiImzasi === cozumGirdiImzasiOlustur();
+      const kesinDurum = kapasiteGuncel ? String(hazirlikKapasiteSonucu.durum || '').toUpperCase() : '';
       if (kesinDurum && kesinDurum !== 'FEASIBLE') {
         hazirlikKapasiteSonucuGoster(hazirlikKapasiteSonucu);
         return;
@@ -7774,6 +7765,8 @@
       const slotSayisi = gorevler.length;
 
       // ── 1. Personel müsaitlik analizi ──
+      const liste = cozumGecerliMi() ? hesaplananListe : null;
+      const hedefBayat = !liste && hedeflerBayatMi();
       const personelAnalizleri = personelListesi.map(p => {
         const toplam = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
         const mazeretSayisi = personelIzinGunSayisi(p);
@@ -7801,24 +7794,18 @@
         const date = new Date(yil, ay - 1, d);
         const gunAdi = ['Pzr', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'][date.getDay()];
 
-        // Bu gün müsait olan personel sayısı
-        let musaitSayisi = 0;
-        personelAnalizleri.forEach(p => {
-          const mazeretli = personelIzinliMi(p, d);
-          if (!mazeretli) musaitSayisi++;
-        });
-
-        // Manuel atamalar bu güne
-        const manuelBuGun = manuelAtamalar.filter(m => m.gun === d).length;
-
-        // Bu gün için gerekli slot - manuel atamalar
-        const kalanSlot = slotSayisi - manuelBuGun;
+        // Manuel görevi dolu sayarken o kişiyi kalan adaylardan da çıkar.
+        const serbest = personelAnalizleri.filter(p => p.musaitlik.serbestGunler.has(d));
+        const musaitSayisi = serbest.length;
+        const manuelSlotlar = manuelAtamalar.filter(m => Number(m.gun) === d)
+          .map(manuelAtamaSlotIdxBul).filter(i => i >= 0 && i < slotSayisi);
+        const kalanSlot = slotSayisi - new Set(manuelSlotlar).size;
 
         // Risk: müsait kişi sayısı < gereken slot
         const risk = musaitSayisi < kalanSlot ? 'kritik' :
           musaitSayisi < kalanSlot * 1.5 ? 'uyari' : 'iyi';
 
-        gunAnalizleri.push({ gun: d, tip, gunAdi, musaitSayisi, kalanSlot, manuelBuGun, risk });
+        gunAnalizleri.push({ gun: d, tip, gunAdi, musaitSayisi, kalanSlot, risk });
       }
 
       // ── 3. Kritik günleri bul ──
@@ -7841,41 +7828,29 @@
         const kotaliPersoneller = personelListesi.filter(p => gorevKotaOku(p, gorevAdi) > 0);
         const toplamKota = kotaliPersoneller.reduce((s, p) => s + gorevKotaOku(p, gorevAdi), 0);
 
-        // Bu göreve kısıtlı kişiler
-        const kisitliKisiler = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, gorevAdi));
-
         // Görev havuzu üyeleri
         const havuzIds = gorevHavuzlari[gorevAdi] || [];
         const havuzPersoneller = havuzIds
           .map(id => personelListesi.find(p => String(p.id) === String(id)))
           .filter(Boolean);
 
-        // Toplam müsait gün hesapla (kotası olan herkes)
-        let havuzMusaitGunToplam = 0;
-        kotaliPersoneller.forEach(hp => {
-          const m = kisiMusaitlikHesapla(hp, gunSayisi, yil, ay, araGun);
-          havuzMusaitGunToplam += m.maxNobet;
-        });
-
         const ihtiyac = gunSayisi * gunlukIhtiyac;
-        const yeterli = toplamKota >= ihtiyac * 0.9; // %90 yeterliyse OK
+        const yeterli = toplamKota === ihtiyac;
 
         kisitlamaAnalizleri.push({
           gorevAdi,
           havuzBuyuklugu: kotaliPersoneller.length,
           gunlukIhtiyac,
           toplamHavuzHedef: toplamKota,
-          havuzMusaitGunToplam,
           ihtiyac,
           yeterli,
-          havuzPersonelAdlari: kotaliPersoneller.map(p => p.ad),
-          kisitliKisiSayisi: kisitliKisiler.length,
           havuzUyeSayisi: havuzPersoneller.length
         });
       });
 
       // ── 6. Ara gün analizi ──
-      const araGunRiskli = personelAnalizleri.filter(p => p.toplam > 0 && p.musaitlik.maxNobet < p.toplam);
+      const araGunRiskli = personelAnalizleri.filter(p => !p.musaitlik.manuelCakisma
+        && (!hedefBayat || Object.hasOwn(kilitliHedefler, String(p.id))) && p.musaitlik.maxNobet < p.toplam);
 
       // ── 7. Denge analizi ──
       const hedefler = personelAnalizleri.filter(p => p.toplam > 0).map(p => p.toplam);
@@ -7888,10 +7863,11 @@
       const tipBazliRisk = {};
       GUN_TIPLERI.forEach(tip => {
         const buTipGunleri = gunAnalizleri.filter(g => g.tip === tip);
-        const toplamMusait = buTipGunleri.reduce((s, g) => s + g.musaitSayisi, 0);
+        const acikGunler = buTipGunleri.filter(g => g.kalanSlot > 0);
+        const toplamMusait = acikGunler.reduce((s, g) => s + g.musaitSayisi, 0);
         const toplamIhtiyac = buTipGunleri.reduce((s, g) => s + g.kalanSlot, 0);
-        const oran = toplamIhtiyac > 0 ? toplamMusait / toplamIhtiyac : 999;
-        tipBazliRisk[tip] = { toplamMusait, toplamIhtiyac, oran, buTipGunleri: buTipGunleri.length };
+        const oran = toplamIhtiyac > 0 ? toplamMusait / toplamIhtiyac : null;
+        tipBazliRisk[tip] = { toplamMusait, toplamIhtiyac, oran, buTipGunleri: buTipGunleri.length, acikGun: acikGunler.length };
       });
 
       // ── 9. Tavsiyeler oluştur ──
@@ -7899,46 +7875,33 @@
       const uyarilar = [];
       const kritikler = [];
 
-      // Kapasite kontrolü
-      if (kapasiteFark > 0) {
-        kritikler.push(`Toplam hedef (${atananToplam.toplam}), kapasiteden ${kapasiteFark} eksik. ${kapasiteFark} slot bos kalacak!`);
-        tavsiyeler.push(`Hedefleri artirin veya personel sayisini azaltin. ${kapasiteFark} ek nobet dagitilmali.`);
-      } else if (kapasiteFark < 0) {
-        uyarilar.push(`Toplam hedef (${atananToplam.toplam}), kapasiteden ${Math.abs(kapasiteFark)} fazla. Cozucu bazi hedefleri karsilayamayabilir.`);
-      }
-
-      // Gün tipi bazında eksikler
-      GUN_TIPLERI.forEach(t => {
-        if (tipFarklari[t] > 0) {
-          kritikler.push(`${GUN_TIPI_LABEL[t]} gunlerinde ${tipFarklari[t]} slot bos kalacak (hedef: ${atananToplam[t]}, kapasite: ${kapasite[t]}).`);
-        }
-      });
-
-      // Kritik günler
-      if (kritikGunler.length > 0) {
-        kritikler.push(`${kritikGunler.length} gunde musait personel sayisi slot sayisindan az! Bosluklari: ${kritikGunler.map(g => `${g.gun}. gun (${g.gunAdi}, musait:${g.musaitSayisi}, slot:${g.kalanSlot})`).join(', ')}`);
-        tavsiyeler.push('Bu gunlerdeki mazeretleri gozden gecirin veya bazi kisilardan izin iptal edin.');
-      }
-
-      if (uyariGunler.length > 0) {
-        uyarilar.push(`${uyariGunler.length} gunde musait personel sayisi slot sayisina yakin (riskli). Gunler: ${uyariGunler.slice(0, 5).map(g => `${g.gun}. gun (${g.gunAdi})`).join(', ')}${uyariGunler.length > 5 ? '...' : ''}`);
-      }
-
-      // Ara gün riski
-      if (araGunRiskli.length > 0) {
-        uyarilar.push(`${araGunRiskli.length} kisi icin ara gun kisiti (${araGun} gun) nedeniyle hedef karsilanamayabilir: ${araGunRiskli.map(p => `${p.ad} (hedef:${p.toplam}, max:${p.musaitlik.maxNobet})`).join(', ')}`);
-        if (araGun >= 2) {
-          tavsiyeler.push(`Ara gun sayisini ${araGun - 1}'e dusurmeyi deneyin. Cozucu zaten fallback olarak dusurur ama planlama asamasinda duzeltmek daha iyi.`);
+      const onKontrol = ortoolsOnKontrolYap(gunSayisi, araGun);
+      kritikler.push(...onKontrol.kritik);
+      uyarilar.push(...onKontrol.tercihler);
+      const kilitli = personelAnalizleri.filter(p => Object.hasOwn(kilitliHedefler, String(p.id)));
+      for (const t of GUN_TIPLERI) {
+        const sabit = kilitli.reduce((s, p) => s + Number(kilitliHedefler[String(p.id)][t] || 0), 0);
+        if (sabit > kapasite[t]) {
+          kritikler.push(`${GUN_TIPI_LABEL[t]} için kilitli hedefler (${sabit}) kapasiteyi (${kapasite[t]}) aşıyor. Kilitleri kontrol edin.`);
+        } else if (!hedefBayat && tipFarklari[t] !== 0) {
+          uyarilar.push(`${GUN_TIPI_LABEL[t]} için hedef ${atananToplam[t]}, ihtiyaç ${kapasite[t]}. Gün tipi dağılımını kontrol edin.`);
         }
       }
+      if (kritikGunler.length) {
+        kritikler.push(`Kalan görevler için serbest kişi sayısı yetersiz. ${kritikGunler.map(g => `${g.gun}. gün (${g.musaitSayisi} kişi, ${g.kalanSlot} görev)`).join(', ')}.`);
+        tavsiyeler.push('Bu günlerin manuel atamalarını ve izin kayıtlarını kontrol edin. Gerekirse uygun bir yedek personel ekleyin.');
+      }
+      if (uyariGunler.length) {
+        uyarilar.push(`${uyariGunler.length} günde yedek sayısı az. Aşağıdaki riskli günlerde görev yetkilerini kontrol edin.`);
+      }
+      if (araGunRiskli.length) {
+        kritikler.push(`Kişisel üst sınırı aşan hedefler var. ${araGunRiskli.map(p => `${p.ad} (hedef ${p.toplam}, sınır ${p.musaitlik.maxNobet})`).join(', ')}.`);
+        tavsiyeler.push('Hedef kilitlerini, izinleri, manuel görevleri ve kişi başına nöbet sınırını gözden geçirin. Ara gün kuralı otomatik olarak düşürülmez.');
+      }
+      if (!hedefBayat && kisitlamaAnalizleri.some(k => !k.yeterli)) {
+        uyarilar.push('Bazı görevlerde kota toplamı ihtiyaçla uyuşmuyor. Görev havuzu ve kota tablosunu kontrol edin.');
+      }
 
-      // Görev kısıtlama riskleri
-      kisitlamaAnalizleri.forEach(k => {
-        if (!k.yeterli) {
-          kritikler.push(`"${k.gorevAdi}" gorevi icin kapasite yetersiz! Atanan: ${k.havuzBuyuklugu} kisi (toplam kota: ${k.toplamHavuzHedef}), ihtiyac: ${k.ihtiyac} kisi-gun`);
-          tavsiyeler.push(`"${k.gorevAdi}" icin daha fazla personele kota atanmali veya mevcut kotalari artirin.`);
-        }
-      });
 
       const legacyExclusiveKisitlari = gorevKisitlamalari.filter(k => k?._legacyExclusiveMissing);
       if (legacyExclusiveKisitlari.length > 0) {
@@ -7950,14 +7913,14 @@
           })
           .join(', ');
         uyarilar.push(
-          `${legacyExclusiveKisitlari.length} kisi-gorev kisitinda "Sadece kendi aralarinda donsun" bilgisi eski kayittan eksik. Uyumluluk icin aktif kabul ediliyor: ${ornekler}${legacyExclusiveKisitlari.length > 5 ? '...' : ''}`
+          `${legacyExclusiveKisitlari.length} görev kısıtında “Sadece kendi aralarında dönsün” bilgisi eksik. Bu ayar etkin kabul ediliyor. ${ornekler}${legacyExclusiveKisitlari.length > 5 ? '…' : ''}`
         );
-        tavsiyeler.push('Kisitlar ekraninda bu kayitlari acip "Sadece kendi aralarinda donsun" secimini tek tek kontrol edip yeniden kaydedin.');
+        tavsiyeler.push('Kısıtlar ekranında bu kayıtları açıp “Sadece kendi aralarında dönsün” seçimini kontrol edin.');
       }
 
       // Denge kontrolü
-      if (dengeFarki > 3) {
-        uyarilar.push(`Nobet dagilimi dengesi dusuk: en az ${minHedef}, en cok ${maxHedef} (fark: ${dengeFarki}). Adil dagilim icin farkin 2-3'u gecmemesi onerilir.`);
+      if (!hedefBayat && dengeFarki > 3) {
+        uyarilar.push(`Nöbet hedefleri ${minHedef} ile ${maxHedef} arasında değişiyor. İş yükü katsayılarını, izinleri ve kilitleri inceleyin.`);
       }
 
       // WE/WD dengesizliği
@@ -7967,54 +7930,26 @@
         const wdZorunlu = p.dagilimWD !== 0;
         return (p.weHedef === 0 && weZorunlu) || (p.wdHedef === 0 && wdZorunlu);
       });
-      if (weWdProblem.length > 0) {
-        uyarilar.push(`${weWdProblem.length} kisi sadece WE veya sadece WD nobeti almis. Denge icin her iki tipten de atanmasi onerilir.`);
+      if (!hedefBayat && weWdProblem.length > 0) {
+        uyarilar.push(`${weWdProblem.length} kişinin hedefleri yalnız hafta içinde veya hafta sonunda. İzin ve görev kısıtlarını inceleyin.`);
       }
 
-      // ── GENEL SKOR HESAPLA ──
-      let skor = 100;
-      skor -= kritikler.length * 20;
-      skor -= uyarilar.length * 5;
-      skor -= araGunRiskli.length * 3;
-      skor = Math.max(0, Math.min(100, skor));
-
-      const skorRenk = skor >= 80 ? '#10b981' : skor >= 50 ? '#f59e0b' : '#ef4444';
-      const skorLabel = skor >= 80 ? 'Hazir' : skor >= 50 ? 'Riskli' : 'Sorunlu';
-      const skorIkon = skor >= 80 ? '&#9745;' : skor >= 50 ? '&#9888;' : '&#10060;';
-
-      // ── HTML OLUŞTUR ──
+      // Yerel sayımlar tek başına tam doluluğu kanıtlamaz.
+      const durumMetni = kritikler.length ? 'Kritik sorun var'
+        : liste ? (liste._kismiCozum ? 'Kısmi liste' : 'Liste oluşturuldu')
+        : hedefBayat ? 'Hedef hesabı bekleniyor'
+        : kesinDurum === 'FEASIBLE' ? 'Kapasite doğrulandı'
+        : 'Kapasite kontrolü bekleniyor';
+      const durumRengi = kritikler.length ? '#fca5a5'
+        : hedefBayat || liste?._kismiCozum || (!liste && !kesinDurum) ? '#fcd34d' : '#86efac';
       let html = `
-    <div style="background: linear-gradient(135deg, #0f172a, #1e293b); border-radius: 12px; padding: 20px; color: #e2e8f0; font-size: 13px; margin-top: 16px;">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <span style="font-size:22px; font-weight:800; color:#f8fafc;">&#128269; Hazirlik Analizi</span>
-          <span style="font-size:11px; color:#94a3b8;">(${personelListesi.length} personel, ${slotSayisi} slot/gun, ${gunSayisi} gun, ara gun: ${araGun})</span>
-          ${kesinDurum === 'FEASIBLE' ? '<span class="badge badge-ok">FEASIBLE</span>' : ''}
+      <div style="background:#0f172a; border-radius:12px; padding:20px; color:#e2e8f0; font-size:13px; margin-top:16px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; flex-wrap:wrap; gap:10px;">
+          <strong style="font-size:18px;">Hazırlık analizi</strong>
+          <strong style="color:${durumRengi};">${durumMetni}</strong>
         </div>
-        <div style="display:flex; align-items:center; gap:8px; background:${skorRenk}22; border:1px solid ${skorRenk}44; border-radius:8px; padding:6px 14px;">
-          <span style="font-size:28px; font-weight:900; color:${skorRenk};">${skor}</span>
-          <div>
-            <div style="font-size:11px; color:${skorRenk}; font-weight:700;">${skorIkon} ${skorLabel}</div>
-            <div style="font-size:10px; color:#94a3b8;">Cozum Hazirlik Skoru</div>
-          </div>
-        </div>
-      </div>
-  `;
-
-      // ── 3a. STALE DATA UYARISI ──
-      if (mazeretDegisti) {
-        html += `
-      <div style="background:#92400e55; border:1px solid #f59e0b; border-radius:8px; padding:12px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-        <div>
-          <div style="font-weight:700; color:#fef3c7; font-size:13px;">&#9888; Mazeretler degisti!</div>
-          <div style="font-size:11px; color:#fcd34d;">Step 4'te mazeret degisikligi yapildi. Hedefleri yeniden hesaplayarak guncelleyin.</div>
-        </div>
-        <button onclick="hedefleriHesapla()" style="background:#f59e0b; color:#000; border:none; padding:6px 14px; border-radius:6px; font-weight:700; font-size:12px; cursor:pointer;">
-          &#128260; Yeniden Hesapla
-        </button>
-      </div>
-    `;
-      }
+        <div style="margin-bottom:14px;">${personelListesi.length} kişi · Günde ${slotSayisi} görev · ${gunSayisi} gün · ${araGun} ara gün · ${kilitli.length} kilitli hedef</div>
+      `;
 
       // ── 3b. MAZERET ÖZET TABLOSU ──
       const mazeretliPersoneller = personelAnalizleri.filter(p => p.mazeretSayisi > 0);
@@ -8024,7 +7959,7 @@
         const topNI = personelAnalizleri.reduce((s, p) => s + (p.nobetIzinleri?.length || 0), 0);
         html += `
       <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128203; Mazeret Ozeti</div>
+          <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128203; Mazeret özeti</div>
         <table style="width:100%; border-collapse:collapse; font-size:11px;">
           <thead>
             <tr style="color:#94a3b8; border-bottom:1px solid #334155;">
@@ -8035,7 +7970,7 @@
               <th style="padding:5px; text-align:center; color:#38bdf8;">E</th>
               <th style="padding:5px; text-align:center; color:#c084fc;">R</th>
               <th style="padding:5px; text-align:center;">Top</th>
-              <th style="padding:5px; text-align:center;">Musait</th>
+              <th style="padding:5px; text-align:center;">Müsait</th>
             </tr>
           </thead>
           <tbody>
@@ -8098,7 +8033,7 @@
       // ── 3d. GÜN BAZLI MAZERET ISI HARİTASI ──
       html += `
     <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-      <div style="font-weight:700; color:#f8fafc; margin-bottom:6px;">&#127777; Gun Bazli Mazeret Yogunlugu</div>
+        <div style="font-weight:700; color:#f8fafc; margin-bottom:6px;">&#127777; Günlük mazeret yoğunluğu</div>
       <div class="heat-map-container">
         ${Array.from({ length: gunSayisi }, (_, i) => i + 1).map(d => {
         let mazeretCount = 0;
@@ -8131,7 +8066,7 @@
       if (uyarilar.length > 0) {
         html += `
       <div style="background:#78350f33; border:1px solid #f59e0b44; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; color:#fbbf24; margin-bottom:6px;">&#9888; Uyarilar (${uyarilar.length})</div>
+        <div style="font-weight:700; color:#fbbf24; margin-bottom:6px;">&#9888; Uyarılar (${uyarilar.length})</div>
         ${uyarilar.map(u => `<div style="color:#fcd34d; padding:3px 0; font-size:12px;">&#8226; ${escapeHtml(u)}</div>`).join('')}
       </div>
     `;
@@ -8150,17 +8085,17 @@
       // ── GÜN TİPİ BAZLI KAPASİTE TABLOSU ──
       html += `
     <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-      <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128202; Gun Tipi Bazli Kapasite</div>
+      <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128202; Gün tipine göre ihtiyaç ve aday sayısı</div>
       <table style="width:100%; border-collapse:collapse; font-size:12px;">
         <thead>
           <tr style="color:#94a3b8; border-bottom:1px solid #334155;">
             <th style="padding:6px; text-align:left;">Tip</th>
-            <th style="padding:6px; text-align:center;">Gun</th>
+            <th style="padding:6px; text-align:center;">Gün</th>
             <th style="padding:6px; text-align:center;">Kapasite</th>
             <th style="padding:6px; text-align:center;">Hedef</th>
             <th style="padding:6px; text-align:center;">Fark</th>
-            <th style="padding:6px; text-align:center;">Ort. Musait</th>
-            <th style="padding:6px; text-align:center;">Doluluk</th>
+            <th style="padding:6px; text-align:center;">Günlük serbest kişi</th>
+            <th style="padding:6px; text-align:center;">Görev başına aday</th>
           </tr>
         </thead>
         <tbody>
@@ -8168,8 +8103,8 @@
         const r = tipBazliRisk[t];
         const fark = tipFarklari[t];
         const farkRenk = fark > 0 ? '#fca5a5' : fark < 0 ? '#fbbf24' : '#86efac';
-        const ortMusait = r.buTipGunleri > 0 ? (r.toplamMusait / r.buTipGunleri).toFixed(1) : '-';
-        const doluluk = r.oran < 1.5 ? '#fca5a5' : r.oran < 2.5 ? '#fbbf24' : '#86efac';
+        const ortMusait = r.acikGun ? (r.toplamMusait / r.acikGun).toFixed(1) : '—';
+        const doluluk = r.oran === null ? '#94a3b8' : r.oran < 1 ? '#fca5a5' : r.oran < 1.5 ? '#fbbf24' : '#86efac';
         return `
               <tr style="border-bottom:1px solid #1e293b;">
                 <td style="padding:6px; color:#e2e8f0; font-weight:600;">${GUN_TIPI_LABEL[t]}</td>
@@ -8177,23 +8112,23 @@
                 <td style="padding:6px; text-align:center; color:#94a3b8;">${kapasite[t]}</td>
                 <td style="padding:6px; text-align:center; color:#e2e8f0;">${atananToplam[t]}</td>
                 <td style="padding:6px; text-align:center; color:${farkRenk}; font-weight:700;">${fark > 0 ? '-' + fark : fark === 0 ? '0' : '+' + Math.abs(fark)}</td>
-                <td style="padding:6px; text-align:center; color:#94a3b8;">${ortMusait} / ${slotSayisi}</td>
-                <td style="padding:6px; text-align:center;"><span style="background:${doluluk}22; color:${doluluk}; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:600;">${r.oran >= 999 ? '-' : (r.oran).toFixed(1) + 'x'}</span></td>
+                <td style="padding:6px; text-align:center; color:#94a3b8;">${ortMusait}</td>
+                <td style="padding:6px; text-align:center;"><span style="background:${doluluk}22; color:${doluluk}; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:600;">${r.oran === null ? '—' : r.oran.toFixed(1)}</span></td>
               </tr>
             `;
       }).join('')}
         </tbody>
       </table>
-      <div style="font-size:10px; color:#64748b; margin-top:6px;">Doluluk: Musait kisi / ihtiyac orani. 2x+ iyi, 1.5x riskli, 1x altinda kritik.</div>
+      <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Ortalama, manuel atamalardan sonra boş görev kalan günleri kapsar. İzinler ve sabit nöbetlerin ara günleri düşülür. Görev yetkileri ve diğer çalışanların kısıtları ayrıca kontrol edilir.</div>
     </div>
   `;
 
       // ── RİSKLİ GÜNLER TABLOSU ──
-      const riskliGunler = gunAnalizleri.filter(g => g.risk !== 'iyi').slice(0, 15);
+      const riskliGunler = gunAnalizleri.filter(g => g.risk !== 'iyi');
       if (riskliGunler.length > 0) {
         html += `
       <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128680; Riskli Gunler (${gunAnalizleri.filter(g => g.risk !== 'iyi').length} gun)</div>
+        <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128680; Riskli günler · Serbest kişi / kalan görev</div>
         <div style="display:flex; flex-wrap:wrap; gap:6px;">
           ${riskliGunler.map(g => {
           const bgRenk = g.risk === 'kritik' ? '#7f1d1d' : '#78350f';
@@ -8203,7 +8138,6 @@
             </span>`;
         }).join('')}
         </div>
-        ${gunAnalizleri.filter(g => g.risk !== 'iyi').length > 15 ? `<div style="font-size:10px; color:#94a3b8; margin-top:4px;">...ve ${gunAnalizleri.filter(g => g.risk !== 'iyi').length - 15} gun daha</div>` : ''}
       </div>
     `;
       }
@@ -8215,13 +8149,14 @@
 
       html += `
     <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-      <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128100; Personel Hazirlik Durumu</div>
+      <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128100; Personel hazırlık durumu</div>
+      <div style="font-size:12px; color:#cbd5e1;">Üst sınır yalnız izin, manuel atama, ara gün, onaylı istisnalar ve kişinin nöbet sınırına göre hesaplanır.</div>
       <table style="width:100%; border-collapse:collapse; font-size:11px;">
         <thead>
           <tr style="color:#94a3b8; border-bottom:1px solid #334155;">
             <th style="padding:5px; text-align:left;">Ad</th>
             <th style="padding:5px; text-align:center;">Hedef</th>
-            <th style="padding:5px; text-align:center;">Max</th>
+            <th style="padding:5px; text-align:center;">Üst sınır</th>
             <th style="padding:5px; text-align:center;">Mazeret</th>
             <th style="padding:5px; text-align:center;">WE/WD</th>
             <th style="padding:5px; text-align:center;">Durum</th>
@@ -8231,12 +8166,16 @@
           ${sorunluPersoneller.map(p => {
         const fark = p.musaitlik.maxNobet - p.toplam;
         let durum, durumRenk, durumBg;
-        if (fark < 0) {
+        if (hedefBayat && !Object.hasOwn(kilitliHedefler, String(p.id))) {
+          durum = 'Taslak';
+          durumRenk = '#cbd5e1';
+          durumBg = '#334155';
+        } else if (fark < 0) {
           durum = 'Yetersiz (' + fark + ')';
           durumRenk = '#fca5a5';
           durumBg = '#7f1d1d';
         } else if (fark === 0) {
-          durum = 'Tam sinirda';
+          durum = 'Tam sınırda';
           durumRenk = '#fbbf24';
           durumBg = '#78350f';
         } else if (fark <= 1) {
@@ -8244,7 +8183,7 @@
           durumRenk = '#fbbf24';
           durumBg = '#78350f';
         } else {
-          durum = 'Uygun (+' + fark + ')';
+          durum = 'Pay +' + fark;
           durumRenk = '#86efac';
           durumBg = '#064e3b';
         }
@@ -8265,14 +8204,14 @@
   `;
 
       // ── GÖREV KISITLAMA ANALİZİ ──
-      if (kisitlamaAnalizleri.length > 0) {
+      if (!hedefBayat && kisitlamaAnalizleri.length > 0) {
         html += `
       <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#127919; Ozel Gorev / Rol Havuzu Analizi</div>
+        <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#127919; Özel görev kotaları</div>
         ${kisitlamaAnalizleri.map(k => {
           const durumRenk = k.yeterli ? '#86efac' : '#fca5a5';
           const durumBg = k.yeterli ? '#064e3b' : '#7f1d1d';
-          const durumText = k.yeterli ? 'Yeterli' : 'Yetersiz';
+          const durumText = `Kota ${k.toplamHavuzHedef} / ${k.ihtiyac} · ${k.yeterli ? 'Eşit' : k.toplamHavuzHedef < k.ihtiyac ? 'Eksik' : 'Fazla'}`;
           return `
             <div style="background:#0f172a; border-radius:6px; padding:8px 12px; margin-bottom:6px; border-left:3px solid ${durumRenk};">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
@@ -8280,8 +8219,7 @@
                 <span style="background:${durumBg}; color:${durumRenk}; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600;">${durumText}</span>
               </div>
               <div style="font-size:10px; color:#94a3b8; margin-top:4px;">
-                Havuz: ${k.havuzBuyuklugu} kisi (${escapeHtml(k.havuzPersonelAdlari.slice(0, 5).join(', '))}${k.havuzPersonelAdlari.length > 5 ? '...' : ''}) |
-                Gunluk ihtiyac: ${k.gunlukIhtiyac} slot
+                ${k.havuzBuyuklugu} kotalı kişi · ${k.havuzUyeSayisi} havuz üyesi · Günlük ${k.gunlukIhtiyac} görev
               </div>
             </div>
           `;
@@ -8290,52 +8228,17 @@
     `;
       }
 
-      // ── BOŞ SLOT TAHMİNİ ──
-      const tahminiDoluluk = atananToplam.toplam > 0 ? Math.min(100, Math.round((atananToplam.toplam / kapasite.toplam) * 100)) : 0;
-      const bosSlotTahmini = kapasite.toplam - atananToplam.toplam;
-
-      html += `
-    <div style="background:#1e293b; border-radius:8px; padding:12px; margin-bottom:12px;">
-      <div style="font-weight:700; color:#f8fafc; margin-bottom:8px;">&#128200; Bos Slot Tahmini</div>
-      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-        <div style="flex:1; min-width:200px;">
-          <div style="background:#334155; border-radius:6px; height:20px; overflow:hidden;">
-            <div style="background: linear-gradient(90deg, #10b981, #3b82f6); height:100%; width:${tahminiDoluluk}%; border-radius:6px; transition:width 0.3s;"></div>
-          </div>
-          <div style="display:flex; justify-content:space-between; font-size:10px; color:#94a3b8; margin-top:4px;">
-            <span>0</span>
-            <span>Hedef: ${atananToplam.toplam} / ${kapasite.toplam} (%${tahminiDoluluk})</span>
-            <span>${kapasite.toplam}</span>
-          </div>
-        </div>
-        <div style="text-align:center; min-width:100px;">
-          <div style="font-size:24px; font-weight:900; color:${bosSlotTahmini > 0 ? '#fca5a5' : '#86efac'};">${bosSlotTahmini}</div>
-          <div style="font-size:10px; color:#94a3b8;">Tahmini Bos Slot</div>
-        </div>
-      </div>
-    </div>
-  `;
-
-      // ── SONUÇ ──
-      if (kritikler.length === 0 && uyarilar.length === 0) {
-        html += `
-      <div style="background:#064e3b44; border:1px solid #10b98144; border-radius:8px; padding:12px; text-align:center;">
-        <span style="font-size:16px; color:#86efac; font-weight:700;">&#9745; Tum kontroller basarili! Cozum olusturmaya hazir.</span>
-      </div>
-    `;
-      } else if (kritikler.length === 0) {
-        html += `
-      <div style="background:#78350f44; border:1px solid #f59e0b44; border-radius:8px; padding:12px; text-align:center;">
-        <span style="font-size:14px; color:#fbbf24; font-weight:700;">&#9888; Kucuk riskler mevcut ancak cozum olusturulabilir. Tavsiyeleri inceledikten sonra devam edin.</span>
-      </div>
-    `;
-      } else {
-        html += `
-      <div style="background:#7f1d1d44; border:1px solid #dc262644; border-radius:8px; padding:12px; text-align:center;">
-        <span style="font-size:14px; color:#fca5a5; font-weight:700;">&#10060; Kritik sorunlar mevcut! Cozucu bos slot birakabilir veya basarisiz olabilir. Once sorunlari giderin.</span>
-      </div>
-    `;
-      }
+      const farkMetni = kapasiteFark === 0 ? 'Hedef toplamı ihtiyaca eşit.'
+        : `Hedef toplamı ihtiyaçtan ${Math.abs(kapasiteFark)} nöbet ${kapasiteFark > 0 ? 'eksik' : 'fazla'}.`;
+      const sonrakiAdim = kritikler.length ? 'Kritik sorunları kontrol edin.'
+        : hedefBayat ? 'Hedefleri güncel ayarlarla yeniden hesaplayın.'
+        : liste ? 'Gerçekleşen dağılımı Liste adımında inceleyin.'
+        : kesinDurum === 'FEASIBLE' ? 'Kapasite kontrolü geçti. Liste adımında çizelge oluşturabilirsiniz.'
+        : '“Kapasiteyi kontrol et” ile görev yetkilerini ve kuralları birlikte sınayabilirsiniz. Liste oluşturulurken de kontrol edilir.';
+      html += `<div style="background:#1e293b;padding:12px;border-radius:8px;">
+        <strong>${hedefBayat ? 'Taslak hedef' : 'Hedef'} ${atananToplam.toplam} / ${kapasite.toplam}</strong>
+        ${hedefBayat ? '' : escapeHtml(farkMetni)}
+        <div style="margin-top:6px;color:${durumRengi}">${sonrakiAdim}</div></div>`;
 
       html += '</div>';
 
@@ -8359,6 +8262,7 @@
     }
 
     function hedefDuzenle(idx, tip, cell) {
+      if (cell.querySelector('input')) return;
       const mevcut = personelListesi[idx].hedef[tip];
       const input = document.createElement('input');
       input.type = 'number';
@@ -8372,8 +8276,20 @@
       input.focus();
       input.select();
 
-      const kaydet = () => {
-        const yeniDeger = parseInt(input.value) || 0;
+      let tamam = false;
+      const kaydet = (iptal = false) => {
+        if (tamam) return;
+        tamam = true;
+        const yeniDeger = Number(input.value);
+        if (iptal || !String(input.value).trim() || yeniDeger === Number(mevcut)) {
+          cell.textContent = mevcut;
+          return;
+        }
+        if (!Number.isSafeInteger(yeniDeger) || yeniDeger < 0) {
+          cell.textContent = mevcut;
+          alert('Hedef sıfır veya pozitif bir tam sayı olmalı. Değer değiştirilmedi.');
+          return;
+        }
         const p = personelListesi[idx];
         p.hedef[tip] = yeniDeger;
         // Elle düzenlenen hedef, yeniden hesaplamada kaybolmaması için
@@ -8387,10 +8303,12 @@
         kaydetDebounced();
       };
 
-      input.addEventListener('blur', kaydet);
+      input.addEventListener('blur', () => kaydet());
       input.addEventListener('keydown', e => {
-        if (e.key === 'Enter') kaydet();
-        if (e.key === 'Escape') hedefTablosuGuncelle();
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault();
+          kaydet(e.key === 'Escape');
+        }
       });
     }
 
@@ -9326,6 +9244,7 @@
     function ortoolsOnKontrolYap(gunSayisi, araGun) {
       const kritik = [];
       const uyari = [];
+      const tercihler = [];
       const roleBySlot = gorevler.map(g => normalizeGorevAdi(g.baseName || g.ad));
       const kisitMap = {};
       gorevKisitlamalari.forEach(k => {
@@ -9346,7 +9265,8 @@
 
       const ayriPairs = kurallar
         .filter(k => k.tur === 'ayri')
-        .map(k => [String(k.p1), String(k.p2)]);
+        .map(k => [String(k.p1), String(k.p2), String(k.politika).trim().toLowerCase() === 'soft'
+          && !['true', '1', 'evet'].includes(String(k.aslaGevsetme).trim().toLowerCase())]);
       const roleAllowedMap = {};
       Object.entries(gorevHavuzlari || {}).forEach(([role, ids]) => {
         roleAllowedMap[normalizeGorevAdi(role)] = new Set((ids || []).map(String));
@@ -9453,23 +9373,27 @@
       });
       Object.entries(manualByPerson).forEach(([pid, gunler]) => {
         gunler.sort((a, b) => a - b);
+        const p = personelListesi.find(x => String(x.id) === pid);
+        if (p?.maxNobet != null && gunler.length > p.maxNobet) {
+          kritik.push(`${p.ad} için ${gunler.length} manuel görev, ${p.maxNobet} nöbet sınırını aşıyor.`);
+        }
         for (let i = 0; i < gunler.length - 1; i++) {
-          if (gunler[i + 1] - gunler[i] <= araGun) {
-            const p = personelListesi.find(x => String(x.id) === pid);
+          for (let j = i + 1; j < gunler.length && gunler[j] - gunler[i] <= araGun; j++) {
             const g1 = gunler[i];
-            const g2 = gunler[i + 1];
+            const g2 = gunler[j];
+            if (g1 === g2) continue;
             const araGunKey = `${pid}|${g1}|${g2}`;
             if (araGunIstisnaSet.has(araGunKey)) {
               uyari.push(`${p?.ad || pid}: ara gun ihlali (${g1}-${g2}, araGun=${araGun}) [istisna onaylanmis]`);
             } else {
-              kritik.push(`${p?.ad || pid}: ara gun ihlali (${g1}-${g2}, araGun=${araGun})`);
+              kritik.push(`${p?.ad || pid} için ${g1}-${g2}. günler arasında ${araGun} boş gün koşulu sağlanmıyor.`);
             }
           }
         }
       });
 
       manuelBinalarByDay.forEach((kisiBinalari, gun) => {
-        ayriPairs.forEach(([p1, p2]) => {
+        ayriPairs.forEach(([p1, p2, esnek]) => {
           const p1Binalari = kisiBinalari.get(p1);
           const p2Binalari = kisiBinalari.get(p2);
           if (p1Binalari && p2Binalari) {
@@ -9477,7 +9401,8 @@
             if (ortakBinalar.length === 0) return;
             const n1 = personelListesi.find(x => String(x.id) === p1)?.ad || p1;
             const n2 = personelListesi.find(x => String(x.id) === p2)?.ad || p2;
-            kritik.push(`${gun}. gunde ayni bina ayri kurali ihlali: ${n1} & ${n2} (${ortakBinalar.join(', ')})`);
+            if (esnek) tercihler.push(`${gun}. gün ${n1} ile ${n2} için ayrı çalışma tercihi karşılanmıyor.`);
+            else kritik.push(`${gun}. gün ${n1} ve ${n2} aynı binada, ayrı çalışma kuralını kontrol edin (${ortakBinalar.join(', ')}).`);
           }
         });
       });
@@ -9492,7 +9417,7 @@
         uyari.push(`Ara gun istisnasi aktif: ${araGunIstisnalari.length} adet`);
       }
 
-      return { kritik, uyari };
+      return { kritik, uyari: [...uyari, ...tercihler], tercihler };
     }
 
     function solverDetayLogla(result, requestData) {
@@ -10593,6 +10518,7 @@
 
     async function hazirlikKapasiteKontrolEt(requestData) {
       const girdiImzasi = cozumGirdiImzasiOlustur();
+      const kontrolPlani = aktifPlanKontrati;
       while (true) {
         tanilamaOlayi('KAPASITE', 'ISTEK_BASLADI', {
           personel: requestData?.personeller?.length || 0,
@@ -10612,7 +10538,8 @@
         if (!response.ok) {
           throw new Error(result?.error || `Kapasite kontrolü HTTP ${response.status}`);
         }
-        if (girdiImzasi !== cozumGirdiImzasiOlustur()) {
+        if (girdiImzasi !== cozumGirdiImzasiOlustur() ||
+            (aktifPlanKontrati && kontrolPlani !== aktifPlanKontrati)) {
           throw hazirlikSessizIptalHatasi('stale');
         }
 
@@ -10913,6 +10840,9 @@
     }
 
     async function listeOlustur() {
+      if (document.getElementById('hedef-kapasite-kontrol')?.disabled) {
+        return alert('Hedefler sekmesindeki kapasite kontrolünün tamamlanmasını bekleyin.');
+      }
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
@@ -11096,14 +11026,40 @@
     }
 
     // OR-Tools ile liste oluştur
-    async function listeOlusturOrtools(yil, ay, gunSayisi, araGun, gunluk) {
-      solverSorunRaporu = null;
-      solverTeshisGuncelle();
-      // This function can be called recursively after the user accepts the
-      // ara-gün fallback.  Refresh the request signature here so the
-      // resulting schedule is stamped with the fallback input (for example
-      // araGun=1), rather than the outer araGun=2 signature.
-      aktifCozumIstekImzasi = cozumGirdiImzasiOlustur();
+    async function hedefKapasitesiniDogrula(btn) {
+      if (btn.disabled || bekleyenHazirlikKarari) return;
+      if (document.querySelector('#step-6 .btn-primary')?.disabled) {
+        return alert('Devam eden liste hesabının tamamlanmasını bekleyin.');
+      }
+      if (hedefHesaplamaAktif || !aktifPlanKontrati || hedeflerBayatMi()) {
+        return alert('Önce güncel hedefleri hesaplayın.');
+      }
+      const { yil, ay } = getYilAy();
+      const baslik = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Kapasite kontrol ediliyor…';
+      try {
+        await listeOlusturOrtools(yil, ay, getGunSayisi(yil, ay),
+          Number(document.getElementById('inp-aragun').value || 2),
+          Number(document.getElementById('inp-gunluk').value || 8), 'kapasite');
+        if (currentStep === 5 && hazirlikKapasiteSonucu?.durum === 'FEASIBLE') {
+          hedefTablosuGuncelle();
+          document.getElementById('hazirlik-analizi')?.scrollIntoView({ block: 'start' });
+        }
+      } catch (error) {
+        if (!error.hazirlikKullaniciIptali) alert('Kapasite doğrulanamadı. ' + error.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = baslik;
+      }
+    }
+
+    async function listeOlusturOrtools(yil, ay, gunSayisi, araGun, gunluk, asama = 'liste') {
+      if (asama === 'liste') {
+        solverSorunRaporu = null;
+        solverTeshisGuncelle();
+        aktifCozumIstekImzasi = cozumGirdiImzasiOlustur();
+      }
       const ozelGorevler = getOzelGorevler();
       const saatDegerleri = Object.fromEntries(
         GUN_TIPLERI.map(tip => [tip, getSaatDeger(tip)])
@@ -11277,6 +11233,7 @@
         }
       }
 
+      if (asama === 'kapasite') return;
       requestData.tanilama = tanilamaIstek();
       requestData.frontendLoglar = _debugLogBuffer.slice(-100);
       tanilamaOlayi('FINAL', 'ISTEK_BASLADI', {
@@ -11591,12 +11548,16 @@
         }
       }));
       const kayitImzasi = cozumGirdiImzasiOlustur(personeller);
+      const eskiImza = kaydedilenListe._girdiImzasi;
       try {
         // Aynı yıl/ay anahtarına snapshot yazılır: yeniden kayıt idempotenttir.
         const kaydedildi = await kaydetDonem(yil, ay, true, { personeller, kayitImzasi });
         if (!kaydedildi) throw new Error('Dönem kaydı tamamlanamadı.');
         personelListesi = personeller;
         kaydedilenListe._girdiImzasi = kayitImzasi;
+        // Bu ayın çetelesi önceki ayların hesabına katılmaz. Yalnızca
+        // kayıttan önce de geçerli olan hedeflerin imzasını güncelle.
+        if (eskiImza && hedeflerImzasi === eskiImza) hedeflerImzasi = kayitImzasi;
       } catch (error) {
         alert('Geçmiş kaydedilemedi: ' + error.message);
         return;
@@ -13828,6 +13789,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
+      if (event.target.closest('#yillik-denge')) return;
       if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });

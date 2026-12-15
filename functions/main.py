@@ -25,7 +25,7 @@ from firestore_logger import log_session
 from planlayici import (
     frontend_gorev_kota_override_topla,
     frontend_kilitli_hedefleri_topla,
-    kilitli_hucre_atamalari,
+    plan_sabit_atamalari,
     ortak_plan_uret,
     plan_uygulama_override_from_data,
     plan_hash_bayat_mi,
@@ -38,7 +38,7 @@ from parsers import (
     parse_solver_gorevler, parse_solver_gorevler_nobet_coz,
     parse_solver_personeller_hedef, parse_solver_personeller_coz,
     parse_kurallar,
-    parse_gorev_kisitlamalari, parse_manuel_atamalar, parse_gorev_havuzlari,
+    parse_gorev_kisitlamalari, parse_gorev_havuzlari,
     parse_kisitlama_istisnalari,
     parse_birlikte_istisnalari, parse_aragun_istisnalari,
     parse_kurum_profili,
@@ -257,7 +257,7 @@ def _hazirlik_analizi_ekle(cikti: dict, plan_kontrati, *, gun_sayisi: int,
                            gun_tipleri: dict, personeller, gorevler, kurallar,
                            gorev_havuzlari, manuel_atamalar, ara_gun: int,
                            kisitlama_istisnalari, aragun_istisnalari=None,
-                           kapasite_ayarlari=None) -> None:
+                           kapasite_ayarlari=None, saat_degerleri=None) -> None:
     try:
         _plan_dict = cikti.get('planKontrati') or (
             ((cikti.get('istatistikler') or {}).get('plan') or {}).get('kontrat')
@@ -274,6 +274,7 @@ def _hazirlik_analizi_ekle(cikti: dict, plan_kontrati, *, gun_sayisi: int,
             manuel_atamalar=manuel_atamalar, ara_gun=ara_gun, plan_kontrati=_plan_dict,
             kisitlama_istisnalari=kisitlama_istisnalari,
             aragun_istisnalari=aragun_istisnalari,
+            saat_degerleri=saat_degerleri, cozum_istatistikleri=cikti.get("istatistikler"),
             max_preview=30
         )
         cikti['hazirlikAnalizi'] = _haz
@@ -353,12 +354,8 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         try:
             yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(
                 data,
-                slot_default=8,
-                slot_raw=(
-                    data.get("gunlukSayi")
-                    if "gunlukSayi" in data
-                    else data.get("slotSayisi", 8)
-                ),
+                slot_default=len(data.get("gorevler") or []) or 8,
+                slot_raw=data.get("gunlukSayi"),
             )
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -392,7 +389,11 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
                 "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
                 "error_type": "GirdiCokBuyuk",
             }, status=400)
-        personeller = parse_solver_personeller_coz(data, gorevler)
+        try:
+            personeller = parse_solver_personeller_coz(data, gorevler)
+            manuel_atamalar = plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         if not personeller:
             return _json_response({"error": "Personel listesi bos."}, status=400)
@@ -411,7 +412,6 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         birlikte_istisnalari = parse_birlikte_istisnalari(data, personeller)
         aragun_istisnalari = parse_aragun_istisnalari(data, personeller)
         kurallar = parse_kurallar(data, personeller)
-        manuel_atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
 
         birlikte_kurallar = [k for k in kurallar if k.tur == 'birlikte']
         gorev_kisitlamalari_dict = parse_gorev_kisitlamalari(data, personeller)
@@ -449,9 +449,13 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         hedefler = planlama.get("hedefler_map", {})
         plan_kontrati = planlama.get("plan_kontrati")
         if not planlama.get("basarili") or not hedefler:
+            ist = getattr(planlama.get("hedef_sonuc"), "istatistikler", None) or {}
+            durum = str(ist.get("karar_durumu") or ist.get("status") or "UNKNOWN").upper()
             return _json_response({
                 "error": planlama.get("mesaj") or "Planlama sonucu boş.",
                 "error_type": "PlanlamaHatasi",
+                "asama": "HEDEF", "durum": durum, "karar_durumu": durum,
+                "hedefTanisi": ist.get("hedef_tanisi") or {},
             }, status=400)
 
         max_sure = _solver_suresi(data, 120, 300)
@@ -551,7 +555,7 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
             gorev_havuzlari=gorev_havuzlari, manuel_atamalar=manuel_atamalar,
             ara_gun=kullanilan_ara_gun, kisitlama_istisnalari=kisitlama_istisnalari,
             aragun_istisnalari=aragun_istisnalari,
-            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'), saat_degerleri=saat_degerleri,
         )
         return _json_response(cikti)
 
@@ -628,13 +632,16 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
                 "error_type": "GirdiCokBuyuk",
             }, status=400)
         slot_sayisi = len(gorevler)
-        personeller = parse_solver_personeller_coz(data, gorevler)
+        try:
+            personeller = parse_solver_personeller_coz(data, gorevler)
+            manuel_atamalar = plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         duplicate_ids = _find_duplicate_personel_ids(personeller)
         if duplicate_ids:
             return _json_response({"error": "Duplicate personel ID", "duplicateIds": duplicate_ids}, status=400)
 
-        manuel_atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
         kurallar = parse_kurallar(data, personeller)
         birlikte_kurallar = [k for k in kurallar if k.tur == 'birlikte']
         gorev_kisitlamalari = parse_gorev_kisitlamalari(data, personeller)
@@ -932,7 +939,11 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
                 "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
                 "error_type": "GirdiCokBuyuk",
             }, status=400)
-        personeller = parse_solver_personeller_coz(data, gorevler)
+        try:
+            personeller = parse_solver_personeller_coz(data, gorevler)
+            manuel_atamalar = plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         duplicate_ids = _find_duplicate_personel_ids(personeller)
         if duplicate_ids:
@@ -948,7 +959,6 @@ def nobet_hedef_hesapla(req: https_fn.Request) -> https_fn.Response:
         kurallar = parse_kurallar(data, personeller)
         birlikte_kurallar = [k for k in kurallar if k.tur == 'birlikte']
         gorev_kisitlamalari = parse_gorev_kisitlamalari(data, personeller)
-        manuel_atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
         try:
             gorev_havuzlari = parse_gorev_havuzlari(data, gorevler, personeller)
         except ValueError as ve:
@@ -1047,7 +1057,9 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         try:
-            yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(data, slot_default=8)
+            yil, ay, slot_sayisi, ara_gun = _parse_cozum_parametreleri(
+                data, slot_default=len(data.get("gorevler") or []) or 8,
+            )
             max_sure = _solver_suresi(data, 300)
         except (ValueError, TypeError) as ve:
             return _json_response({"error": f"Geçersiz parametre değeri: {ve}", "error_type": "ValueError"}, status=400)
@@ -1083,7 +1095,11 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 "error": f"Görev/slot sayısı çok büyük: {len(gorevler)} (üst sınır {MAX_SLOT_SAYISI})",
                 "error_type": "GirdiCokBuyuk",
             }, status=400)
-        personeller = parse_solver_personeller_coz(data, gorevler)
+        try:
+            personeller = parse_solver_personeller_coz(data, gorevler)
+            manuel_atamalar = plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)
+        except ValueError as ve:
+            return _json_response({"error": str(ve), "error_type": "GirdiFormati"}, status=400)
 
         logger.info("nobet_coz baslatildi: yil=%d, ay=%d, slot=%d, ara_gun=%d, personel=%d, gorev=%d",
                      yil, ay, slot_sayisi, ara_gun, len(personeller) if personeller else 0,
@@ -1109,30 +1125,6 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
         birlikte_istisnalari = parse_birlikte_istisnalari(data, personeller)
         aragun_istisnalari = parse_aragun_istisnalari(data, personeller)
         kurallar = parse_kurallar(data, personeller)
-        manuel_atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
-
-        # Kismi yeniden cozum: onceki cozumden kilitlenen hucreler manuel atama
-        # gibi HARD sabitlenir; kilitsiz kisim yeniden optimize edilir. Additive:
-        # kilitler yoksa davranis degismez.
-        kilitler = data.get("kilitler") or data.get("kilitliHucreler")
-        onceki_atamalar = data.get("oncekiAtamalar") or data.get("oncekiCizelge")
-        if kilitler and onceki_atamalar:
-            kilitli_hucreler = kilitli_hucre_atamalari(onceki_atamalar, kilitler)
-            mevcut_anahtarlar = {
-                (normalize_id(m.personel_id), m.gun, m.slot_idx) for m in manuel_atamalar
-            }
-            mevcut_slotlar = {(m.gun, m.slot_idx) for m in manuel_atamalar}
-            eklenen = 0
-            for k in kilitli_hucreler:
-                anahtar = (normalize_id(k.personel_id), k.gun, k.slot_idx)
-                # Zaten manuel atanmis (ayni kisi) veya slot baska kisiyle dolu → atla.
-                if anahtar in mevcut_anahtarlar or (k.gun, k.slot_idx) in mevcut_slotlar:
-                    continue
-                manuel_atamalar.append(k)
-                mevcut_anahtarlar.add(anahtar)
-                mevcut_slotlar.add((k.gun, k.slot_idx))
-                eklenen += 1
-            logger.info("nobet_coz kismi yeniden cozum: %d kilitli hucre sabitlendi", eklenen)
 
         # Bayatlığı yeniden optimizasyonun değişebilen sonucuyla karşılaştırma.
         # Aynı girdiler hedef/çözüm endpoint'lerinde aynı imzayı üretir.
@@ -1232,6 +1224,8 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 or "Planlama sonucu bos. Personel ve gorev verilerini kontrol edin."
             )
             logger.error("Ortak planlama sonucu bos dondu: %s", tani.get("neden", "bilinmiyor"))
+            ist = getattr(hesap_sonuc, "istatistikler", None) or {}
+            durum = str(ist.get("karar_durumu") or ist.get("status") or "UNKNOWN").upper()
             return _json_response({
                 "error": mesaj,
                 "hedefTanisi": tani,
@@ -1246,12 +1240,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                     kapasite_ayarlari=data.get("gorevKapasiteAyar"),
                 ),
                 "asama": "HEDEF",
-                "durum": str(
-                    ((hesap_sonuc.istatistikler if hesap_sonuc is not None else {}) or {}).get(
-                        "karar_durumu",
-                        ((hesap_sonuc.istatistikler if hesap_sonuc is not None else {}) or {}).get("status", "UNKNOWN")
-                    )
-                ).upper(),
+                "durum": durum, "karar_durumu": durum,
                 "error_type": "PlanBos"
             }, status=400)
 
@@ -1373,7 +1362,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             gorev_havuzlari=gorev_havuzlari, manuel_atamalar=manuel_atamalar,
             ara_gun=kullanilan_ara_gun, kisitlama_istisnalari=kisitlama_istisnalari,
             aragun_istisnalari=aragun_istisnalari,
-            kapasite_ayarlari=data.get('gorevKapasiteAyar'),
+            kapasite_ayarlari=data.get('gorevKapasiteAyar'), saat_degerleri=saat_degerleri,
         )
         return _json_response(_istemci_kimliklerini_uygula(cikti, data))
 

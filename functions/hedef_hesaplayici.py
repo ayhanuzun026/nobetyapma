@@ -786,6 +786,45 @@ class HedefHesaplayici:
                 secilen.append(gun)
         return len(secilen)
 
+    def _gun_tipi_dengesi(self, pid, sapmalar, sabit_gunler, ust_sinir, kilitli):
+        """Tarihsel açığı görünür tut. Aynı sınıftaki uygun günlere yalnız
+        esnek tercih ver. Gerçek gün tipini ve toplam nöbet sayısını değiştirme.
+        """
+        adaylar = {tip: 0 for tip in GUN_TIPLERI}
+        sabit = {tip: 0 for tip in GUN_TIPLERI}
+        for gun, tip in self.gun_tipleri.items():
+            if not self.gun_rolleri.get((pid, gun)):
+                continue
+            if any(0 < abs(gun - d) <= self.ara_gun and
+                   (pid, min(d, gun), max(d, gun)) not in self.aragun_istisna_set
+                   for d in sabit_gunler):
+                continue
+            adaylar[tip] += 1
+            if gun in sabit_gunler:
+                sabit[tip] += 1
+        for tip, cap in self.rol_tip_tavanlari.get(pid, {}).items():
+            adaylar[tip] = min(adaylar[tip], cap)
+        # Bir ayın eksiği sınırsız sayıda ek göreve dönüşmesin. Kaynak
+        # başına en fazla bir nöbetin kesirli payını benzer türe yönlendir.
+        tercihler = {}
+        if not kilitli and ust_sinir > len(sabit_gunler):
+            for sinif in (('hici', 'prs'), ('cum', 'cmt', 'pzr')):
+                for kaynak in sorted(sinif, key=lambda t: sapmalar.get((pid, t), 0)):
+                    fark = sapmalar.get((pid, kaynak), 0)
+                    if fark >= 0 or adaylar[kaynak] or not self.tip_slotlari[kaynak]:
+                        continue
+                    secenekler = [
+                        tip for tip in sinif if adaylar[tip] > sabit[tip]
+                        and sapmalar.get((pid, tip), 0) <= 0
+                        and tip not in tercihler.values()
+                    ]
+                    if secenekler:
+                        tercihler[kaynak] = min(secenekler, key=lambda tip: (
+                            abs(self.saat[kaynak] - self.saat[tip]), sapmalar.get((pid, tip), 0),
+                            -adaylar[tip],
+                        ))
+        return adaylar, tercihler
+
     def _sirala_birlikte_gruplari(self):
         """Birlikte gruplarını toplam mazeret sayısına göre sırala (en mazeretli grup önce)"""
         if not self.birlikte_kurallar:
@@ -921,6 +960,13 @@ class HedefHesaplayici:
         oncelikli_penalties = []
         birlikte_debug = []
         personel_sinirlar = {}
+        def engel(mesaj):
+            # Girdiyle kanıtlanan çelişki, süre aşımıyla karıştırılmamalı.
+            return HedefSonuc(False, [], [], {}, {
+                'status': 'INFEASIBLE', 'karar_durumu': 'INFEASIBLE',
+                'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari},
+            }, mesaj)
+
         # 112 mesai borcu hedefleri: {pid: min_nobet}. Alt sınır olarak
         # dayatılmaz; 4b bloğunda ceza değişkenine bağlanır (soft).
         mesai_min_hedefleri = {}
@@ -933,20 +979,12 @@ class HedefHesaplayici:
             max_kapasite = sum(p.musait_tipler.get(tip, 0) for tip in GUN_TIPLERI)
             tekil_manuel_gunler = set(manuel_gunler[pid])
             if len(tekil_manuel_gunler) != len(manuel_gunler[pid]):
-                return HedefSonuc(
-                    False, [], [], {},
-                    {'adalet': {'uyarilar': adalet_uyarilari}},
-                    f"Aynı kişiye aynı gün birden fazla manuel görev atanmış: {p.ad}"
-                )
+                return engel(f"Aynı kişiye aynı gün birden fazla manuel görev atanmış: {p.ad}")
             for atama in manuel_atama_map[pid]:
                 if atama.gun not in p.mazeret_gunleri:
                     continue
                 if not getattr(atama, 'mazeret_onayli', False):
-                    return HedefSonuc(
-                        False, [], [], {},
-                        {'adalet': {'uyarilar': adalet_uyarilari}},
-                        f"Manuel atama mazeretli günde ve onaysız: {p.ad} / gün={atama.gun}"
-                    )
+                    return engel(f"Manuel atama mazeretli günde ve onaysız: {p.ad} / gün={atama.gun}")
 
             ara_gun_kapasitesi = self._max_assignable_with_ara_gun(
                 p.musait_gunler,
@@ -954,11 +992,7 @@ class HedefHesaplayici:
                 personel_id=pid,
             )
             if ara_gun_kapasitesi < 0:
-                return HedefSonuc(
-                    False, [], [], {},
-                    {'adalet': {'uyarilar': adalet_uyarilari}},
-                    f"Manuel atamalar ara gün kuralıyla çakışıyor: {p.ad} / ara_gün={self.ara_gun}"
-                )
+                return engel(f"Manuel atamalar ara gün kuralıyla çakışıyor: {p.ad} / ara_gün={self.ara_gun}")
             max_kapasite = min(max_kapasite, ara_gun_kapasitesi)
 
             # Görev kısıtlaması varsa kapasiteyi sınırla
@@ -977,11 +1011,7 @@ class HedefHesaplayici:
                 # Genel: frontend'den gelen sabit min (hard alt sınır — mevcut davranış).
                 min_nobet = max(0, self._guvenli_int(getattr(p, 'min_nobet', 0), 0))
                 if max_nobet is not None and max_nobet < min_nobet:
-                    return HedefSonuc(
-                        False, [], [], {},
-                        {'adalet': {'uyarilar': adalet_uyarilari}},
-                        f"Min/max nöbet sınırı geçersiz: {p.ad} / min={min_nobet} max={max_nobet}"
-                    )
+                    return engel(f"Min/max nöbet sınırı geçersiz: {p.ad} / min={min_nobet} max={max_nobet}")
 
             ust_sinir = max_kapasite
             if max_nobet is not None:
@@ -1012,11 +1042,7 @@ class HedefHesaplayici:
             }
 
             if alt_sinir > ust_sinir:
-                return HedefSonuc(
-                    False, [], [], {},
-                    {'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari}},
-                    f"Personel hedef kapasitesi yetersiz: {p.ad} / alt={alt_sinir} üst={ust_sinir}"
-                )
+                return engel(f"Personel hedef kapasitesi yetersiz: {p.ad} / alt={alt_sinir} üst={ust_sinir}")
 
             if is_kilitli:
                 # KİLİTLİ KİŞİ: Sabit değer (Hard Constraint)
@@ -1025,25 +1051,13 @@ class HedefHesaplayici:
                 for tip in GUN_TIPLERI:
                     val = self._guvenli_int(kilitli_val.get(tip, 0), 0)
                     if val < manuel_sayac[pid][tip]:
-                        return HedefSonuc(
-                            False, [], [], {},
-                            {'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari}},
-                            f"Kilitli hedef manuel atamanın altında: {p.ad} / {tip}"
-                        )
+                        return engel(f"Kilitli hedef manuel atamanın altında: {p.ad} / {tip}")
                     if val > p.musait_tipler.get(tip, 0):
-                        return HedefSonuc(
-                            False, [], [], {},
-                            {'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari}},
-                            f"Kilitli hedef gün tipi kapasitesini aşıyor: {p.ad} / {tip}"
-                        )
+                        return engel(f"Kilitli hedef gün tipi kapasitesini aşıyor: {p.ad} / {tip}")
                     h[pid, tip] = model.NewIntVar(val, val, f'h_{pid}_{tip}_LOCKED')
                     kilitli_total += val
                 if kilitli_total < alt_sinir or kilitli_total > ust_sinir:
-                    return HedefSonuc(
-                        False, [], [], {},
-                        {'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari}},
-                        f"Kilitli hedef min/max veya kapasite sınırı dışında: {p.ad} / hedef={kilitli_total}"
-                    )
+                    return engel(f"Kilitli hedef min/max veya kapasite sınırı dışında: {p.ad} / hedef={kilitli_total}")
                 t[pid] = model.NewIntVar(kilitli_total, kilitli_total, f't_{pid}_LOCKED')
                 model.Add(sum(h[pid, tip] for tip in GUN_TIPLERI) == t[pid])
                 total_h_hours[pid] = sum(h[pid, tip] * self.saat[tip] for tip in GUN_TIPLERI)
@@ -1057,17 +1071,14 @@ class HedefHesaplayici:
                 musait_sayisi = p.musait_tipler.get(tip, 0)
 
                 if manuel_count > musait_sayisi:
-                    return HedefSonuc(False, [], [], {}, {}, f"Manuel atama kapasiteyi aşıyor: {p.ad} / {tip}")
+                    return engel(f"Manuel atama kapasiteyi aşıyor: {p.ad} / {tip}")
 
                 h[pid, tip] = model.NewIntVar(manuel_count, musait_sayisi, f'h_{pid}_{tip}')
 
             # Manuel atamalar kullanıcının bilinçli tercihi olabilir; bu yüzden
             # adalet cap'i, zaten yapılmış manuel nöbetlerin altına inmemeli.
             if manuel_total > max_kapasite:
-                return HedefSonuc(
-                    False, [], [], {}, {},
-                    f"Manuel atama toplam kapasiteyi aşıyor: {p.ad} / manuel={manuel_total} kapasite={max_kapasite}"
-                )
+                return engel(f"Manuel atama toplam kapasiteyi aşıyor: {p.ad} / manuel={manuel_total} kapasite={max_kapasite}")
 
             t[pid] = model.NewIntVar(alt_sinir, ust_sinir, f't_{pid}')
 
@@ -1258,7 +1269,10 @@ class HedefHesaplayici:
             if len(grup_ids) < 2:
                 continue
             for boyut in current_dimensions:
-                uygun = [pid for pid in grup_ids if person_dimension_bounds[pid][boyut] > 0]
+                # Bu ayın mazereti geçmişteki gün tipi kıyas grubunu değiştirmez.
+                uygun = grup_ids if boyut in GUN_TIPLERI else [
+                    pid for pid in grup_ids if person_dimension_bounds[pid][boyut] > 0
+                ]
                 if len(uygun) < 2:
                     continue
                 toplam = sum(gecmis_karsilastirma_metrikleri[pid][boyut] for pid in uygun)
@@ -1268,6 +1282,23 @@ class HedefHesaplayici:
                         gecmis_karsilastirma_metrikleri[pid][boyut]
                         - toplam * agirlik_map[pid] / agirlik
                     )
+
+        tip_adaylari = {}
+        telafi_tercihleri = {}
+        for pid in pids:
+            tip_adaylari[pid], telafi_tercihleri[pid] = self._gun_tipi_dengesi(
+                pid, gecmis_sapma, set(manuel_gunler[pid]),
+                person_dimension_bounds[pid]['toplam'], pid in kilitli_ids,
+            )
+            for kaynak, alternatif in telafi_tercihleri[pid].items():
+                # Aynı sınıftan boşluğu dolduran ilk otomatik nöbete kadar
+                # geçerli bir tercih. Fazla nöbeti teşvik etmez.
+                eksik = min(1.0, -gecmis_sapma[pid, kaynak])
+                tercih = round(eksik * ADALET_HASSASIYET * ADALET_AYLIK_AGIRLIKLARI[alternatif])
+                if tercih:
+                    yok = model.NewBoolVar(f'alternatif_yok_{pid}_{kaynak}')
+                    model.Add(h[pid, alternatif] >= manuel_sayac[pid][alternatif] + 1).OnlyEnforceIf(yok.Not())
+                    penalties.append(yok * tercih)
 
         for boyut, ifadeler in current_dimensions.items():
             katilan = [pid for pid in aylik_ids if pid not in kilitli_ids
@@ -1672,7 +1703,7 @@ class HedefHesaplayici:
             if len(grup_ids) < 2:
                 continue
             for boyut in adalet_boyutlari:
-                boyut_ids = [
+                boyut_ids = grup_ids if boyut in GUN_TIPLERI else [
                     pid for pid in grup_ids
                     if person_dimension_bounds[pid][boyut] > 0
                 ]
@@ -1728,6 +1759,17 @@ class HedefHesaplayici:
                 'esitlemeden_muaf': muaf,
                 'gecmis_veri_durumu': durum,
                 'gecmis_kullanildi': gecmis_kullanildi,
+                'kayitli_aylar': list((p.gecmis_donem or {}).get('aylar') or []),
+                'tip_adaylari': tip_adaylari[pid],
+                'kilitli': pid in kilitli_ids,
+                'telafi_tercihleri': {
+                    kaynak: {
+                        'tip': tip,
+                        'saat_farki': self.saat[tip] - self.saat[kaynak],
+                        'hedefte': p.hedef_tipler[tip] > manuel_sayac[pid][tip],
+                    }
+                    for kaynak, tip in telafi_tercihleri[pid].items()
+                },
                 'gecmis': (
                     gecmis_metrikleri[pid]
                     if bool(getattr(p, 'yillik_gerceklesen', None))

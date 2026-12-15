@@ -79,7 +79,35 @@ def _parse_string_set(value) -> Set[str]:
     }
 
 
-def _parse_personel_adalet_alanlari(p_data: Dict) -> Dict:
+def _gecmis_donemini_dogrula(raw, data: Dict) -> Dict:
+    """Toplamlar ay bazında ayrıştırılamaz. Hatalı bir paydayla hedef üretme."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Geçmiş dönem bilgisi geçersiz.")
+    if 'aylar' not in raw:
+        return dict(raw)  # Eski çeteleler yalnız yıllık toplamı taşır.
+    aylar = raw['aylar']
+    if not isinstance(aylar, list):
+        raise ValueError("Geçmiş aylar liste olmalıdır.")
+    yil = _safe_int(data.get('yil'), 0)
+    ay = _safe_int(data.get('ay'), 13)
+    for key in ('baslangicYil', 'bitisYil', 'yil'):
+        if yil and key in raw and str(raw[key]) != str(yil):
+            raise ValueError("Geçmiş aylar seçilen yıla ait olmalıdır.")
+    kayitli = []
+    for a in aylar:
+        if (isinstance(a, bool) or not isinstance(a, (int, str))
+                or not str(a).isascii() or not str(a).isdigit()
+                or len(str(a)) > 2 or not 1 <= int(a) < min(ay, 13)):
+            raise ValueError("Geçmişe yalnızca seçilen aydan önceki aylar dahil edilebilir.")
+        if int(a) in kayitli:
+            raise ValueError("Geçmiş ay listesinde tekrarlanan ay var.")
+        kayitli.append(int(a))
+    return {**raw, 'aylar': sorted(kayitli)}
+
+
+def _parse_personel_adalet_alanlari(p_data: Dict, data: Dict) -> Dict:
     min_nobet = max(0, _parse_optional_int(p_data.get("minNobet"), 0) or 0)
     max_nobet = _parse_optional_int(p_data.get("maxNobet"), None)
     if max_nobet is not None:
@@ -99,7 +127,7 @@ def _parse_personel_adalet_alanlari(p_data: Dict) -> Dict:
         "esitlemeden_muaf": parse_bool(p_data.get("esitlemedenMuaf"), False),
         "adalet_grubu": adalet_grubu,
         "gecmis_veri_durumu": gecmis_veri_durumu,
-        "gecmis_donem": dict(gecmis_donem_raw) if isinstance(gecmis_donem_raw, dict) else {},
+        "gecmis_donem": _gecmis_donemini_dogrula(gecmis_donem_raw, data),
     }
 
 
@@ -175,7 +203,7 @@ def parse_kapasite_personeller(data: Dict) -> List[SolverPersonel]:
         mazeretler = _extract_mazeret_gunleri(p_data)
 
         yillik_gerceklesen = _parse_yillik_gerceklesen(p_data)
-        adalet_alanlari = _parse_personel_adalet_alanlari(p_data)
+        adalet_alanlari = _parse_personel_adalet_alanlari(p_data, data)
 
         personeller.append(SolverPersonel(
             id=normalize_id(p_data.get("id", len(personeller))),
@@ -278,7 +306,7 @@ def parse_solver_personeller_hedef(data: Dict) -> List[SolverPersonel]:
         mazeret_set = _extract_mazeret_gunleri(p_data)
         yillik_gerceklesen = _parse_yillik_gerceklesen(p_data)
         gecmis_gorevler = _parse_gecmis_gorevler(p_data)
-        adalet_alanlari = _parse_personel_adalet_alanlari(p_data)
+        adalet_alanlari = _parse_personel_adalet_alanlari(p_data, data)
 
         personeller.append(SolverPersonel(
             id=pid,
@@ -367,7 +395,7 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
 
         yillik_gerceklesen = _parse_yillik_gerceklesen(p_data)
         gecmis_gorevler = _parse_gecmis_gorevler(p_data)
-        adalet_alanlari = _parse_personel_adalet_alanlari(p_data)
+        adalet_alanlari = _parse_personel_adalet_alanlari(p_data, data)
 
         personeller.append(SolverPersonel(
             id=pid,

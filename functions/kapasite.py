@@ -701,7 +701,7 @@ def _tam_doluluk_fizibilite_kontrolu(
 
     if solver_durum == 'MANUAL_CONFLICT':
         ilk_cakisma = (solver_bilgi['manual_conflicts'] or [{}])[0]
-        manuel_adaylari = _what_if_adaylari(
+        manuel_adaylari = [] if plan_kontrati else _what_if_adaylari(
             ara_gun=ara_gun,
             personeller=personeller,
             gorevler=gorevler,
@@ -976,8 +976,9 @@ def gun_bazli_fizibilite_kontrolu(
     aragun_istisnalari: Optional[List[Dict]] = None,
     ayri_kurallar: Optional[List[SolverKural]] = None,
     max_sure_saniye: int = 5,
+    bina_sayisi: int = 1,
 ) -> Dict:
-    """Temel kişi-gün kısıtları için kesin CP-SAT fizibilite denetimi."""
+    """Görev ve bina seçimini tam modele bırakan kişi-gün ön kontrolü."""
     manuel_atamalar = list(manuel_atamalar or [])
     birlikte_kurallar = list(birlikte_kurallar or [])
     ayri_kurallar = list(ayri_kurallar or [])
@@ -1116,7 +1117,7 @@ def gun_bazli_fizibilite_kontrolu(
                     'INFEASIBLE',
                     kod='MANUEL_ARA_GUN_CAKISMASI',
                     mesaj='Aynı personelin manuel atamaları ara gün kuralını ihlal ediyor.',
-                    oneri='Manuel atamalardan birini taşıyın veya ara gün değerini azaltın.',
+                    oneri='Ara gün koşulunu sağlayan alternatif bir manuel atama tarihi belirleyin.',
                     detay={
                         'aciklama': (
                             f'{_ad(pid)} için {gun1}. ve {gun2}. güne manuel atama var, '
@@ -1204,7 +1205,7 @@ def gun_bazli_fizibilite_kontrolu(
                             'INFEASIBLE',
                             kod='BIRLIKTE_MANUEL_MAZERET_CAKISMASI',
                             mesaj='Hard birlikte grubunda manuel atama ile mazeret çakışıyor.',
-                            oneri='Manuel günü değiştirin, ortak mazereti kaldırın veya birlikte kuralını soft yapın.',
+                            oneri='Grup üyelerinin birlikte müsait olduğu bir güne manuel atama planlayın.',
                             detay={
                                 'aciklama': f'{manuel_ad} için {gun}. gün manuel atama var, ama birlikte olması gereken {diger_ad} o gün müsait değil (mazeret/izin).',
                                 'gun': gun,
@@ -1223,7 +1224,7 @@ def gun_bazli_fizibilite_kontrolu(
                     'INFEASIBLE',
                     kod='BIRLIKTE_GRUP_SLOT_CAKISMASI',
                     mesaj='Manuel atamalı hard birlikte grubu günlük slot sayısından büyük.',
-                    oneri='Birlikte grubunu küçültün, kuralı soft yapın veya slot sayısını artırın.',
+                    oneri='Grup üyelerinin aynı görev ailesinde çalışabileceği görev sayısını ve manuel atamaları kontrol edin.',
                     detay={
                         'aciklama': (
                             f'{gun}. gün birlikte çalışması zorunlu grup '
@@ -1239,12 +1240,8 @@ def gun_bazli_fizibilite_kontrolu(
 
     from ortools.sat.python import cp_model as cp
 
-    # Hard "ayrı" grupları: aynı gruptaki iki kişi aynı gün ikisine birden
-    # yazılamaz. Çözücü bu kuralı gün düzeyinde ikili yasak olarak modeller
-    # (ortools_solver H5_AYRI_TUTMA); ön analiz de aynı biçimi kullanır, böylece
-    # ayrı kuralından doğan çakışma generic kod yerine adıyla yakalanır.
-    # Soft politikalı gruplar kasıtlı olarak dışarıda: onlar tercihtir, fizibiliteyi
-    # bozmazlar.
+    # H5 aynı gün aynı binada en çok bir grup üyesine izin verir.
+    # Bina seçiminin olmadığı bu modelde yalnız güvenli günlük üst sınırı uygula.
     hard_ayri_gruplar: List[List[int]] = []
     for kural in ayri_kurallar:
         if getattr(kural, 'tur', None) != 'ayri':
@@ -1313,12 +1310,11 @@ def gun_bazli_fizibilite_kontrolu(
                     ).OnlyEnforceIf(varsayim('HARD_BIRLIKTE'))
 
     for grup in hard_ayri_gruplar:
-        for idx, referans_id in enumerate(grup):
-            for diger_id in grup[idx + 1:]:
-                for gun in gunler:
-                    model.Add(
-                        kisi_gun[referans_id, gun] + kisi_gun[diger_id, gun] <= 1
-                    ).OnlyEnforceIf(varsayim('HARD_AYRI'))
+        if len(grup) > bina_sayisi:
+            for gun in gunler:
+                model.Add(
+                    sum(kisi_gun[pid, gun] for pid in grup) <= bina_sayisi
+                ).OnlyEnforceIf(varsayim('HARD_AYRI'))
 
     def ara_gun_pencere_aciklari() -> List[Dict]:
         if ara_gun <= 0:
@@ -1432,11 +1428,11 @@ def gun_bazli_fizibilite_kontrolu(
     if 'MANUEL_ATAMA' in core_gruplari:
         oneriler.append('manuel atamaları farklı günlere taşıyın')
     if 'ARA_GUN' in core_gruplari:
-        oneriler.append('ara gün değerini azaltın')
+        oneriler.append('ara gün koşulunu sağlayacak ek adayları veya alternatif tarihleri inceleyin')
     if 'HARD_BIRLIKTE' in core_gruplari:
         oneriler.append('birlikte kuralını veya grup üyelerinin ortak müsaitliğini gözden geçirin')
     if 'HARD_AYRI' in core_gruplari:
-        oneriler.append('ayrı kuralındaki kişileri ve günleri gözden geçirin (kuralı soft yapın veya gruptakilerin müsait günlerini artırın)')
+        oneriler.append('ayrı tutulan kişilerin müsaitliklerini ve görev binalarını kontrol edin')
     if not oneriler:
         oneriler.append('günlük slot sayısını ve personel uygunluğunu gözden geçirin')
 
@@ -1516,14 +1512,16 @@ def kapasite_hesapla(gun_sayisi: int, gun_tipleri: Dict[int, str],
     # kırılımında tanınmayan/eksik bir etiket toplam talebi küçültmemelidir.
     toplam_slot = gun_sayisi * slot_sayisi
 
+    onayli = {(m.personel_id, m.gun) for m in manuel_atamalar if m.mazeret_onayli}
     kapasite_listesi = []
     for p in personeller:
         musait = {t: 0 for t in GUN_TIPLERI}
+        p.musait_gunler = set()
         for g, tip in gun_tipleri.items():
-            if g not in p.mazeret_gunleri:
+            if g not in p.mazeret_gunleri or (p.id, g) in onayli:
                 musait[tip] += 1
+                p.musait_gunler.add(g)
         p.musait_tipler = musait
-        p.musait_gunler = {g for g in gun_tipleri.keys() if g not in p.mazeret_gunleri}
         kapasite_listesi.append({
             'id': p.id, 'ad': p.ad,
             'mazeret_sayisi': len(p.mazeret_gunleri),
@@ -1543,6 +1541,7 @@ def kapasite_hesapla(gun_sayisi: int, gun_tipleri: Dict[int, str],
             aragun_istisnalari=aragun_istisnalari,
             ayri_kurallar=ayri_kurallari,
             max_sure_saniye=1,
+            bina_sayisi=len({str(g.bina_id or 'ANA_BINA') for g in gorevler}),
         )
     else:
         gun_bazli_fizibilite = _fizibilite_sonucu(
@@ -1583,7 +1582,7 @@ def kapasite_hesapla(gun_sayisi: int, gun_tipleri: Dict[int, str],
     uygulanabilir = True if durum == 'FEASIBLE' else False if durum == 'INFEASIBLE' else None
     neden_mesaji = ((fizibilite.get('neden') or {}).get('mesaj') or '').strip()
     if durum == 'FEASIBLE':
-        mesaj = 'Gün bazlı kapasite uygulanabilir.'
+        mesaj = 'Tüm günlük görevler belirtilen kısıtlarla doldurulabiliyor.'
     elif durum == 'INFEASIBLE':
         mesaj = f"INFEASIBLE: {neden_mesaji or 'Gün bazlı zorunlu kısıtlar çözüm bırakmıyor.'}"
     else:

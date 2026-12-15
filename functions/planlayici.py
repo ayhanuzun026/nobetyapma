@@ -392,7 +392,7 @@ def plan_girdi_hash(data: Dict) -> str:
     """
     from parsers import (
         build_gun_tipleri, parse_solver_gorevler_nobet_coz,
-        parse_solver_personeller_coz, parse_kurallar, parse_manuel_atamalar,
+        parse_solver_personeller_coz, parse_kurallar,
         parse_gorev_havuzlari, parse_kisitlama_istisnalari,
         parse_birlikte_istisnalari, parse_aragun_istisnalari, parse_kurum_profili,
     )
@@ -402,7 +402,8 @@ def plan_girdi_hash(data: Dict) -> str:
     gun_sayisi = int(data.get('gunSayisi') or get_days_in_month(yil, ay))
     gun_tipleri = data.get('gunTipleri') or build_gun_tipleri(
         yil, ay, gun_sayisi, data.get('resmiTatiller', []))
-    gorevler = parse_solver_gorevler_nobet_coz(data, int(data.get('slotSayisi', 8)))
+    varsayilan_slot = len(data.get('gorevler') or []) or 8
+    gorevler = parse_solver_gorevler_nobet_coz(data, int(data.get('slotSayisi', varsayilan_slot)))
     personeller = parse_solver_personeller_coz(data, gorevler)
     personel_girdileri = []
     for p in sorted(personeller, key=lambda p: p.id):
@@ -422,7 +423,7 @@ def plan_girdi_hash(data: Dict) -> str:
         'kurum_profili': parse_kurum_profili(data.get('kurumProfili')),
         'saatler': normalize_saat_degerleri(data.get('saatDegerleri')),
         'kurallar': [asdict(k) for k in parse_kurallar(data, personeller)],
-        'manuel': [asdict(m) for m in parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)],
+        'manuel': [asdict(m) for m in plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)],
         'havuzlar': parse_gorev_havuzlari(data, gorevler, personeller),
         'kisitlama_istisnalari': parse_kisitlama_istisnalari(data, personeller, gorevler),
         'birlikte_istisnalari': parse_birlikte_istisnalari(data, personeller),
@@ -785,6 +786,36 @@ def kilitli_hucre_atamalari(onceki_atamalar, kilitler) -> List[SolverAtama]:
         gorulen.add(anahtar)
         sonuc.append(SolverAtama(personel_id=norm_pid, gun=gun, slot_idx=slot))
     return sonuc
+
+
+def plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi) -> List[SolverAtama]:
+    """Önizleme, kapasite, girdi imzası ve çözümde aynı hücreler sabitlenir."""
+    from parsers import parse_manuel_atamalar
+
+    atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
+    kilitler = data.get("kilitler") or data.get("kilitliHucreler")
+    if not kilitler:
+        return atamalar
+    onceki = data.get("oncekiAtamalar") or data.get("oncekiCizelge")
+    if not isinstance(onceki, list) or not isinstance(kilitler, list):
+        raise ValueError("Hücre kilitleri için önceki atamalar ve kilitler liste olmalı.")
+    kilitli = kilitli_hucre_atamalari(onceki, kilitler)
+    if not kilitli:
+        raise ValueError("Seçilen kilitler önceki çizelgede hiçbir atamayla eşleşmedi.")
+    kisiler = {normalize_id(p.id) for p in personeller}
+    dolu = {(m.gun, m.slot_idx): normalize_id(m.personel_id) for m in atamalar}
+    for k in sorted(kilitli, key=lambda a: (a.gun, a.slot_idx)):
+        if k.personel_id not in kisiler or not 1 <= k.gun <= gun_sayisi or not 0 <= k.slot_idx < len(gorevler):
+            raise ValueError("Kilitli hücrenin personeli, günü veya görevi geçersiz.")
+        hucre = (k.gun, k.slot_idx)
+        if hucre in dolu:
+            if dolu[hucre] != k.personel_id:
+                raise ValueError(f"{k.gun}. gün aynı hücreye farklı kişiler sabitlenmiş.")
+            # Mevcut manuel atamanın mazeret onayı korunur.
+            continue
+        atamalar.append(k)
+        dolu[hucre] = k.personel_id
+    return atamalar
 
 
 def plan_hash_bayat_mi(gonderilen_hash, guncel_hash) -> bool:
