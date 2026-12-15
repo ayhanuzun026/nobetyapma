@@ -667,6 +667,69 @@
       padding: 20px;
     }
 
+    .mazeret-araclar, .mazeret-araclar > .flex { flex-wrap:wrap; gap:8px; }
+    #portal-modal {
+      width:min(940px, calc(100% - 32px)); max-width:none; padding:0;
+      max-height:90vh; max-height:92dvh; border:0; border-radius:18px;
+      background:#f4f7fb; color:#1e293b; font-size:14px; line-height:1.45;
+      box-shadow:0 20px 72px #0f172a40; overscroll-behavior:contain;
+    }
+    #portal-modal::backdrop { background:#0f172a99; }
+    body:has(#portal-modal[open]) { overflow:hidden; }
+    #portal-modal .modal-header { gap:8px; padding:16px 22px; background:#172a42; color:white; }
+    #portal-modal h3 { margin:0; font-size:19px; line-height:1.3; }
+    #portal-modal .modal-header small { display:block; margin-top:4px; color:#cae7f2; font-size:13px; }
+    #portal-modal .btn { font:inherit; font-weight:650; justify-content:center; text-decoration:none; padding:9px 13px; min-height:40px; }
+    #portal-modal .btn:disabled { opacity:.55; cursor:default; transform:none; }
+    #portal-modal [hidden] { display:none; }
+    #portal-modal :focus-visible { outline:3px solid #38bdf8; outline-offset:2px; }
+    #portal-modal .modal-body { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+    #portal-modal input, #portal-modal select {
+      font:inherit; background:white; padding:10px; min-width:0; width:100%;
+      border:1px solid #b9c9dc; border-radius:9px; color:#1e293b;
+    }
+    .portal-araclar, .portal-paylas, .portal-eylem, .portal-satir {
+      display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+    }
+    .portal-paylas { background:#e4f4f6; padding:14px; border:1px solid #b4e1e6; border-radius:12px; }
+    .portal-paylas > div, .portal-satir > strong { min-width:0; flex:1 1 270px; overflow-wrap:anywhere; }
+    .portal-paylas strong { color:#115e69; }
+    .portal-paylas a { color:#115e69; background:white; }
+    #portal-kopyala { color:white; background:#0e7484; }
+    #portal-modal #portal-ara { flex:1 1 250px; }
+    #portal-modal #portal-tur { flex:0 1 180px; }
+    .portal-bilgi, #portal-bilgi { color:#475569; font-size:13px; overflow-wrap:anywhere; }
+    #portal-liste { display:grid; gap:12px; }
+    .portal-kart {
+      display:grid; gap:16px; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);
+      border:1px solid #dce5ef; background:white; border-radius:13px; padding:17px;
+      overflow-wrap:anywhere; box-shadow:0 2px 6px #1e293b05;
+    }
+    .portal-kart > div { min-width:0; }
+    .portal-satir > strong { font-size:16px; flex-basis:160px; }
+    .portal-etiket { display:inline-block; padding:4px 10px; border-radius:99px; font-size:12px; font-weight:700; color:#1e40af; background:#e8efff; }
+    .portal-yillik { color:#065f46; background:#dcfce7; }
+    .portal-rapor { color:#6b21a8; background:#f3e8ff; }
+    .portal-tarih { margin-top:10px; font-weight:650; }
+    .portal-not { margin-top:8px; white-space:pre-wrap; font-size:13px; color:#334155; }
+    .portal-karar { display:flex; flex-direction:column; gap:8px; align-items:stretch; justify-content:center; padding-left:16px; border-left:1px solid #e2e8f0; }
+    .portal-eslesme { color:#166534; font-weight:650; }
+    .portal-dikkat { color:#92400e; background:#fff7e2; padding:8px 10px; border-radius:8px; font-size:13px; white-space:pre-line; }
+    .portal-reddet { color:#b91c1c; background:#fff1f2; }
+    .portal-bos { padding:30px 12px; text-align:center; color:#475569; border:1px dashed #cbd5e1; border-radius:10px; }
+    @media (max-width:680px) {
+      #portal-modal { width:calc(100% - 16px); max-height:96dvh; border-radius:12px; }
+      #portal-modal .modal-header, #portal-modal .modal-body, .portal-kart { padding:13px; }
+      #portal-modal h3 { font-size:16px; }
+      #portal-modal input, #portal-modal select { font-size:16px; }
+      #portal-modal .btn { min-height:44px; padding:9px 10px; }
+      #portal-modal #portal-tur { flex:1 1 130px; }
+      #portal-modal #portal-ara, .portal-paylas > div { flex-basis:100%; }
+      .portal-kart { grid-template-columns:minmax(0,1fr); gap:12px; }
+      .portal-karar { padding:12px 0 0; border:0; border-top:1px solid #e2e8f0; }
+      .portal-eylem .btn, .portal-paylas .btn { flex:1; }
+    }
+
     /* Helpers */
     .help {
       color: #64748b;
@@ -1241,7 +1304,7 @@
         </div>
       </div>
 
-      <div class="flex justify-between items-center mt-3">
+      <div class="flex justify-between items-center mt-3 mazeret-araclar">
         <h4 style="margin:0;">🗓️ Mazeret Takvimi</h4>
         <div class="flex gap-1">
           <button class="btn btn-sm btn-success" onclick="document.getElementById('mazeret-excel').click()"
@@ -1953,6 +2016,7 @@
         }
       });
       auth.onAuthStateChanged(user => {
+        portalKapat();
         if (user) {
           document.getElementById('login-screen').style.display = 'none';
           document.getElementById('main-app').style.display = 'block';
@@ -5139,137 +5203,297 @@
     }
 
     let _portalBildirimler = [];
+    let _portalPencere = null;
+    let _portalYukleniyor = false;
+    let _portalKararSuruyor = false;
+    const PORTAL_ISARETLER = {
+      mazeretler: 'Mazeret', yillikIzinler: 'Yıllık izin', nobetIzinleri: 'Nöbet izni',
+      egitimler: 'Eğitim', raporlar: 'Rapor', sabitler: 'Sabit nöbet'
+    };
+
+    function portalBaglantisi(yil, ay, simdi = new Date()) {
+      // Sunucunun Türkiye saatine göre bu ay ve sonraki iki ay kuralı.
+      const parcalar = new Intl.DateTimeFormat('en', {
+        timeZone: 'Europe/Istanbul', year: 'numeric', month: 'numeric'
+      }).formatToParts(simdi);
+      const deger = tip => Number(parcalar.find(p => p.type === tip).value);
+      const fark = (yil - deger('year')) * 12 + ay - deger('month');
+      const acik = gecerliDonem({ yil, ay }) && fark >= 0 && fark <= 2;
+      const adres = new URL('/' + PORTAL_DOSYA, window.location.origin === 'null'
+        ? 'https://nobetyap-29acf.web.app' : window.location.origin);
+      if (acik) adres.searchParams.set('donem', yil + '-' + String(ay).padStart(2, '0'));
+      return { acik, adres: adres.href };
+    }
+
+    function portalDonemiGuncel(yil, ay, uid) {
+      const secili = getYilAy();
+      return veriYuklendi && !donemDegistiriliyor && uid && auth?.currentUser?.uid === uid
+        && secili.yil === yil && secili.ay === ay && aktifDonem?.yil === yil && aktifDonem?.ay === ay;
+    }
+
+    function portalKapat() {
+      if (!_portalPencere) return;
+      const pencere = _portalPencere;
+      _portalPencere = null;
+      _portalBildirimler = [];
+      _portalYukleniyor = false;
+      pencere.close();
+      pencere.remove();
+    }
 
     async function mazeretPortalAc() {
-      if (!db || !auth || !auth.currentUser) {
+      if (_portalKararSuruyor || _portalYukleniyor) return;
+      const uid = auth?.currentUser?.uid;
+      if (!db || !uid || auth.currentUser.isAnonymous) {
         return alert('Portal bildirimlerini görmek için Google ile giriş yapmalısınız.');
       }
       const { yil, ay } = getYilAy();
+      if (!portalDonemiGuncel(yil, ay, uid)) return alert('Önce seçili dönemin yüklenmesini bekleyin.');
+      if (_portalPencere && _portalPencere.donem !== [uid, yil, ay].join('/')) {
+        portalKapat();
+        return alert('Açık dönem değişti. Bildirimleri yeniden açın.');
+      }
+      _portalYukleniyor = true;
+      _portalBildirimler = [];
+      portalModalCiz(yil, ay);
+      const pencere = _portalPencere;
+      let hata = '';
       try {
         const anlik = await db.collection('mazeret_bildirimleri')
           .where('durum', '==', 'bekliyor')
           .where('yil', '==', yil)
           .where('ay', '==', ay)
-          .get();
-        _portalBildirimler = anlik.docs.map(d => ({ id: d.id, ...d.data() }));
-      } catch (hata) {
-        console.error('Portal bildirimleri yüklenemedi:', hata);
-        return alert('Bildirimler yüklenemedi: ' + (hata.message || hata) +
-          '\n\nBu ekran yönetici hesabı gerektirir.');
+          .get({ source: 'server' });
+        if (_portalPencere !== pencere) return;
+        _portalBildirimler = anlik.docs.map(d => {
+          const { ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay } = d.data();
+          return { id: d.id, ad, sicil, birim, referans, gunler, tur, not, olusturma, yil, ay };
+        }).sort((a, b) => (a.olusturma?.toMillis?.() || 0) - (b.olusturma?.toMillis?.() || 0));
+      } catch (e) {
+        hata = e.code === 'permission-denied' ? 'Bildirimleri okumak için yönetici hesabı gerekiyor.'
+          : 'Bildirimlere ulaşılamadı. Bağlantınızı kontrol edip Yenile düğmesine basın.';
+      } finally {
+        if (_portalPencere === pencere) {
+          _portalYukleniyor = false;
+          if (portalDonemiGuncel(yil, ay, uid)) portalModalCiz(yil, ay, hata);
+          else portalKapat();
+        }
       }
-      _portalBildirimler.sort((a, b) => {
-        const ta = a.olusturma?.toDate?.()?.getTime?.() || 0;
-        const tb = b.olusturma?.toDate?.()?.getTime?.() || 0;
-        return ta - tb;
-      });
-      portalModalCiz(yil, ay);
     }
 
-    function portalModalCiz(yil, ay) {
-      const eski = document.getElementById('portal-modal');
-      if (eski) eski.remove();
+    function portalIsaretAlani(tur) {
+      return tur === 'yillik' ? 'yillikIzinler' : tur === 'rapor' ? 'raporlar' : tur === 'mazeret' ? 'mazeretler' : null;
+    }
 
-      const satirlar = _portalBildirimler.map((b, i) => {
-        const eslesme = portalPersonelBul(b);
-        const zaman = b.olusturma?.toDate?.();
-        const zamanMetni = zaman
-          ? zaman.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-          : '—';
+    function portalGunleri(b) {
+      return Array.isArray(b.gunler) && b.gunler.every(g => Number.isInteger(g) && g >= 1 && g <= getGunSayisi(b.yil, b.ay))
+        ? [...new Set(b.gunler)].sort((a, b) => a - b) : [];
+    }
 
-        let eslesmeHtml;
-        if (eslesme.personel) {
-          eslesmeHtml = `<span style="color:#15803d; font-weight:600;">✓ ${escapeHtml(eslesme.personel.ad)}</span>
-            <span class="help" style="display:inline;">(${eslesme.yontem} eşleşmesi)</span>`;
-        } else {
-          const neden = eslesme.yontem === 'belirsiz'
-            ? 'Birden fazla personel eşleşti'
-            : 'Personel bulunamadı';
-          eslesmeHtml = `<span style="color:#b45309; font-weight:600;">⚠ ${neden}</span>
-            <select class="portal-personel-sec" data-idx="${i}"
-              style="display:block; margin-top:4px; padding:4px; border:1px solid #e2e8f0; border-radius:6px; max-width:220px;">
-              <option value="">— personel seçin —</option>
-              ${personelListesi.map(p =>
-                `<option value="${escapeHtml(p.id)}">${escapeHtml(p.ad)}</option>`).join('')}
-            </select>`;
+    function portalDegisiklikler(b, p) {
+      if (!p) return '';
+      const farklar = [];
+      for (const gun of portalGunleri(b)) {
+        const eskiler = Object.keys(PORTAL_ISARETLER).filter(k => k !== portalIsaretAlani(b.tur)
+          && p[k]?.some?.(d => Number(d) === gun));
+        if (eskiler.length) {
+          farklar.push(`${gun} ${AY_ISIMLERI[b.ay]} · ${eskiler.map(k => PORTAL_ISARETLER[k]).join(', ')} → ${portalTurEtiketi(b.tur)}`);
         }
+      }
+      return farklar.join('\n');
+    }
 
-        return `<tr style="border-bottom:1px solid #f1f5f9;">
-          <td style="padding:10px 8px;">
-            <div style="font-weight:600;">${escapeHtml(b.ad || '—')}</div>
-            <div class="help">${escapeHtml(b.sicil || '')}${b.birim ? ' · ' + escapeHtml(b.birim) : ''}</div>
-            <div class="help">${zamanMetni} · ref <strong>${escapeHtml(b.referans || '—')}</strong></div>
-          </td>
-          <td style="padding:10px 8px;">
-            <span class="badge" style="background:#eff6ff; color:#1e3a8a; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:600;">
-              ${escapeHtml(portalTurEtiketi(b.tur))}
-            </span>
-            <div style="margin-top:4px; font-weight:600;">${(b.gunler || []).join(', ')}</div>
-          </td>
-          <td style="padding:10px 8px; max-width:220px; font-size:12px; color:#475569;">
-            ${b.not ? escapeHtml(b.not) : '<span class="help">not yok</span>'}
-          </td>
-          <td style="padding:10px 8px;">${eslesmeHtml}</td>
-          <td style="padding:10px 8px; white-space:nowrap;">
-            <button class="btn btn-sm btn-primary portal-uygula" data-idx="${i}">Uygula</button>
-            <button class="btn btn-sm btn-secondary portal-reddet" data-idx="${i}">Reddet</button>
-          </td>
-        </tr>`;
-      }).join('');
+    function portalFiltreyeUyar(b, arama, tur) {
+      const sorgu = portalAdNormalize(arama);
+      return (!tur || tur === b.tur) && (!sorgu || [b.ad, b.sicil, b.referans]
+        .some(deger => portalAdNormalize(deger).includes(sorgu)));
+    }
 
-      const modal = document.createElement('div');
-      modal.className = 'modal active';
-      modal.id = 'portal-modal';
-      modal.innerHTML = `
-        <div class="modal-content" style="max-width:1060px;">
+    function portalKartHtml(b, i) {
+      const { personel, yontem } = portalPersonelBul(b);
+      const gunler = portalGunleri(b);
+      const zaman = b.olusturma?.toDate?.()?.toLocaleString('tr-TR', {
+        timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      });
+      const eslesme = personel
+        ? `<div class="portal-eslesme"><i class="fa-solid fa-check" aria-hidden="true"></i> ${escapeHtml(personel.ad)}</div>
+          <div class="portal-bilgi">${yontem === 'sicil' ? 'Sicil numarasıyla' : 'Ad ve soyadla'} eşleşti</div>`
+        : `<div class="portal-dikkat">${yontem === 'belirsiz' ? 'Birden fazla eşleşme var.' : 'Otomatik eşleşme bulunamadı.'}</div>
+           <select class="portal-personel-sec" data-idx="${i}" aria-label="Çizelgedeki personeli seçin">
+             <option value="">Personel seçin</option>
+             ${personelListesi.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.ad)}${p.sicil ? ' · ' + escapeHtml(p.sicil) : ''}</option>`).join('')}
+           </select>`;
+      const turGecerli = !!portalIsaretAlani(b.tur);
+      const etiket = b.tur === 'yillik' ? 'portal-yillik' : b.tur === 'rapor' ? 'portal-rapor' : '';
+      const fark = portalDegisiklikler(b, personel);
+      return `<article class="portal-kart" data-idx="${i}">
+        <div>
+          <div class="portal-satir">
+            <strong>${escapeHtml(b.ad || 'Ad belirtilmemiş')}</strong>
+            <span class="portal-etiket ${etiket}">${turGecerli ? portalTurEtiketi(b.tur) : 'Geçersiz tür'}</span>
+          </div>
+          <div class="portal-bilgi">${[b.sicil && 'Sicil ' + b.sicil, b.birim].filter(Boolean).map(escapeHtml).join(' · ')}</div>
+          <div class="portal-tarih"><i class="fa-regular fa-calendar" aria-hidden="true"></i>
+            ${gunler.length ? gunler.join(', ') + ' ' + escapeHtml(AY_ISIMLERI[b.ay]) + ' · ' + gunler.length + ' gün' : 'Geçersiz tarih'}</div>
+          <div class="portal-bilgi">Referans ${escapeHtml(b.referans || '—')}${zaman ? ' · ' + escapeHtml(zaman) : ''}</div>
+          ${b.not ? `<div class="portal-not">${escapeHtml(b.not)}</div>` : ''}
+        </div>
+        <div class="portal-karar">
+          ${eslesme}
+          <div class="portal-dikkat portal-fark" ${fark ? '' : 'hidden'}>${escapeHtml(fark)}</div>
+          <div class="portal-eylem">
+            <button type="button" class="btn btn-primary portal-uygula" data-idx="${i}"
+              ${CANLI_TEST_MODU || !personel || !gunler.length || !turGecerli ? 'disabled' : ''}>Onayla ve işle</button>
+            <button type="button" class="btn portal-reddet" data-idx="${i}" ${CANLI_TEST_MODU ? 'disabled' : ''}>Reddet</button>
+          </div>
+        </div>
+      </article>`;
+    }
+
+    function portalSuz() {
+      const pencere = _portalPencere;
+      const arama = pencere.querySelector('#portal-ara').value;
+      const tur = pencere.querySelector('#portal-tur').value;
+      let sayi = 0;
+      pencere.querySelectorAll('.portal-kart').forEach(kart => {
+        kart.hidden = !portalFiltreyeUyar(_portalBildirimler[kart.dataset.idx], arama, tur);
+        if (!kart.hidden) sayi++;
+      });
+      const toplam = _portalBildirimler.length;
+      pencere.querySelector('#portal-bilgi').textContent = toplam
+        ? `${sayi} / ${toplam} bildirim · En eski başvuru önce` : '';
+      const bos = pencere.querySelector('#portal-bos');
+      bos.hidden = sayi > 0;
+      bos.textContent = toplam ? 'Aramaya uygun bildirim yok. Filtreleri temizleyin.'
+        : 'Bu ay için bekleyen bildirim yok.';
+      pencere.querySelector('#portal-temizle').hidden = !arama && !tur;
+    }
+
+    function portalModalCiz(yil, ay, hata = '') {
+      if (!_portalPencere) {
+        const modal = document.createElement('dialog');
+        _portalPencere = modal;
+        modal.id = 'portal-modal';
+        modal.donem = [auth?.currentUser?.uid, yil, ay].join('/');
+        modal.setAttribute('aria-labelledby', 'portal-baslik');
+        const baglanti = portalBaglantisi(yil, ay);
+        const donem = escapeHtml(AY_ISIMLERI[ay] + ' ' + yil);
+        modal.innerHTML = `
           <div class="modal-header">
             <div>
-              <h3 style="margin:0;">🔔 Portal Bildirimleri — ${ay}. ay / ${yil}</h3>
-              <div class="help">${_portalBildirimler.length} bekleyen bildirim · onaylanan günler çizelgeye işlenir</div>
+              <h3 id="portal-baslik">Portal Bildirimleri</h3>
+              <small>${donem} · <span id="portal-sayi"></span></small>
             </div>
-            <button class="btn btn-sm btn-secondary" onclick="document.getElementById('portal-modal').remove()">Kapat</button>
+            <button type="button" class="btn btn-secondary" id="portal-kapat" autofocus>Kapat</button>
           </div>
           <div class="modal-body">
-            ${_portalBildirimler.length === 0
-              ? `<div style="text-align:center; padding:40px; color:#94a3b8;">
-                   <div style="font-size:32px; margin-bottom:8px;">📭</div>
-                   Bu ay için bekleyen bildirim yok.
-                 </div>`
-              : `<table style="width:100%; border-collapse:collapse; font-size:13px;">
-                   <thead>
-                     <tr style="background:#f8fafc; text-align:left;">
-                       <th style="padding:8px;">Personel</th>
-                       <th style="padding:8px;">Tür / Günler</th>
-                       <th style="padding:8px;">Not</th>
-                       <th style="padding:8px;">Eşleşme</th>
-                       <th style="padding:8px;">İşlem</th>
-                     </tr>
-                   </thead>
-                   <tbody>${satirlar}</tbody>
-                 </table>`}
-            <div class="help" style="margin-top:14px;">
-              Personelin gireceği adres:
-              <a href="/${PORTAL_DOSYA}" target="_blank" rel="noopener" style="color:#2563eb;">/${PORTAL_DOSYA}</a>
+            <div class="portal-paylas">
+              <div><strong>Personel bağlantısı</strong>
+                <div class="portal-bilgi">${baglanti.acik ? donem + ' seçili olarak açılır.'
+                  : 'Yalnız bu ay ve sonraki iki ay için bildirim alınır. Genel bağlantı açılır, çizelgenizin dönemi değişmez.'}</div>
+              </div>
+              <a class="btn" id="portal-ac" href="${escapeHtml(baglanti.adres)}" target="_blank" rel="noopener noreferrer">Aç <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+              <button type="button" class="btn" id="portal-kopyala"><i class="fa-regular fa-copy" aria-hidden="true"></i> Kopyala</button>
             </div>
-          </div>
-        </div>`;
-      document.body.appendChild(modal);
+            <div id="portal-pano" class="portal-bilgi" role="status" hidden></div>
+            ${CANLI_TEST_MODU ? '<div class="portal-dikkat">Canlı test modunda bildirimler yalnızca görüntülenebilir.</div>' : ''}
+            <div class="portal-araclar">
+              <input id="portal-ara" type="search" autocomplete="off" placeholder="Ad, sicil veya referans" aria-label="Ad, sicil veya referans ara">
+              <select id="portal-tur" aria-label="Bildirim türü">
+                <option value="">Tüm türler</option><option value="mazeret">Mazeret</option>
+                <option value="yillik">Yıllık izin</option><option value="rapor">Rapor</option>
+              </select>
+              <button type="button" id="portal-yenile" class="btn btn-secondary"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Yenile</button>
+              <button type="button" id="portal-temizle" class="btn btn-secondary" hidden>Temizle</button>
+            </div>
+            <div id="portal-bilgi" role="status"></div>
+            <div id="portal-liste"></div>
+            <div class="portal-bos" id="portal-bos" role="status"></div>
+          </div>`;
+        modal.addEventListener('cancel', e => {
+          e.preventDefault();
+          if (!_portalKararSuruyor) portalKapat();
+        });
+        modal.querySelector('#portal-kapat').onclick = () => { if (!_portalKararSuruyor) portalKapat(); };
+        modal.querySelector('#portal-yenile').onclick = mazeretPortalAc;
+        modal.querySelector('#portal-ara').oninput = portalSuz;
+        modal.querySelector('#portal-tur').onchange = portalSuz;
+        modal.querySelector('#portal-temizle').onclick = () => {
+          modal.querySelector('#portal-ara').value = '';
+          modal.querySelector('#portal-tur').value = '';
+          portalSuz();
+        };
+        modal.querySelector('#portal-kopyala').onclick = async () => {
+          const pano = modal.querySelector('#portal-pano');
+          try {
+            await navigator.clipboard.writeText(baglanti.adres);
+            pano.textContent = 'Personel bağlantısı kopyalandı.';
+          } catch {
+            pano.textContent = 'Bağlantıyı seçip kopyalayın. ' + baglanti.adres;
+          }
+          pano.hidden = false;
+        };
+        document.body.appendChild(modal);
+        modal.showModal();
+      }
+      const modal = _portalPencere;
+      const bekle = _portalYukleniyor || !!hata;
+      modal.querySelector('#portal-sayi').textContent = bekle
+        ? (_portalYukleniyor ? 'Yükleniyor…' : 'Yüklenemedi') : _portalBildirimler.length + ' bekleyen bildirim';
+      modal.querySelector('#portal-yenile').disabled = _portalYukleniyor;
+      modal.querySelector('#portal-ara').disabled = bekle;
+      modal.querySelector('#portal-tur').disabled = bekle;
+      const liste = modal.querySelector('#portal-liste');
+      liste.innerHTML = _portalBildirimler.map(portalKartHtml).join('');
+      liste.querySelectorAll('.portal-kart').forEach(kart => {
+        const idx = Number(kart.dataset.idx);
+        const b = _portalBildirimler[idx];
+        const uygula = kart.querySelector('.portal-uygula');
+        const reddet = kart.querySelector('.portal-reddet');
+        const sec = kart.querySelector('.portal-personel-sec');
+        if (sec) sec.onchange = () => {
+          const p = personelListesi.find(p => String(p.id) === sec.value);
+          const fark = kart.querySelector('.portal-fark');
+          fark.textContent = portalDegisiklikler(b, p);
+          fark.hidden = !fark.textContent;
+          uygula.disabled = CANLI_TEST_MODU || !p || !portalGunleri(b).length || !portalIsaretAlani(b.tur);
+        };
+        const guncelTiklama = e => e.detail <= 1 && kart.isConnected && b === _portalBildirimler[idx];
+        uygula.onclick = e => { if (guncelTiklama(e)) portalBildirimUygula(idx, uygula); };
+        reddet.onclick = e => { if (guncelTiklama(e)) portalBildirimReddet(idx, reddet); };
+      });
+      portalSuz();
+      if (bekle) {
+        modal.querySelector('#portal-temizle').hidden = true;
+        modal.querySelector('#portal-bos').textContent = hata || 'Bildirimler sunucudan yükleniyor…';
+      }
+    }
 
-      modal.querySelectorAll('.portal-uygula').forEach(btn => {
-        btn.addEventListener('click', () => portalBildirimUygula(parseInt(btn.dataset.idx, 10), btn));
-      });
-      modal.querySelectorAll('.portal-reddet').forEach(btn => {
-        btn.addEventListener('click', () => portalBildirimReddet(parseInt(btn.dataset.idx, 10), btn));
-      });
+    function portalKarariGuncel(bildirim, uid) {
+      return portalDonemiGuncel(bildirim.yil, bildirim.ay, uid)
+        && (!_portalPencere || _portalPencere.donem === [uid, bildirim.yil, bildirim.ay].join('/'));
+    }
+
+    function portalKararKilidi(aktif, btn) {
+      _portalKararSuruyor = aktif;
+      if (btn) btn.disabled = aktif;
+      if (_portalPencere) {
+        _portalPencere.inert = aktif;
+        _portalPencere.setAttribute('aria-busy', String(aktif));
+      }
     }
 
     async function portalKarariniYaz(transaction, bildirim, durum, uid) {
       if (CANLI_TEST_MODU) throw new Error('Canlı test modunda portal kaydı kapalıdır.');
       const ref = db.collection('mazeret_bildirimleri').doc(bildirim.id);
       const guncel = (await transaction.get(ref)).data();
-      if (guncel?.durum !== 'bekliyor' || guncel.referans !== bildirim.referans) {
+      if (guncel?.durum !== 'bekliyor' || !bildirim.referans ||
+          ['referans', 'ad', 'sicil', 'birim', 'yil', 'ay', 'tur', 'not'].some(k => guncel[k] !== bildirim[k])
+          || JSON.stringify(guncel.gunler) !== JSON.stringify(bildirim.gunler)
+          || guncel.olusturma?.toMillis?.() !== bildirim.olusturma?.toMillis?.()) {
         throw new Error('Bildirim değişmiş. Portal bildirimlerini yeniden açın.');
       }
-      if (auth.currentUser?.uid !== uid) throw new Error('Oturum değişti.');
+      if (!portalKarariGuncel(bildirim, uid)) throw new Error('Oturum veya dönem değişti.');
       transaction.update(ref, {
         durum,
         islemZamani: firebase.firestore.FieldValue.serverTimestamp(),
@@ -5283,7 +5507,9 @@
         return;
       }
       const bildirim = _portalBildirimler[idx];
-      if (!bildirim) return;
+      if (!bildirim || _portalKararSuruyor || _portalYukleniyor || donemOnayiSuruyor) return;
+      const uid = auth.currentUser?.uid;
+      if (!portalKarariGuncel(bildirim, uid)) return alert('Oturum veya dönem değişti. Bildirimleri yeniden açın.');
 
       let personel;
       const eslesme = portalPersonelBul(bildirim);
@@ -5295,35 +5521,29 @@
         if (!secilenId) {
           return alert('Bu bildirim bir personelle eşleşmedi. Önce personel seçin.');
         }
-        personel = personelListesi.find(p => String(p.id) === String(secilenId));
+        const adaylar = personelListesi.filter(p => String(p.id) === String(secilenId));
+        if (adaylar.length !== 1) return alert('Tek bir personel seçilemedi. Personel kayıtlarını kontrol edin.');
+        personel = adaylar[0];
       }
       if (!personel) return alert('Personel bulunamadı.');
 
       const { yil, ay } = getYilAy();
-      if (Number(bildirim.yil) !== yil || Number(bildirim.ay) !== ay) {
-        return alert(
-          `Bu bildirim ${bildirim.ay}. ay / ${bildirim.yil} için. Şu an ${ay}. ay / ${yil} ` +
-          'çizelgesi açık.\n\nÖnce üstteki ay/yıl seçimini değiştirin.'
-        );
-      }
-
-      const gunler = bildirim.gunler;
-      if (!Array.isArray(gunler) || !gunler.length ||
-          gunler.some(g => !Number.isInteger(g) || g < 1 || g > getGunSayisi(yil, ay))) {
-        return alert('Bildirimde geçersiz gün var.');
-      }
-      if (!['mazeret', 'yillik', 'rapor'].includes(bildirim.tur)) return alert('Bildirim türü geçersiz.');
-
-      const alan = bildirim.tur === 'yillik' ? 'yillikIzinler'
-        : bildirim.tur === 'rapor' ? 'raporlar' : 'mazeretler';
-
-      btn.disabled = true;
+      const gunler = portalGunleri(bildirim);
+      if (!gunler.length) return alert('Bildirimde geçersiz gün var.');
+      const alan = portalIsaretAlani(bildirim.tur);
+      if (!alan) return alert('Bildirim türü geçersiz.');
+      const fark = portalDegisiklikler(bildirim, personel);
+      const uyari = fark ? '\n\nAşağıdaki mevcut işaretler değişecek.\n' + fark : '';
+      if ((fark || !eslesme.personel) && !confirm(
+        `${personel.ad} · ${gunler.join(', ')} ${AY_ISIMLERI[ay]} ${yil} · ${portalTurEtiketi(bildirim.tur)}${uyari}\n\nBu değişiklikleri onaylıyor musunuz?`
+      )) return;
+      portalKararKilidi(true, btn);
       try {
         const guncel = { ...personel };
         gunler.forEach(gun => p_guncelle(guncel, gun, alan));
         const personeller = personelListesi.map(p => p === personel ? guncel : p);
         const tamam = await kaydetDonem(yil, ay, true, { personeller, bildirim });
-        if (!tamam) throw new Error('Dönem ve bildirim kaydedilemedi. Güncel kayıtları kontrol edin.');
+        if (!tamam || !portalKarariGuncel(bildirim, uid)) throw new Error('Dönem ve bildirim kaydedilemedi.');
         personelListesi = personeller;
         _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
         mazeretDegisti = true;
@@ -5332,10 +5552,9 @@
         _logFrontendEvent('portal_bildirim_onay', { tur: bildirim.tur, gun_sayisi: gunler.length });
         portalModalCiz(yil, ay);
       } catch (hata) {
-        console.error('Bildirim uygulanamadı:', hata);
-        alert('Bildirim uygulanamadı: ' + (hata.message || hata));
+        alert('Bildirim uygulanamadı. Bağlantıyı ve dönem kaydını kontrol edip bildirimleri yenileyin.');
       } finally {
-        btn.disabled = false;
+        portalKararKilidi(false, btn);
       }
     }
 
@@ -5344,7 +5563,7 @@
       ['mazeretler', 'yillikIzinler', 'nobetIzinleri', 'egitimler', 'raporlar', 'sabitler']
         .forEach(a => {
           if (!Array.isArray(personel[a])) personel[a] = [];
-          personel[a] = personel[a].filter(d => d !== gun);
+          personel[a] = personel[a].filter(d => Number(d) !== gun);
         });
       if (!Array.isArray(personel[alan])) personel[alan] = [];
       personel[alan].push(gun);
@@ -5357,21 +5576,22 @@
         return;
       }
       const bildirim = _portalBildirimler[idx];
-      if (!bildirim) return;
-      if (!confirm(`${bildirim.ad || 'Bildirim'} — bu bildirimi reddetmek istiyor musunuz?`)) return;
+      if (!bildirim || _portalKararSuruyor || _portalYukleniyor || donemOnayiSuruyor) return;
+      const uid = auth.currentUser?.uid;
+      if (!portalKarariGuncel(bildirim, uid)) return alert('Oturum veya dönem değişti. Bildirimleri yeniden açın.');
+      if (!confirm(`${bildirim.ad || 'Bildirim'} · ${portalGunleri(bildirim).join(', ')} ${AY_ISIMLERI[bildirim.ay]} ${bildirim.yil}\nBu bildirimi reddetmek istiyor musunuz?`)) return;
 
-      btn.disabled = true;
+      portalKararKilidi(true, btn);
       try {
-        const uid = auth.currentUser.uid;
         await db.runTransaction(tx => portalKarariniYaz(tx, bildirim, 'reddedildi', uid));
+        if (!portalKarariGuncel(bildirim, uid)) return;
         _portalBildirimler = _portalBildirimler.filter(b => b.id !== bildirim.id);
         const { yil, ay } = getYilAy();
         portalModalCiz(yil, ay);
       } catch (hata) {
-        console.error('Bildirim reddedilemedi:', hata);
-        alert('Bildirim reddedilemedi: ' + (hata.message || hata));
+        alert('Bildirim reddedilemedi. Bağlantıyı kontrol edip bildirimleri yenileyin.');
       } finally {
-        btn.disabled = false;
+        portalKararKilidi(false, btn);
       }
     }
 
@@ -13789,7 +14009,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
-      if (event.target.closest('#yillik-denge')) return;
+      if (event.target.closest('#yillik-denge, #portal-modal')) return;
       if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });

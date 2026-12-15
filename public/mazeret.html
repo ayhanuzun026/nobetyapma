@@ -1,686 +1,158 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="tr">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<meta name="robots" content="noindex, nofollow">
-<title>Mazeret Bildirimi</title>
-<style>
-  :root {
-    --mavi: #1d4ed8;
-    --mavi-koyu: #1e3a8a;
-    --yesil: #15803d;
-    --kirmizi: #b91c1c;
-    --sari: #fbbf24;
-    --cizgi: #cbd5e1;
-    --metin: #0f172a;
-    --soluk: #475569;
-    --zemin: #f8fafc;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  html { font-size: 18px; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-    background: var(--zemin);
-    color: var(--metin);
-    line-height: 1.5;
-    padding: 16px 16px 48px;
-    max-width: 640px;
-    margin: 0 auto;
-  }
-
-  header { text-align: center; padding: 8px 0 20px; }
-  header h1 { font-size: 1.35rem; color: var(--mavi-koyu); letter-spacing: -0.01em; }
-  header p { font-size: 0.95rem; color: var(--soluk); margin-top: 6px; }
-
-  .kart {
-    background: #fff;
-    border: 1px solid var(--cizgi);
-    border-radius: 14px;
-    padding: 20px 18px;
-    margin-bottom: 16px;
-  }
-  .kart h2 {
-    font-size: 1.05rem;
-    color: var(--mavi-koyu);
-    margin-bottom: 4px;
-    display: flex; align-items: center; gap: 10px;
-  }
-  .adim-no {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 30px; height: 30px; border-radius: 50%;
-    background: var(--mavi); color: #fff;
-    font-size: 0.95rem; font-weight: 700; flex: 0 0 30px;
-  }
-  .kart .aciklama { font-size: 0.88rem; color: var(--soluk); margin-bottom: 14px; }
-
-  label { display: block; font-size: 0.95rem; font-weight: 600; margin-bottom: 6px; }
-  input[type="tel"], input[type="password"], input[type="text"], textarea {
-    width: 100%;
-    font-size: 1.15rem;
-    padding: 14px 14px;
-    border: 2px solid var(--cizgi);
-    border-radius: 10px;
-    font-family: inherit;
-    color: var(--metin);
-    background: #fff;
-  }
-  input:focus, textarea:focus {
-    outline: none;
-    border-color: var(--mavi);
-    box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
-  }
-  input.hatali { border-color: var(--kirmizi); background: #fef2f2; }
-
-  .alan { margin-bottom: 16px; }
-  .ipucu { font-size: 0.82rem; color: var(--soluk); margin-top: 6px; }
-
-  .btn {
-    width: 100%;
-    min-height: 56px;
-    font-size: 1.1rem;
-    font-weight: 700;
-    border: none;
-    border-radius: 12px;
-    cursor: pointer;
-    font-family: inherit;
-    transition: background 0.15s;
-  }
-  .btn-birincil { background: var(--mavi); color: #fff; }
-  .btn-birincil:active { background: var(--mavi-koyu); }
-  .btn-birincil:disabled { background: #94a3b8; cursor: not-allowed; }
-  .btn-ikincil { background: #fff; color: var(--mavi); border: 2px solid var(--mavi); }
-  .btn-gizli { display: none !important; }
-
-  .uyari-kutu {
-    display: none;
-    padding: 14px 16px;
-    border-radius: 10px;
-    font-size: 0.95rem;
-    margin-bottom: 16px;
-    line-height: 1.45;
-  }
-  .uyari-kutu.gorunur { display: block; }
-  .uyari-hata { background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d; }
-  .uyari-bilgi { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; }
-
-  /* Ay seçimi */
-  .ay-secici { display: flex; gap: 10px; flex-wrap: wrap; }
-  .ay-dugme {
-    flex: 1 1 45%;
-    min-height: 62px;
-    font-size: 1rem;
-    font-weight: 600;
-    font-family: inherit;
-    background: #fff;
-    color: var(--metin);
-    border: 2px solid var(--cizgi);
-    border-radius: 10px;
-    cursor: pointer;
-    padding: 8px;
-    line-height: 1.25;
-  }
-  .ay-dugme.secili {
-    background: var(--mavi);
-    color: #fff;
-    border-color: var(--mavi);
-  }
-
-  /* Gün ızgarası */
-  .gun-izgara {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 6px;
-    margin-top: 4px;
-  }
-  .gun-baslik {
-    text-align: center;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--soluk);
-    padding-bottom: 4px;
-  }
-  .gun {
-    position: relative;
-    aspect-ratio: 1 / 1;
-    min-height: 48px;
-    border: 2px solid var(--cizgi);
-    border-radius: 10px;
-    background: #fff;
-    font-size: 1.05rem;
-    font-weight: 600;
-    font-family: inherit;
-    color: var(--metin);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    padding: 0;
-    line-height: 1;
-  }
-  .gun .hafta-sonu { font-size: 0.62rem; font-weight: 400; color: var(--soluk); margin-top: 3px; }
-  .gun.bos { visibility: hidden; }
-  .gun.secili {
-    background: var(--mavi);
-    border-color: var(--mavi);
-    color: #fff;
-  }
-  .gun.secili .hafta-sonu { color: #dbeafe; }
-  .gun.bugun { box-shadow: inset 0 0 0 2px var(--sari); }
-
-  .aralik-satir {
-    display: flex; gap: 12px; align-items: flex-end;
-    margin-bottom: 14px; flex-wrap: wrap;
-  }
-  .aralik-satir .alan { flex: 1 1 120px; margin-bottom: 0; }
-  .aralik-satir .btn { flex: 0 0 auto; width: auto; padding: 0 20px; min-height: 52px; font-size: 1rem; }
-
-  /* Tür seçimi */
-  .tur-secici { display: flex; flex-direction: column; gap: 10px; }
-  .tur-secim {
-    display: flex; align-items: center; gap: 12px;
-    border: 2px solid var(--cizgi);
-    border-radius: 10px;
-    padding: 14px 16px;
-    min-height: 58px;
-    cursor: pointer;
-    font-size: 1rem;
-    font-weight: 600;
-    background: #fff;
-    font-family: inherit;
-    text-align: left;
-    width: 100%;
-    color: var(--metin);
-  }
-  .tur-secim.secili { border-color: var(--mavi); background: #eff6ff; }
-  .tur-isaret {
-    width: 24px; height: 24px; flex: 0 0 24px;
-    border: 2px solid var(--cizgi); border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .tur-secim.secili .tur-isaret { border-color: var(--mavi); }
-  .tur-secim.secili .tur-isaret::after {
-    content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--mavi);
-  }
-
-  /* Özet ve başarı */
-  .ozet-satir {
-    display: flex; justify-content: space-between; gap: 12px;
-    padding: 10px 0; border-bottom: 1px solid #e2e8f0;
-    font-size: 0.95rem;
-  }
-  .ozet-satir:last-child { border-bottom: none; }
-  .ozet-satir span:first-child { color: var(--soluk); }
-  .ozet-satir span:last-child { font-weight: 600; text-align: right; }
-
-  .basari { text-align: center; padding: 12px 0; }
-  .basari-isaret {
-    width: 76px; height: 76px; margin: 0 auto 18px;
-    border-radius: 50%; background: #dcfce7; color: var(--yesil);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 2.4rem; font-weight: 700;
-  }
-  .basari h2 { justify-content: center; font-size: 1.25rem; color: var(--yesil); margin-bottom: 8px; }
-  .referans-kod {
-    font-size: 1.9rem; font-weight: 700; letter-spacing: 0.2em;
-    color: var(--mavi-koyu); background: #eff6ff;
-    border: 2px dashed #93c5fd; border-radius: 12px;
-    padding: 16px; margin: 18px 0;
-    user-select: all;
-  }
-
-  .alt-bilgi {
-    text-align: center; font-size: 0.8rem; color: var(--soluk);
-    margin-top: 24px; line-height: 1.6;
-  }
-
-  .yukleniyor {
-    display: inline-block; width: 18px; height: 18px;
-    border: 3px solid rgba(255,255,255,0.4);
-    border-top-color: #fff; border-radius: 50%;
-    animation: don 0.7s linear infinite;
-    vertical-align: -3px; margin-right: 8px;
-  }
-  @keyframes don { to { transform: rotate(360deg); } }
-
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --metin: #e2e8f0; --soluk: #94a3b8; --cizgi: #475569; --zemin: #0f172a;
-    }
-    body { background: var(--zemin); }
-    .kart { background: #1e293b; }
-    input, textarea, .ay-dugme, .gun, .tur-secim { background: #0f172a; color: var(--metin); }
-    .tur-secim.secili { background: #1e3a8a; }
-    .tur-secim.secili .tur-isaret::after { background: #93c5fd; }
-    .referans-kod { background: #1e3a8a; color: #e2e8f0; }
-    .ozet-satir { border-color: #334155; }
-  }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
+  <link rel="stylesheet" href="mazeret.css">
+  <script defer src="mazeret.js"></script>
 </head>
 <body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="takvim" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4"/></symbol>
+    <symbol id="yardim" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14m0 3h.01"/></symbol>
+    <symbol id="tel" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="kilit" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></symbol>
+    <symbol id="goz" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ok" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="kalkan" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="kopya" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2h1"/></symbol>
+    <symbol id="onay" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  </svg>
 
-<header>
-  <h1>Mazeret / İzin Bildirimi</h1>
-  <p>Nöbet çizelgesi için müsait olmadığınız günleri bildirin</p>
-</header>
+  <header>
+    <div class="marka"><span><svg aria-hidden="true"><use href="#takvim"/></svg></span>Nöbet Robotu</div>
+    <span class="portal">Personel portalı</span>
+    <button id="btn-yardim" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#yardim"/></svg>Yardım</button>
+    <button id="btn-cikis" hidden>Çıkış</button>
+  </header>
 
-<div class="uyari-kutu" id="uyari"></div>
-
-<!-- ADIM 1: Kimlik -->
-<div class="kart" id="kart-kimlik">
-  <h2><span class="adim-no">1</span> Bilgilerinizi girin</h2>
-  <p class="aciklama">Kayıtlı telefon numaranız ve TC kimlik numaranızın son 6 hanesi ile giriş yapın.</p>
-
-  <div class="alan">
-    <label for="inp-telefon">Telefon numaranız</label>
-    <input type="tel" id="inp-telefon" inputmode="numeric" autocomplete="tel"
-           placeholder="05XX XXX XX XX" maxlength="17">
-    <div class="ipucu">Kurumumuza kayıtlı cep telefonu numarası</div>
-  </div>
-
-  <div class="alan">
-    <label for="inp-tc">TC kimlik numaranızın son 6 rakamı</label>
-    <input type="password" id="inp-tc" inputmode="numeric" autocomplete="off"
-           placeholder="••••••" maxlength="6">
-    <div class="ipucu">TC'nin tamamı değil, yalnızca <strong>son 6 rakamı</strong></div>
-  </div>
-
-  <button class="btn btn-birincil" id="btn-giris" onclick="girisYap()">Devam Et</button>
-</div>
-
-<!-- ADIM 2: Gün seçimi -->
-<div class="kart btn-gizli" id="kart-gun">
-  <h2><span class="adim-no">2</span> Günleri seçin</h2>
-  <p class="aciklama" id="selam-metni"></p>
-
-  <div class="alan">
-    <label>Ay</label>
-    <div class="ay-secici" id="ay-secici"></div>
-  </div>
-
-  <div class="alan">
-    <label>Tarih aralığı (isteğe bağlı)</label>
-    <div class="aralik-satir">
-      <div class="alan">
-        <input type="text" id="inp-bas" inputmode="numeric" placeholder="Başlangıç günü" maxlength="2">
-      </div>
-      <div class="alan">
-        <input type="text" id="inp-bit" inputmode="numeric" placeholder="Bitiş günü" maxlength="2">
-      </div>
-      <button class="btn btn-ikincil" onclick="aralikSec()">Aralığı seç</button>
+  <main id="panel" data-adim="kimlik">
+    <div class="tanitim">
+      <h1>Mazeret ve izin bildirimi</h1>
+      <p>Nöbet tutamayacağınız günleri seçin ve çizelge sorumlusuna iletin.</p>
+      <img src="mazeret-takvim.svg" alt="" width="400" height="316">
     </div>
-    <div class="ipucu">Tek tek dokunabilir veya aralık girip "Aralığı seç"e basabilirsiniz</div>
-  </div>
 
-  <div class="alan">
-    <label>Günler</label>
-    <div class="gun-izgara" id="gun-izgara"></div>
-  </div>
+    <div class="icerik">
+      <ol class="adimlar" id="adimlar" aria-label="Bildirim adımları">
+        <li aria-current="step"><span>1</span>Kimlik</li>
+        <li><span>2</span>Günler</li>
+        <li><span>3</span>Kontrol</li>
+      </ol>
+      <noscript>Bildirim göndermek için tarayıcınızda JavaScript'i etkinleştirin.</noscript>
+      <div id="uyari" role="alert" hidden></div>
 
-  <div class="ozet-satir">
-    <span>Seçilen gün</span>
-    <span id="secim-sayisi">0</span>
-  </div>
+      <form id="kart-kimlik" autocomplete="off" novalidate>
+        <h2 tabindex="-1">Kimliğinizi doğrulayın</h2>
+        <p>Kurumunuza kayıtlı cep telefonu numaranızı ve T.C. kimlik numaranızın son 6 hanesini girin.</p>
+        <div class="alan">
+          <label for="inp-telefon">Cep telefonu</label>
+          <div class="girdi">
+            <svg aria-hidden="true"><use href="#tel"/></svg>
+            <input id="inp-telefon" type="tel" autocomplete="tel" maxlength="24" placeholder="05XX XXX XX XX" required>
+          </div>
+        </div>
+        <div class="alan">
+          <label for="inp-tc">T.C. kimlik numarası <span>(son 6 hane)</span></label>
+          <div class="girdi">
+            <svg aria-hidden="true"><use href="#kilit"/></svg>
+            <input id="inp-tc" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" required>
+            <button type="button" class="goster" id="btn-goster" aria-label="Rakamları göster" aria-pressed="false">
+              <svg aria-hidden="true"><use href="#goz"/><path d="M3 3l18 18"/></svg>
+            </button>
+          </div>
+        </div>
+        <button id="btn-giris" class="ana" type="submit"><span>Devam et</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
+        <p class="guven"><svg aria-hidden="true"><use href="#kalkan"/></svg>Bu bilgiler yalnızca kimlik doğrulamada kullanılır.</p>
+      </form>
 
-  <!-- ADIM 3: Tür + not -->
-  <div style="margin-top: 22px;">
-    <h2 style="margin-bottom: 4px;"><span class="adim-no">3</span> Bildirim türü</h2>
-    <p class="aciklama">Durumunuza uygun olanı seçin.</p>
-    <div class="tur-secici" id="tur-secici">
-      <button class="tur-secim secili" data-tur="mazeret" onclick="turSec(this)">
-        <span class="tur-isaret"></span> Mazeret
-      </button>
-      <button class="tur-secim" data-tur="yillik" onclick="turSec(this)">
-        <span class="tur-isaret"></span> Yıllık İzin
-      </button>
-      <button class="tur-secim" data-tur="rapor" onclick="turSec(this)">
-        <span class="tur-isaret"></span> Rapor
-      </button>
+      <section id="kart-gun" hidden>
+        <h2 tabindex="-1">Günleri seçin</h2>
+        <p id="selam-metni"></p>
+        <p id="donem-uyari" class="bilgi" hidden></p>
+        <div class="bolumler">
+          <div>
+            <div class="aylar" id="ay-secici" role="group" aria-label="Bildirim ayı"></div>
+            <div class="satir takvim-baslik">
+              <strong id="ay-adi"></strong>
+              <button id="btn-aralik" aria-expanded="false" aria-controls="aralik"><svg aria-hidden="true"><use href="#takvim"/></svg>Aralık seç</button>
+            </div>
+            <div id="aralik" hidden>
+              <label>Başlangıç<select id="inp-bas"></select></label>
+              <label>Bitiş<select id="inp-bit"></select></label>
+              <button id="btn-ekle" class="ikincil">Ekle</button>
+            </div>
+            <div id="gun-izgara" role="group" aria-labelledby="ay-adi"></div>
+            <div class="satir secimler">
+              <div aria-live="polite">
+                <strong id="secim-sayisi"></strong>
+                <span id="secim-gunler"></span>
+              </div>
+              <button id="btn-temizle" disabled>Temizle</button>
+            </div>
+          </div>
+
+          <div class="ayrinti">
+            <fieldset id="tur-secici">
+              <legend>Bildirim türü</legend>
+              <label><input type="radio" name="tur" value="mazeret" checked>Mazeret</label>
+              <label><input type="radio" name="tur" value="yillik">Yıllık izin</label>
+              <label><input type="radio" name="tur" value="rapor">Rapor</label>
+            </fieldset>
+            <div class="alan">
+              <label for="inp-not" class="satir"><span>Yöneticiye not <small>(isteğe bağlı)</small></span><small id="sayac"></small></label>
+              <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Kısa bir not ekleyebilirsiniz"></textarea>
+              <p class="ipucu">Not çizelgede görünmez. Sağlık bilgisi paylaşmayın.</p>
+            </div>
+            <button class="ana" id="btn-incele" disabled>Bildirimi incele<svg aria-hidden="true"><use href="#ok"/></svg></button>
+            <p class="ipucu" id="diger-taslaklar" hidden></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="kart-kontrol" hidden>
+        <h2 tabindex="-1">Bildirimi kontrol edin</h2>
+        <p>Yalnızca aşağıdaki günler yöneticiye iletilecek.</p>
+        <dl>
+          <div><dt>Personel</dt><dd id="ozet-kisi"></dd></div>
+          <div><dt>Dönem</dt><dd id="ozet-ay"></dd></div>
+          <div><dt>Tür</dt><dd id="ozet-tur"></dd></div>
+          <div><dt id="ozet-sayi"></dt><dd id="ozet-gun"></dd></div>
+          <div id="not-satiri"><dt>Not</dt><dd id="ozet-not"></dd></div>
+        </dl>
+        <p class="ipucu">Günde en fazla 3 bildirim gönderebilirsiniz. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
+        <button class="ana" id="btn-gonder"><span>Bildirimi gönder</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
+        <button class="alt" id="btn-duzenle">Düzenle</button>
+      </section>
+
+      <section id="kart-basari" hidden>
+        <span class="basari-isaret"><svg aria-hidden="true"><use href="#onay"/></svg></span>
+        <h2 id="basari-baslik" tabindex="-1">Bildiriminiz alındı</h2>
+        <p id="basari-metni"></p>
+        <div class="referans">
+          <span>Referans kodunuz</span>
+          <strong id="referans-kod"></strong>
+          <button id="btn-kopyala"><svg aria-hidden="true"><use href="#kopya"/></svg>Kodu kopyala</button>
+          <p role="status" id="kopya-durum"></p>
+        </div>
+        <p id="onay-bilgisi"></p>
+        <button id="btn-yeni" class="ana">Yeni bildirim</button>
+        <button id="btn-bitir" class="alt">Çıkış yap</button>
+      </section>
     </div>
-  </div>
+  </main>
 
-  <div class="alan" style="margin-top: 20px;">
-    <label for="inp-not">Not (isteğe bağlı)</label>
-    <textarea id="inp-not" rows="3" maxlength="500"
-              placeholder="Örn: Ameliyat sonrası kontrol"></textarea>
-    <div class="ipucu">Bu not yalnızca yöneticiye iletilir, çizelgeye yazılmaz.</div>
-  </div>
-
-  <button class="btn btn-birincil" id="btn-gonder" onclick="bildirGonder()">Bildirimi Gönder</button>
-</div>
-
-<!-- BAŞARI -->
-<div class="kart btn-gizli" id="kart-basari">
-  <div class="basari">
-    <div class="basari-isaret">✓</div>
-    <h2>Bildiriminiz alındı</h2>
-    <p class="aciklama" id="basari-metni"></p>
-    <div class="referans-kod" id="referans-kod">—</div>
-    <p class="aciklama">
-      Bu kodu not alın. Bildiriminiz yönetici onayından sonra çizelgeye işlenir.
-    </p>
-    <button class="btn btn-ikincil" onclick="yeniBildirim()">Yeni Bildirim Gönder</button>
-  </div>
-</div>
-
-<div class="alt-bilgi">
-  Bilgileriniz yalnızca nöbet çizelgesi için kullanılır.<br>
-  Sorun yaşıyorsanız çizelge sorumlunuza başvurun.
-</div>
-
-<script>
-  'use strict';
-
-  // Portal ana uygulamadan bağımsız çalışır; hostname'e göre endpoint seçilir.
-  var API = {
-    dogrula: '/kadro_dogrula',
-    bildir: '/mazeret_bildir'
-  };
-  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-    API.dogrula = 'http://127.0.0.1:5001/nobetyap-29acf/us-central1/kadro_dogrula';
-    API.bildir = 'http://127.0.0.1:5001/nobetyap-29acf/us-central1/mazeret_bildir';
-  }
-
-  var durum = {
-    token: null,
-    yil: null,
-    ay: null,
-    secili: new Set(),
-    tur: 'mazeret',
-    aylar: []
-  };
-
-  var AY_ADLARI = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran',
-                   'Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
-  var GUN_ADLARI = ['Pt','Sa','Ça','Pe','Cu','Ct','Pz'];
-
-  // ---------- Yardımcılar ----------
-
-  function el(id) { return document.getElementById(id); }
-
-  function uyariGoster(mesaj, tip) {
-    var kutu = el('uyari');
-    kutu.className = 'uyari-kutu gorunur ' + (tip === 'bilgi' ? 'uyari-bilgi' : 'uyari-hata');
-    kutu.textContent = mesaj;
-    kutu.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-
-  function uyariGizle() {
-    el('uyari').className = 'uyari-kutu';
-  }
-
-  function kartGoster(id) {
-    ['kart-kimlik', 'kart-gun', 'kart-basari'].forEach(function (k) {
-      el(k).classList.toggle('btn-gizli', k !== id);
-    });
-  }
-
-  // 0555 123 45 67 biçimi
-  function telefonBicimle(deger) {
-    var r = deger.replace(/\D/g, '').slice(0, 11);
-    if (r.length > 7) return r.slice(0, 4) + ' ' + r.slice(4, 7) + ' ' +
-                          r.slice(7, 9) + ' ' + r.slice(9, 11);
-    if (r.length > 4) return r.slice(0, 4) + ' ' + r.slice(4, 7) + ' ' + r.slice(7);
-    if (r.length > 0) return r.slice(0, 4) + (r.length > 3 ? ' ' : '') + r.slice(4);
-    return r;
-  }
-
-  function gunAyAdi(yil, ay) {
-    return AY_ADLARI[ay - 1] + ' ' + yil;
-  }
-
-  function ayGunSayisi(yil, ay) {
-    return new Date(yil, ay, 0).getDate();
-  }
-
-  // Pazartesi = 0 olacak şekilde haftanın günü
-  function haftaGunu(yil, ay, gun) {
-    return (new Date(yil, ay - 1, gun).getDay() + 6) % 7;
-  }
-
-  // ---------- Olaylar ----------
-
-  el('inp-telefon').addEventListener('input', function () {
-    this.value = telefonBicimle(this.value);
-    this.classList.remove('hatali');
-  });
-
-  el('inp-tc').addEventListener('input', function () {
-    this.value = this.value.replace(/\D/g, '').slice(0, 6);
-    this.classList.remove('hatali');
-  });
-
-  el('inp-tc').addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') girisYap();
-  });
-
-  ['inp-bas', 'inp-bit'].forEach(function (id) {
-    el(id).addEventListener('input', function () {
-      this.value = this.value.replace(/\D/g, '').slice(0, 2);
-    });
-  });
-
-  // ---------- Adım 1: kimlik doğrulama ----------
-
-  function girisYap() {
-    uyariGizle();
-    var telefon = el('inp-telefon').value.trim();
-    var tc = el('inp-tc').value.trim();
-
-    if (telefon.replace(/\D/g, '').length < 10) {
-      el('inp-telefon').classList.add('hatali');
-      return uyariGoster('Telefon numaranızı tam girin (10 hane).');
-    }
-    if (tc.length !== 6) {
-      el('inp-tc').classList.add('hatali');
-      return uyariGoster("TC kimlik numaranızın son 6 rakamını girin.");
-    }
-
-    var btn = el('btn-giris');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="yukleniyor"></span>Kontrol ediliyor…';
-
-    fetch(API.dogrula, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ telefon: telefon, tcSon6: tc })
-    })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, veri: j }; }); })
-      .then(function (sonuc) {
-        if (!sonuc.ok || !sonuc.veri.ok) {
-          el('inp-tc').classList.add('hatali');
-          uyariGoster(sonuc.veri.error || 'Giriş yapılamadı. Bilgilerinizi kontrol edin.');
-          return;
-        }
-        durum.token = sonuc.veri.token;
-        durum.aylar = sonuc.veri.aylar || [];
-        if (durum.aylar.length) {
-          durum.yil = durum.aylar[0].yil;
-          durum.ay = durum.aylar[0].ay;
-        } else {
-          var bugun = new Date();
-          durum.yil = bugun.getFullYear();
-          durum.ay = bugun.getMonth() + 1;
-        }
-        el('selam-metni').textContent =
-          (sonuc.veri.ad ? sonuc.veri.ad + ', ' : '') +
-          'müsait olmadığınız günleri seçin.';
-        aySeciciCiz();
-        gunIzgaraCiz();
-        kartGoster('kart-gun');
-      })
-      .catch(function () {
-        uyariGoster('Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
-      })
-      .finally(function () {
-        btn.disabled = false;
-        btn.textContent = 'Devam Et';
-      });
-  }
-
-  // ---------- Adım 2: ay ve gün seçimi ----------
-
-  function aySeciciCiz() {
-    var kap = el('ay-secici');
-    kap.innerHTML = '';
-    durum.aylar.forEach(function (a) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ay-dugme' + (a.yil === durum.yil && a.ay === durum.ay ? ' secili' : '');
-      b.textContent = gunAyAdi(a.yil, a.ay);
-      b.onclick = function () {
-        durum.yil = a.yil;
-        durum.ay = a.ay;
-        durum.secili.clear();
-        aySeciciCiz();
-        gunIzgaraCiz();
-      };
-      kap.appendChild(b);
-    });
-  }
-
-  function gunIzgaraCiz() {
-    var kap = el('gun-izgara');
-    kap.innerHTML = '';
-
-    GUN_ADLARI.forEach(function (ad) {
-      var h = document.createElement('div');
-      h.className = 'gun-baslik';
-      h.textContent = ad;
-      kap.appendChild(h);
-    });
-
-    var ilk = haftaGunu(durum.yil, durum.ay, 1);
-    for (var b = 0; b < ilk; b++) {
-      var bos = document.createElement('div');
-      bos.className = 'gun bos';
-      kap.appendChild(bos);
-    }
-
-    var bugun = new Date();
-    var aySonu = ayGunSayisi(durum.yil, durum.ay);
-
-    for (var g = 1; g <= aySonu; g++) {
-      var d = document.createElement('button');
-      d.type = 'button';
-      d.className = 'gun';
-      d.dataset.gun = g;
-      var hg = haftaGunu(durum.yil, durum.ay, g);
-      d.innerHTML = '<span>' + g + '</span>' +
-        (hg >= 5 ? '<span class="hafta-sonu">hafta sonu</span>' : '');
-      if (durum.secili.has(g)) d.classList.add('secili');
-      if (bugun.getFullYear() === durum.yil && bugun.getMonth() + 1 === durum.ay &&
-          bugun.getDate() === g) {
-        d.classList.add('bugun');
-      }
-      d.onclick = (function (gun, dugme) {
-        return function () {
-          if (durum.secili.has(gun)) durum.secili.delete(gun);
-          else durum.secili.add(gun);
-          dugme.classList.toggle('secili');
-          secimOzetiGuncelle();
-          uyariGizle();
-        };
-      })(g, d);
-      kap.appendChild(d);
-    }
-    secimOzetiGuncelle();
-  }
-
-  function secimOzetiGuncelle() {
-    var adet = durum.secili.size;
-    el('secim-sayisi').textContent = adet ? adet + ' gün' : '0';
-  }
-
-  function aralikSec() {
-    var bas = parseInt(el('inp-bas').value, 10);
-    var bit = parseInt(el('inp-bit').value, 10);
-    var aySonu = ayGunSayisi(durum.yil, durum.ay);
-
-    if (!bas || !bit || bas < 1 || bit < 1 || bas > aySonu || bit > aySonu) {
-      return uyariGoster('Geçerli bir başlangıç ve bitiş günü girin.');
-    }
-    if (bas > bit) { var t = bas; bas = bit; bit = t; }
-
-    for (var g = bas; g <= bit; g++) durum.secili.add(g);
-    document.querySelectorAll('.gun[data-gun]').forEach(function (d) {
-      d.classList.toggle('secili', durum.secili.has(parseInt(d.dataset.gun, 10)));
-    });
-    secimOzetiGuncelle();
-    uyariGizle();
-  }
-
-  function turSec(dugme) {
-    document.querySelectorAll('.tur-secim').forEach(function (b) {
-      b.classList.remove('secili');
-    });
-    dugme.classList.add('secili');
-    durum.tur = dugme.dataset.tur;
-  }
-
-  // ---------- Adım 3: gönderim ----------
-
-  function bildirGonder() {
-    uyariGizle();
-    if (durum.secili.size === 0) {
-      return uyariGoster('Bildirmek istediğiniz en az bir gün seçin.');
-    }
-
-    var btn = el('btn-gonder');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="yukleniyor"></span>Gönderiliyor…';
-
-    fetch(API.bildir, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        token: durum.token,
-        yil: durum.yil,
-        ay: durum.ay,
-        gunler: Array.from(durum.secili).sort(function (a, b) { return a - b; }),
-        tur: durum.tur,
-        not: el('inp-not').value.trim()
-      })
-    })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, veri: j }; }); })
-      .then(function (sonuc) {
-        if (!sonuc.ok || !sonuc.veri.ok) {
-          uyariGoster(sonuc.veri.error || 'Bildirim gönderilemedi. Lütfen tekrar deneyin.');
-          if (sonuc.veri.error && sonuc.veri.error.indexOf('Oturum') === 0) {
-            kartGoster('kart-kimlik');
-          }
-          return;
-        }
-        var gunler = sonuc.veri.gunler || [];
-        el('basari-metni').textContent =
-          gunAyAdi(sonuc.veri.yil, sonuc.veri.ay) + ' — ' + gunler.length + ' gün ' +
-          (sonuc.veri.tur === 'yillik' ? 'yıllık izin' :
-           sonuc.veri.tur === 'rapor' ? 'rapor' : 'mazeret') +
-          (sonuc.veri.tekrar ? ' olarak daha önce iletilmişti.' : ' olarak iletildi.');
-        el('referans-kod').textContent = sonuc.veri.referans || '—';
-        kartGoster('kart-basari');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      })
-      .catch(function () {
-        uyariGoster('Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
-      })
-      .finally(function () {
-        btn.disabled = false;
-        btn.textContent = 'Bildirimi Gönder';
-      });
-  }
-
-  function yeniBildirim() {
-    durum.secili.clear();
-    el('inp-not').value = '';
-    el('inp-bas').value = '';
-    el('inp-bit').value = '';
-    uyariGizle();
-    kartGoster('kart-gun');
-    gunIzgaraCiz();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-</script>
+  <dialog id="yardim-penceresi" aria-labelledby="yardim-baslik">
+    <h2 id="yardim-baslik">Bildirim yardımı</h2>
+    <h3>Giriş yapamıyorum</h3>
+    <p>Kayıtlı cep telefonunuzu ve T.C. kimlik numaranızın son 6 hanesini kontrol edin. Eşleşme sağlanmazsa çizelge sorumlusuna başvurun.</p>
+    <h3>Farklı aylar ve izin türleri</h3>
+    <p>Bu ay ve sonraki iki ay için bildirim yapabilirsiniz. Her ay ve her bildirim türü için ayrı gönderim yapın. Günlük gönderim sınırı 3'tür.</p>
+    <h3>Gönderdikten sonra</h3>
+    <p>Yönetici onayladığında günleriniz çizelgeye işlenir. Değişiklik için referans kodunuzla çizelge sorumlusuna başvurun.</p>
+    <form method="dialog"><button class="ana">Kapat</button></form>
+  </dialog>
 </body>
 </html>

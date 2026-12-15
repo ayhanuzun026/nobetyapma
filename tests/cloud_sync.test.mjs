@@ -386,6 +386,85 @@ async function portalBrowser() {
   return { server, pc };
 }
 
+test('the portal link only carries a supported period in Istanbul, including year rollover', async () => {
+  const { pc } = await portalBrowser();
+  pc.run("window.location.origin = 'https://test.example'");
+  const url = (year, month, now = '2026-12-15T12:00Z') =>
+    pc.run(`portalBaglantisi(${year}, ${month}, new Date('${now}')).adres`);
+  const base = 'https://test.example/mazeret.html';
+  assert.equal(url(2026, 12), base + '?donem=2026-12');
+  assert.equal(url(2027, 2), base + '?donem=2027-02');
+  assert.equal(url(2027, 3), base);
+  assert.equal(url(2026, 11), base);
+  assert.equal(url(2026, 12, '2026-12-31T21:00Z'), base);
+  assert.equal(url(2027, 3, '2026-12-31T21:00Z'), base + '?donem=2027-03');
+  assert.deepEqual(clone(pc.run('getYilAy()')), { yil: 2026, ay: 9 });
+});
+
+test('portal card search handles Turkish letters, reference, employee number and type safely', async () => {
+  const { pc } = await portalBrowser();
+  pc.run(`const example = { ..._portalBildirimler[0], ad: 'ŞİMŞEK <test>', sicil: '0078',
+    referans: 'R-XYZ', birim: '<b>', not: '<script>123</script>' }`);
+  for (const q of ['simsek', '0078', 'r-xyz']) {
+    assert.equal(pc.run(`portalFiltreyeUyar(example, '${q}', 'rapor')`), true);
+  }
+  assert.equal(pc.run("portalFiltreyeUyar(example, 'simsek', 'mazeret')"), false);
+  assert.equal(pc.run("portalFiltreyeUyar(example, '123', '')"), false);
+  const card = pc.run('portalKartHtml(example, 0)');
+  assert.doesNotMatch(card, /<test>|<script>|<b>/);
+  assert.match(card, /&lt;script&gt;/);
+  assert.match(card, /7, 8 Eylül/);
+  assert.match(card, /portal-personel-sec/);
+  const invalid = pc.run("portalKartHtml({...example, gunler: ['<b>']}, 0)");
+  assert.match(invalid, /Geçersiz tarih/);
+  assert.doesNotMatch(invalid, /<b>/);
+});
+
+test('overwriting any existing day type is previewed and cancellation leaves both records untouched', async () => {
+  const { pc, server } = await portalBrowser();
+  pc.run(`personelListesi[0].sabitler = [8];
+    globalThis.confirm = text => { globalThis.question = text; return false; };`);
+  const card = pc.run('portalKartHtml(_portalBildirimler[0], 0)');
+  assert.match(card, /7 Eylül · Eğitim → Rapor/);
+  assert.match(card, /8 Eylül · Sabit nöbet → Rapor/);
+  await pc.run('portalBildirimUygula(0, {})');
+  assert.match(pc.run('question'), /Eğitim → Rapor/);
+  assert.equal(server.writes.length, 0);
+  assert.deepEqual(clone(pc.run('personelListesi[0].egitimler')), [7, 9]);
+  assert.equal(pc.run('_portalBildirimler.length'), 1);
+});
+
+test('portal decisions are single-flight and a second click cannot apply the next notification', async () => {
+  const { pc, server } = await portalBrowser();
+  let release;
+  server.writeBarrier = new Promise(resolve => { release = resolve; });
+  const first = pc.run('portalBildirimUygula(0, {})');
+  assert.equal(pc.run('_portalKararSuruyor'), true);
+  await pc.run('portalBildirimUygula(0, {})');
+  await pc.run('portalBildirimReddet(0, {})');
+  release();
+  await first;
+  assert.equal(server.writes.filter(w => w.path === requestPath).length, 1);
+  assert.equal(server.docs.get(requestPath).durum, 'onaylandi');
+  assert.equal(pc.run('_portalKararSuruyor'), false);
+});
+
+test('portal blocks approvals and rejections after a period or payload change', async () => {
+  for (const method of ['portalBildirimUygula', 'portalBildirimReddet']) {
+    const { pc, server } = await portalBrowser();
+    pc.element('inp-ay').value = '10';
+    await pc.run(method + '(0, {})');
+    assert.equal(server.writes.length, 0);
+    assert.equal(pc.element('inp-ay').value, '10');
+    pc.element('inp-ay').value = '9';
+    server.docs.set(requestPath, { ...request, gunler: [15] });
+    await pc.run(method + '(0, {})');
+    assert.equal(server.writes.length, 0);
+    assert.equal(pc.run('_portalKararSuruyor'), false);
+    assert.equal(pc.run('_portalBildirimler.length'), 1);
+  }
+});
+
 test('portal approval writes the period, decision and workspace together, after any pending save', async () => {
   const { pc, server } = await portalBrowser();
   pc.run("personelListesi[0].minNobet = 3; kaydet()");
