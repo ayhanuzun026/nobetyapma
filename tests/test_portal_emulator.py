@@ -6,6 +6,7 @@ import socket
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -79,14 +80,81 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertCountEqual(sonuclar, [True, False])
         self.assertEqual(kp.hiz_sayac("telefon", "saat"), 2)
 
+    def _paket(self):
+        self.db.collection("kadro").document("test").set({"ad": "P1", "aktif": True})
+        simdi = datetime(2026, 12, 15, 10, tzinfo=kp.TR_TZ)
+        satirlar = [
+            {"yil": 2027, "ay": 1, "gunler": [3], "tur": "mazeret"},
+            {"yil": 2026, "ay": 12, "gunler": [3, 5], "tur": "mazeret", "not": "not"},
+            {"yil": 2027, "ay": 2, "gunler": [11], "tur": "yillik"},
+        ]
+        return ("test", kp.bildirimleri_dogrula(satirlar, simdi), "ip", simdi)
+
     def test_eszamanli_bildirimler_ayni_referansi_alir(self):
-        args = ({"id": "test"}, 2026, 12, [3, 5], "mazeret", "not", "")
-        ilk, ikinci = _iki_istek(lambda: kp.bildirim_yaz(*args))
-        self.assertCountEqual([ilk["tekrar"], ikinci["tekrar"]], [True, False])
-        self.assertEqual(ilk["referans"], ikinci["referans"])
+        args = self._paket()
+        ilk, ikinci = _iki_istek(lambda: kp.bildirimleri_yaz(*args))
+        self.assertCountEqual([[satir["tekrar"] for satir in sonuc] for sonuc in (ilk, ikinci)],
+                              [[False] * 3, [True] * 3])
+        self.assertEqual([x["referans"] for x in ilk], [x["referans"] for x in ikinci])
+        self.assertEqual([x["ay"] for x in ilk], [1, 12, 2])
         belgeler = list(self.db.collection("mazeret_bildirimleri").stream())
-        self.assertEqual(len(belgeler), 1)
-        self.assertEqual(belgeler[0].get("referans"), ilk["referans"])
+        self.assertEqual(len(belgeler), 3)
+        self.assertCountEqual([b.get("referans") for b in belgeler], [x["referans"] for x in ilk])
+        self.assertTrue(all(b.get("durum") == "bekliyor" for b in belgeler))
+        self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
+        self.assertEqual(kp.hiz_sayac("ip:ip", "2026121510"), 1)
+
+    def test_paket_kotasi_doldugunda_tekrar_serbest_yeni_kayit_atomik(self):
+        args = self._paket()
+        onceki = kp.bildirimleri_yaz(*args)
+        with patch.object(kp, "BILDIR_IP_LIMIT", 1):
+            tekrar = kp.bildirimleri_yaz(*args)
+            self.assertTrue(all(b["tekrar"] for b in tekrar))
+            self.assertEqual([b["referans"] for b in tekrar], [b["referans"] for b in onceki])
+            args[1][0]["gunler"] = [19]
+            with self.assertRaises(kp.BildirimEngeli) as hatali:
+                kp.bildirimleri_yaz(*args)
+            self.assertEqual(hatali.exception.durum, 429)
+        self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
+        self.assertEqual(kp.hiz_sayac("ip:ip", "2026121510"), 1)
+        self.assertEqual(len(list(self.db.collection("mazeret_bildirimleri").stream())), 3)
+
+    def test_reddedilen_yenilenir_onaylanan_korunur(self):
+        args = self._paket()
+        onceki = kp.bildirimleri_yaz(*args)
+        belgeler = {b.get("ay"): b.reference for b in self.db.collection("mazeret_bildirimleri").stream()}
+        belgeler[12].update({"durum": "reddedildi", "islemYapan": "yonetici", "islemZamani": args[3]})
+        belgeler[1].update({"durum": "onaylandi"})
+        sonuc = kp.bildirimleri_yaz(*args)
+        self.assertEqual([b["tekrar"] for b in sonuc], [True, False, True])
+        self.assertEqual([b["durum"] for b in sonuc], ["onaylandi", "bekliyor", "bekliyor"])
+        self.assertEqual(sonuc[0]["referans"], onceki[0]["referans"])
+        self.assertEqual(belgeler[1].get().get("durum"), "onaylandi")
+        kayit = belgeler[12].get().to_dict()
+        self.assertEqual(kayit["durum"], "bekliyor")
+        self.assertNotIn("islemYapan", kayit)
+        self.assertNotIn("islemZamani", kayit)
+        self.assertEqual(kp.hiz_sayac("test", "20261215"), 2)
+        self.assertEqual(kp.hiz_sayac("ip:ip", "2026121510"), 2)
+
+    def test_kadro_takvimi_acik_uc_ay_ve_kendi_kayitlariyla_sinirlidir(self):
+        args = self._paket()
+        kp.bildirimleri_yaz(*args)
+        bildirimler = self.db.collection("mazeret_bildirimleri")
+        for belge in bildirimler.stream():
+            if belge.get("ay") == 12:
+                belge.reference.update({"durum": "onaylandi"})
+            if belge.get("ay") == 2:
+                belge.reference.update({"durum": "reddedildi"})
+        for fark in [{"kadroDocId": "baskasi"}, {"yil": 2025}, {"tur": "rapor"}, {"gunler": [32]}]:
+            bildirimler.document().set({
+                **args[1][0], "kadroDocId": "test", "durum": "bekliyor", "referans": "ABC234", **fark,
+            })
+        sonuc = kp.takvim_bildirimleri("test", kp.ay_penceresi(args[3]))
+        self.assertEqual([(x["ay"], x["durum"]) for x in sonuc],
+                         [(12, "onaylandi"), (1, "bekliyor"), (2, "reddedildi")])
+        for kayit in sonuc:
+            self.assertEqual(set(kayit), {"yil", "ay", "gunler", "tur", "durum", "referans"})
 
     def test_tam_listeden_cikan_aktif_kayit_pasiflesir(self):
         kalan, cikan, pasif = [

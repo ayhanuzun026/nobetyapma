@@ -99,11 +99,29 @@ select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1
 .ikincil {padding:0 16px; min-height:42px}
 #gun-izgara {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; text-align:center}
 .gun-baslik {font-size:.78rem; font-weight:600; color:var(--soluk); padding-bottom:6px}
-.gun {position:relative; font-size:1rem; min-width:0; min-height:44px; border-radius:10px; color:var(--metin); background:var(--acik)}
+.gun {position:relative; flex-direction:column; gap:3px; line-height:1.1; font-size:1rem; min-width:0; min-height:48px; border-radius:10px; color:var(--metin); background:var(--acik)}
+.gun small {color:inherit; font-size:.66rem; font-weight:700}
+.gun small:empty {display:none}
 .gun.son {background:var(--hafif); color:var(--vurgu)}
-.gun[aria-current]::after {content:""; position:absolute; bottom:4px; background:currentColor; border-radius:50%; width:5px; height:5px}
+.gun[aria-current]::after {content:""; position:absolute; left:4px; top:4px; background:currentColor; border-radius:50%; width:5px; height:5px}
 .gun:hover {box-shadow:inset 0 0 0 1px var(--vurgu)}
-.gun[aria-pressed=true] {background:var(--mavi); color:white}
+[data-durum="secili"] {--renk:white; --fon:var(--mavi)}
+[data-durum="listede"] {--renk:#5b32ab; --fon:#ede6ff}
+[data-durum="bekliyor"] {--renk:#874801; --fon:#fff0c8}
+[data-durum="onaylandi"] {--renk:var(--yesil); --fon:var(--nane)}
+[data-durum="reddedildi"] {--renk:var(--hata); --fon:var(--uyari)}
+[data-durum="kayitli"] {--renk:var(--soluk); --fon:var(--acik)}
+.gun[data-durum]:not([data-durum=""]),span[data-durum] {background:var(--fon); color:var(--renk); opacity:1}
+.takvim-anahtar {display:flex; flex-wrap:wrap; gap:5px 9px; font-size:.79rem; color:var(--soluk); margin-top:10px}
+.takvim-anahtar:empty {display:none}
+.takvim-anahtar b {color:var(--metin)}
+span[data-durum] {font-size:.77rem; font-weight:600; padding:3px 8px; border-radius:6px; white-space:nowrap}
+#takvim-kayitlar {font-size:.875rem; margin-top:12px; border-block:1px solid var(--cizgi)}
+#takvim-kayitlar summary {cursor:pointer; color:var(--vurgu); font-weight:600; padding:12px 0}
+#takvim-satirlari {max-height:240px; overflow:auto}
+#takvim-satirlari>div {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; align-items:start; border-top:1px solid var(--cizgi); padding:10px 0}
+#takvim-satirlari small {grid-column:1/-1}
+#takvim-cakisma {font-weight:600}
 .secimler {margin-top:12px; font-size:.9rem}
 #secim-gunler {display:block; color:var(--soluk)}
 .ayrinti {padding-left:36px; border-left:1px solid var(--cizgi)}
@@ -114,6 +132,25 @@ input[type=radio] {accent-color:var(--mavi); width:18px; height:18px; margin:0}
 textarea {display:block; resize:vertical; padding:12px}
 .ipucu {font-size:.83rem}
 #diger-taslaklar {color:var(--vurgu)}
+#btn-listeye-ekle {width:100%; min-height:46px; margin-top:18px; border-color:var(--vurgu); background:var(--hafif); font-size:1rem}
+#liste-alani {border-top:1px solid var(--cizgi); margin-top:22px; padding-top:16px}
+#liste-alani h3 {font-size:1.04rem}
+#liste-sayisi {color:var(--soluk); font-size:.85rem}
+#liste-ipucu {margin-top:0; text-align:center}
+#btn-incele {max-width:440px; display:flex; margin:12px auto 0}
+.bildirimler:not(:empty) {display:grid; grid-template-columns:minmax(0,1fr); gap:10px; text-align:left; margin:16px 0}
+.bildirimler article {background:var(--acik); border:1px solid var(--cizgi); border-radius:12px; padding:14px; font-size:.92rem; color:var(--metin)}
+.bildirimler p {white-space:pre-wrap; font-size:.9rem; margin-top:5px}
+#bildirim-listesi article {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px}
+#bildirim-listesi article div {grid-row:1/3; grid-column:2; display:flex; gap:18px}
+#bildirim-listesi button:last-child {color:var(--hata)}
+#toplu-referans article {background:var(--kagit); font-size:.86rem}
+#toplu-referans article div {letter-spacing:.13em; font-weight:700; font-size:1.3rem; color:var(--vurgu); user-select:all}
+@media (max-width:560px) {
+  #bildirim-listesi article {display:block; padding:12px 12px 4px}
+  #bildirim-listesi article div {justify-content:flex-end}
+  #bildirim-listesi button {min-height:44px}
+}
 
 /* Kontrol ve gönderim makbuzu */
 dl {margin:20px 0; padding:4px 16px; background:var(--acik); border-radius:12px}
@@ -172,6 +209,8 @@ dd {text-align:right; font-weight:600; min-width:0}
   #gun-izgara {gap:3px}
 }
 @media (prefers-color-scheme:dark) {
+  [data-durum="listede"] {--renk:#e1d7ff; --fon:#51377e}
+  [data-durum="bekliyor"] {--renk:#ffeab3; --fon:#65441d}
   :root {color-scheme:dark; --zemin:#0e1728; --kagit:#172439; --metin:#f0f5ff; --soluk:#bccce3;
     --acik:#21324a; --cizgi:#42536c; --vurgu:#a4caff; --hafif:#213e68; --hata:#ffd2cd;
     --uyari:#572730; --nane:#154842; --yesil:#9df2d7}

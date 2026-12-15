@@ -13,14 +13,14 @@ let tarayici;
 after(async () => { await tarayici?.close(); });
 
 const oturum = {
-  ok: true, token: 'test-oturumu', ad: 'Deniz Örnek', turlar: ['mazeret', 'yillik', 'rapor'],
+  ok: true, token: 'test-oturumu', ad: 'Deniz Örnek', turlar: ['mazeret', 'yillik'],
   aylar: [{yil: 2027, ay: 12}, {yil: 2028, ay: 1}, {yil: 2028, ay: 2}]
 };
 const origin = 'https://portal.test';
 const files = ['/index.html', '/mazeret.html', '/mazeret.css', '/mazeret.js', '/mazeret-takvim.svg'];
 const csp = JSON.parse(readFileSync('firebase.json')).hosting.headers[0].headers.find(h => h.key === 'Content-Security-Policy').value;
 
-async function sayfa(t, url = '/mazeret.html', yanitlar = []) {
+async function sayfa(t, url = '/mazeret.html', yanitlar = [], kimlik = oturum) {
   tarayici ??= await chromium.launch({executablePath, headless: true});
   const p = await tarayici.newPage({viewport: {width: 390, height: 844}, locale: 'tr-TR'});
   p.setDefaultTimeout(5000);
@@ -40,7 +40,7 @@ async function sayfa(t, url = '/mazeret.html', yanitlar = []) {
     }
     if (req.method() !== 'POST') return route.abort();
     istekler.push([u.pathname, req.postDataJSON()]);
-    if (u.pathname === '/kadro_dogrula') return route.fulfill({json: oturum});
+    if (u.pathname === '/kadro_dogrula') return route.fulfill({json: kimlik});
     if (u.pathname === '/mazeret_bildir') {
       const yanit = yanitlar.shift();
       return yanit === 'kesinti' ? route.abort() : route.fulfill(yanit || {json: {ok: true, referans: 'P4RT8L'}});
@@ -92,6 +92,8 @@ portalTest('Personel formu dönem bağlantısını açar, farklı ayların tasla
   assert.deepEqual(istekler, [['/kadro_dogrula', {telefon: '5550000001', tcSon6: '001234'}]]);
   assert.equal(await p.inputValue('#inp-tc'), '');
   assert.equal(await p.textContent('#ay-adi'), 'Şubat 2028');
+  assert.deepEqual(await p.locator('#tur-secici input').evaluateAll(inputs => inputs.map(i => i.value)),
+    ['mazeret', 'yillik']);
   assert.equal(await p.locator('.gun').count(), 29);
   await p.click('[data-gun="29"]');
   await p.click('#btn-aralik');
@@ -132,6 +134,150 @@ portalTest('Personel formu dönem bağlantısını açar, farklı ayların tasla
   assert.ok(await p.isDisabled('#btn-incele'));
 });
 
+portalTest('Takvim seçili, listelenen ve önceden gönderilen kayıtları kendi döneminde gösterir', async t => {
+  const kimlik = {...oturum, bildirimler: [
+    {yil: 2027, ay: 12, gunler: [2,3], durum: 'bekliyor', tur: 'mazeret', referans: 'ABC123'},
+    {yil: 2027, ay: 12, gunler: [7,8,9], durum: 'onaylandi', tur: 'yillik', referans: 'DEF456'},
+    {yil: 2027, ay: 12, gunler: [12], durum: 'reddedildi', tur: 'mazeret', referans: 'GHT789'},
+    {yil: 2028, ay: 1, gunler: [7], durum: 'bekliyor', tur: 'mazeret', referans: 'ZAR789'}
+  ]};
+  const {p} = await sayfa(t, '/mazeret.html', [], kimlik);
+  await giris(p);
+  const gun = n => p.locator('[data-gun="' + n + '"]');
+  assert.equal(await gun(2).getAttribute('data-durum'), 'bekliyor');
+  assert.match(await gun(8).getAttribute('aria-label'), /Yıllık izin, Onaylandı/);
+  assert.equal(await gun(12).getAttribute('data-durum'), 'reddedildi');
+  await p.click('#takvim-kayitlar summary');
+  assert.equal(await p.locator('#takvim-satirlari>div').count(), 3);
+  assert.doesNotMatch(await p.textContent('#takvim-satirlari'), /ZAR789/);
+  await gun(15).click();
+  await p.click('#btn-listeye-ekle');
+  assert.equal(await gun(15).getAttribute('data-durum'), 'listede');
+  await gun(21).click();
+  assert.equal(await gun(21).textContent(), '21MZ');
+  await p.check('[value="yillik"]');
+  assert.equal(await gun(21).textContent(), '21Yİ');
+  assert.equal(await gun(21).getAttribute('data-durum'), 'secili');
+  await p.click('#takvim-kayitlar summary');
+  for (const w of [1280, 320, 390]) await gorunum(p, 'bildirim-takvimi', w);
+  await gun(8).click();
+  assert.ok(await p.isVisible('#takvim-cakisma'));
+  await gun(8).click();
+  assert.equal(await gun(8).textContent(), '8Yİ');
+  await p.click('#ay-secici button:has-text("Ocak")');
+  assert.equal(await gun(7).textContent(), '7MZ');
+  assert.equal(await gun(2).textContent(), '2');
+  await p.click('#ay-secici button:has-text("Aralık")');
+  assert.equal(await gun(21).textContent(), '21Yİ');
+  await p.click('#takvim-kayitlar summary');
+  await gorunum(p, 'bildirim-detay', 390);
+  p.once('dialog', d => d.accept());
+  await p.click('#btn-cikis');
+  assert.doesNotMatch(await p.textContent('body'), /ABC123|DEF456|GHT789/);
+  kimlik.bildirimler = [];
+  kimlik.takvimEksik = true;
+  await giris(p, '05550000002');
+  assert.ok(await p.isVisible('#takvim-uyari'));
+  assert.ok(await p.isHidden('#takvim-kayitlar'));
+  assert.equal(await gun(8).textContent(), '8');
+});
+
+portalTest('Listeye farklı ay ve türler eklenir, düzenlenir ve bir defada gönderilir', async t => {
+  const bildirimler = [
+    {yil: 2027, ay: 12, gunler: [7, 8], tur: 'mazeret', not: 'Şehir dışında olacağım.'},
+    {yil: 2027, ay: 12, gunler: [12], tur: 'yillik', not: 'İzin talebi'},
+    {yil: 2028, ay: 1, gunler: [7], tur: 'mazeret', not: ''}
+  ];
+  const yanit = bildirimler.map(({not, ...k}, i) => ({
+    ...k, referans: 'KAYIT' + i, tekrar: i === 1, durum: i === 1 ? 'onaylandi' : 'bekliyor'
+  }));
+  const {p, istekler} = await sayfa(t, '/mazeret.html', [{json: {ok: true, bildirimler: yanit}}]);
+  await giris(p);
+  await p.click('[data-gun="7"]');
+  await p.fill('#inp-not', 'İlk not');
+  await p.click('#btn-listeye-ekle');
+  await p.click('#btn-takvime-don');
+  assert.equal(await p.evaluate(() => document.activeElement.textContent), 'Aralık 2027');
+  assert.ok(await p.isDisabled('[data-gun="7"]'));
+  await p.click('#btn-aralik');
+  await p.selectOption('#inp-bas', '6');
+  await p.selectOption('#inp-bit', '8');
+  await p.click('#btn-ekle');
+  assert.match(await p.textContent('#uyari'), /zaten listede/);
+  assert.ok(await p.isDisabled('#btn-listeye-ekle'));
+  await p.click('#btn-aralik');
+  await p.click('[data-gun="12"]');
+  await p.check('[value="yillik"]');
+  await p.fill('#inp-not', 'İzin talebi');
+  await p.click('#btn-listeye-ekle');
+  await p.click('#ay-secici button:has-text("Ocak")');
+  await p.click('[data-gun="7"]');
+  await p.check('[value="mazeret"]');
+  await p.click('#btn-listeye-ekle');
+  const duzenle = p.locator('#bildirim-listesi article button:first-child').first();
+  await duzenle.click();
+  await p.fill('#inp-not', 'Vazgeçilen not');
+  await p.click('#btn-vazgec');
+  await duzenle.click();
+  assert.equal(await p.inputValue('#inp-not'), 'İlk not');
+  assert.ok(await p.isDisabled('[data-gun="12"]'));
+  await p.click('[data-gun="8"]');
+  await p.fill('#inp-not', bildirimler[0].not);
+  await p.click('#btn-listeye-ekle');
+  assert.match(await p.textContent('#liste-sayisi'), /3 kayıt · 4 gün/);
+  for (const w of [1280, 320, 390]) await gorunum(p, 'toplu-liste', w);
+  await p.click('#btn-incele');
+  assert.equal(istekler.length, 1);
+  assert.equal(await p.locator('#toplu-ozet article').count(), 3);
+  await gorunum(p, 'toplu-kontrol', 390);
+  await p.click('#btn-gonder');
+  await p.waitForSelector('#kart-basari');
+  assert.deepEqual(istekler.slice(1), [['/mazeret_bildir', {token: oturum.token, bildirimler}]]);
+  assert.match(await p.textContent('#basari-metni'), /2 yeni bildirim · 1 önceden kayıtlı/);
+  assert.deepEqual(await p.locator('#toplu-referans article div').allTextContents(), yanit.map(y => y.referans));
+  await gorunum(p, 'toplu-kodlar', 390);
+  await p.click('#btn-yeni');
+  assert.ok(await p.isDisabled('#btn-incele'));
+  assert.equal(await p.locator('#bildirim-listesi article').count(), 0);
+  assert.ok(await p.isEnabled('[data-gun="7"]'));
+  assert.equal(await p.getAttribute('[data-gun="7"]', 'data-durum'), 'bekliyor');
+  await p.click('#ay-secici button:has-text("Aralık")');
+  assert.equal(await p.getAttribute('[data-gun="12"]', 'data-durum'), 'onaylandi');
+  assert.equal(await p.textContent('[data-gun="12"]'), '12Yİ');
+  assert.match(await p.textContent('#takvim-satirlari'), /KAYIT1/);
+});
+
+portalTest('Kaldırılan gün tekrar seçilebilir, son seçim dahil edilir ve kesintide liste korunur', async t => {
+  const {p, istekler} = await sayfa(t, '/mazeret.html', [
+    'kesinti', {json: {ok: true, bildirimler: []}}, {status: 401, json: {error: 'Oturum süresi doldu.'}}
+  ]);
+  await giris(p);
+  await p.click('[data-gun="9"]');
+  await p.click('#btn-listeye-ekle');
+  await p.click('#bildirim-listesi button:has-text("Kaldır")');
+  assert.ok(await p.isEnabled('[data-gun="9"]'));
+  await p.click('[data-gun="9"]');
+  await p.fill('#inp-not', 'Not A');
+  await p.click('#btn-listeye-ekle');
+  await p.click('[data-gun="10"]');
+  await p.fill('#inp-not', 'Not B');
+  await p.click('#btn-incele');
+  assert.deepEqual(await p.locator('#toplu-ozet p').allTextContents(), ['Not A', 'Not B']);
+  await p.click('#btn-gonder');
+  await p.waitForSelector('#uyari');
+  await p.click('#btn-duzenle');
+  assert.equal(await p.inputValue('#inp-not'), 'Not B');
+  assert.equal(await p.locator('#bildirim-listesi article').count(), 1);
+  await p.click('#btn-incele');
+  await p.click('#btn-gonder');
+  await p.waitForSelector('#uyari');
+  assert.match(await p.textContent('#uyari'), /referans kodları doğrulanamadı/);
+  assert.deepEqual(istekler[1], istekler[2]);
+  await p.click('#btn-gonder');
+  await p.waitForSelector('#kart-kimlik');
+  assert.doesNotMatch(await p.textContent('body'), /Not A|Not B/);
+});
+
 portalTest('Eksik veya fazla kimlik bilgisi gönderilmez ve hız sınırında seçimler düzenlenebilir', async t => {
   const {p, istekler} = await sayfa(t, '/mazeret.html', [
     {status: 429, json: {error: 'Bildirim sınırına ulaştınız.'}}
@@ -165,7 +311,7 @@ portalTest('Eski dönem, kesinti ve 401 sonrasında başka personele not, kimlik
   assert.ok(await p.isVisible('#donem-uyari'));
   assert.equal(await p.textContent('#ay-adi'), 'Aralık 2027');
   await p.click('[data-gun="5"]');
-  await p.check('[value="rapor"]');
+  await p.check('[value="yillik"]');
   await p.fill('#inp-not', 'Notum');
   await p.click('#btn-incele');
   await p.click('#btn-gonder');

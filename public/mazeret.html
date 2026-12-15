@@ -73,6 +73,7 @@
         <h2 tabindex="-1">Günleri seçin</h2>
         <p id="selam-metni"></p>
         <p id="donem-uyari" class="bilgi" hidden></p>
+        <p id="duzenleme" class="bilgi" hidden></p>
         <div class="bolumler">
           <div>
             <div class="aylar" id="ay-secici" role="group" aria-label="Bildirim ayı"></div>
@@ -86,6 +87,16 @@
               <button id="btn-ekle" class="ikincil">Ekle</button>
             </div>
             <div id="gun-izgara" role="group" aria-labelledby="ay-adi"></div>
+            <div class="takvim-anahtar" aria-label="Takvim işaretleri" id="takvim-anahtar" hidden>
+              <span><b>MZ</b> Mazeret</span><span><b>Yİ</b> Yıllık izin</span>
+            </div>
+            <div class="takvim-anahtar" id="durum-anahtar"></div>
+            <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
+            <p class="bilgi" id="takvim-uyari" role="status" hidden>Önceki bildirimlerinizin tamamı yüklenemedi. Kontrol etmek için tekrar giriş yapın.</p>
+            <details id="takvim-kayitlar" hidden>
+              <summary></summary>
+              <div id="takvim-satirlari"></div>
+            </details>
             <div class="satir secimler">
               <div aria-live="polite">
                 <strong id="secim-sayisi"></strong>
@@ -93,6 +104,7 @@
               </div>
               <button id="btn-temizle" disabled>Temizle</button>
             </div>
+            <p class="ipucu" id="takvim-cakisma" role="status" hidden></p>
           </div>
 
           <div class="ayrinti">
@@ -100,30 +112,41 @@
               <legend>Bildirim türü</legend>
               <label><input type="radio" name="tur" value="mazeret" checked>Mazeret</label>
               <label><input type="radio" name="tur" value="yillik">Yıllık izin</label>
-              <label><input type="radio" name="tur" value="rapor">Rapor</label>
             </fieldset>
             <div class="alan">
               <label for="inp-not" class="satir"><span>Yöneticiye not <small>(isteğe bağlı)</small></span><small id="sayac"></small></label>
               <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Kısa bir not ekleyebilirsiniz"></textarea>
               <p class="ipucu">Not çizelgede görünmez. Sağlık bilgisi paylaşmayın.</p>
             </div>
-            <button class="ana" id="btn-incele" disabled>Bildirimi incele<svg aria-hidden="true"><use href="#ok"/></svg></button>
+            <button class="ikincil" id="btn-listeye-ekle" disabled>+ Listeye ekle</button>
+            <button class="alt" id="btn-vazgec" hidden>Düzenlemeden vazgeç</button>
             <p class="ipucu" id="diger-taslaklar" hidden></p>
           </div>
+        </div>
+        <div id="liste-alani">
+          <div class="satir" id="liste-baslik" hidden>
+            <h3>Gönderilecekler</h3>
+            <span id="liste-sayisi" role="status"></span>
+          </div>
+          <div id="bildirim-listesi" class="bildirimler"></div>
+          <button id="btn-takvime-don" class="alt" hidden>+ Başka kayıt ekle</button>
+          <p id="liste-ipucu" class="ipucu"></p>
+          <button class="ana" id="btn-incele" disabled><span>Bildirimi incele</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         </div>
       </section>
 
       <section id="kart-kontrol" hidden>
-        <h2 tabindex="-1">Bildirimi kontrol edin</h2>
-        <p>Yalnızca aşağıdaki günler yöneticiye iletilecek.</p>
-        <dl>
+        <h2 tabindex="-1">Göndermeden önce</h2>
+        <p id="kontrol-aciklama"></p>
+        <dl id="tek-ozet">
           <div><dt>Personel</dt><dd id="ozet-kisi"></dd></div>
           <div><dt>Dönem</dt><dd id="ozet-ay"></dd></div>
           <div><dt>Tür</dt><dd id="ozet-tur"></dd></div>
           <div><dt id="ozet-sayi"></dt><dd id="ozet-gun"></dd></div>
           <div id="not-satiri"><dt>Not</dt><dd id="ozet-not"></dd></div>
         </dl>
-        <p class="ipucu">Günde en fazla 3 bildirim gönderebilirsiniz. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
+        <div id="toplu-ozet" class="bildirimler"></div>
+        <p class="ipucu">Günde 3 gönderim hakkınız var. Listenin tamamı 1 hakkınızı kullanır. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
         <button class="ana" id="btn-gonder"><span>Bildirimi gönder</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         <button class="alt" id="btn-duzenle">Düzenle</button>
       </section>
@@ -133,13 +156,14 @@
         <h2 id="basari-baslik" tabindex="-1">Bildiriminiz alındı</h2>
         <p id="basari-metni"></p>
         <div class="referans">
-          <span>Referans kodunuz</span>
+          <span id="referans-baslik">Referans kodunuz</span>
           <strong id="referans-kod"></strong>
-          <button id="btn-kopyala"><svg aria-hidden="true"><use href="#kopya"/></svg>Kodu kopyala</button>
+          <div id="toplu-referans" class="bildirimler"></div>
+          <button id="btn-kopyala"><svg aria-hidden="true"><use href="#kopya"/></svg><span>Kodu kopyala</span></button>
           <p role="status" id="kopya-durum"></p>
         </div>
         <p id="onay-bilgisi"></p>
-        <button id="btn-yeni" class="ana">Yeni bildirim</button>
+        <button id="btn-yeni" class="ana">Takvime dön</button>
         <button id="btn-bitir" class="alt">Çıkış yap</button>
       </section>
     </div>
@@ -149,10 +173,11 @@
     <h2 id="yardim-baslik">Bildirim yardımı</h2>
     <h3>Giriş yapamıyorum</h3>
     <p>Kullanıcı adı olarak kayıtlı cep telefonunuzu başında 0 ile veya 0 olmadan yazın. +90 ile de başlayabilirsiniz. Şifre için T.C. kimlik numaranızın son 6 hanesini, varsa baştaki sıfırlarla birlikte girin. Sorun sürerse çizelge sorumlusuna başvurun.</p>
-    <h3>Farklı aylar ve izin türleri</h3>
-    <p>Bu ay ve sonraki iki ay için bildirim yapabilirsiniz. Her ay ve her bildirim türü için ayrı gönderim yapın. Günlük gönderim sınırı 3'tür.</p>
+    <h3>Birden fazla bildirim</h3>
+    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Aynı ay veya sonraki iki ay için başka kayıtlar ekleyin. Listenizi inceleyip “Tümünü gönder”e dokunun. Yönetici her kaydı ayrı değerlendirir.</p>
+    <p>Listeniz yalnızca bu oturumda saklanır. Günde en fazla 3 kez gönderim yapabilirsiniz.</p>
     <h3>Gönderdikten sonra</h3>
-    <p>Yönetici onayladığında günleriniz çizelgeye işlenir. Değişiklik için referans kodunuzla çizelge sorumlusuna başvurun.</p>
+    <p>Takvime döndüğünüzde gönderdiğiniz günleri görebilirsiniz. Yönetici kararlarını görmek için tekrar giriş yapın. Onaylanan günler çizelgeye işlenir. Değişiklik için referans kodunuzla çizelge sorumlusuna başvurun.</p>
     <form method="dialog"><button class="ana">Kapat</button></form>
   </dialog>
 </body>

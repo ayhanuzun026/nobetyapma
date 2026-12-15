@@ -36,12 +36,13 @@ TOKEN_TTL_DK = 30
 MAX_NOT_UZUNLUK = 500
 MAX_GUN_SAYISI = 31
 REFERANS_ALFABE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-GECERLI_TURLER = ("mazeret", "yillik", "rapor")
+GECERLI_TURLER = ("mazeret", "yillik")
 ILERI_AY_SAYISI = 2          # bu ay + önümüzdeki 2 ay
+MAX_BILDIRIM_SAYISI = (ILERI_AY_SAYISI + 1) * MAX_GUN_SAYISI
 BILDIRIM_TTL_GUN = 400       # Firestore TTL alanı
 
 # Hız sınırları. Doğrulamada yalnız BAŞARISIZ denemeler sayılır (kendi şifresini
-# yanlış hatırlayan kişi kilitlenmesin); gönderimde her istek sayılır.
+# yanlış hatırlayan kişi kilitlenmesin). Yeni bildirim içeren her paket bir hak tüketir.
 DOGRULA_HATA_LIMIT = 6       # telefon başına / saat
 DOGRULA_IP_HATA_LIMIT = 20   # IP başına / saat
 BILDIR_TELEFON_LIMIT = 3     # telefon başına / gün
@@ -133,6 +134,8 @@ def normal_ad(ad: str) -> str:
 
 def tur_dogrula(ham) -> str:
     tur = str(ham if ham is not None else "").strip().lower()
+    if tur == "rapor":
+        raise ValueError("Rapor kaydını yalnızca çizelge sorumlusu girebilir.")
     if tur not in GECERLI_TURLER:
         raise ValueError(
             "Geçersiz bildirim türü. Seçenekler: " + ", ".join(GECERLI_TURLER)
@@ -163,7 +166,7 @@ def gunleri_dogrula(gunler, yil: int, ay: int) -> list[int]:
     ay_sonu = calendar.monthrange(yil, ay)[1]
     temiz = set()
     for ham in gunler:
-        if isinstance(ham, bool):
+        if isinstance(ham, bool) or isinstance(ham, float) and not ham.is_integer():
             raise ValueError("Geçersiz gün değeri.")
         try:
             gun = int(ham)
@@ -192,7 +195,8 @@ def ay_gecerli_mi(yil: int, ay: int, simdi: datetime | None = None) -> bool:
 
 
 def yil_ay_dogrula(ham_yil, ham_ay, simdi: datetime | None = None) -> tuple[int, int]:
-    if isinstance(ham_yil, bool) or isinstance(ham_ay, bool):
+    if any(isinstance(v, bool) or isinstance(v, float) and not v.is_integer()
+           for v in (ham_yil, ham_ay)):
         raise ValueError("Geçersiz yıl/ay değeri.")
     try:
         yil = int(ham_yil)
@@ -207,6 +211,35 @@ def yil_ay_dogrula(ham_yil, ham_ay, simdi: datetime | None = None) -> tuple[int,
             f"{yil}-{ay:02d} için bildirim alınmıyor. Şu an alınan aylar: {izinli}."
         )
     return yil, ay
+
+
+def bildirimleri_dogrula(satirlar, simdi: datetime | None = None) -> list[dict]:
+    """Tek ve toplu istekleri Firestore'a erişmeden önce aynı kurallarla doğrula."""
+    if not isinstance(satirlar, list) or not 1 <= len(satirlar) <= MAX_BILDIRIM_SAYISI:
+        raise ValueError(f"1 ile {MAX_BILDIRIM_SAYISI} arasında bildirim gönderin.")
+    simdi = simdi or _simdi()
+    secilenler = set()
+    sonuc = []
+    for sira, satir in enumerate(satirlar, 1):
+        try:
+            if not isinstance(satir, dict):
+                raise ValueError("Bildirim bir JSON nesnesi olmalı.")
+            yil, ay = yil_ay_dogrula(satir.get("yil"), satir.get("ay"), simdi)
+            gunler = gunleri_dogrula(satir.get("gunler"), yil, ay)
+            for gun in gunler:
+                tarih = (yil, ay, gun)
+                if tarih in secilenler:
+                    raise ValueError(f"{gun:02d}.{ay:02d}.{yil} birden fazla bildirimde seçilmiş.")
+                secilenler.add(tarih)
+            sonuc.append({
+                "yil": yil, "ay": ay, "gunler": gunler,
+                "tur": tur_dogrula(satir.get("tur")), "not": not_dogrula(satir.get("not")),
+            })
+        except ValueError as exc:
+            if len(satirlar) == 1:
+                raise
+            raise ValueError(f"{sira}. bildirim hatalı. {exc}") from exc
+    return sonuc
 
 
 # ------------------------------------------------------------------
@@ -312,12 +345,55 @@ def kadro_getir(kadro_doc_id: str) -> dict | None:
     }
 
 
-def _hiz_ref(anahtar: str, pencere: str):
+def takvim_bildirimleri(kadro_doc_id: str, aylar: list[tuple[int, int]]) -> list[dict]:
+    """Doğrulanmış personelin açık dönemlerine ait takvim özetlerini getir."""
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    alanlar = ("yil", "ay", "gunler", "tur", "durum", "referans")
+    # Eşitlik filtreleri tek alan indeksleriyle birleştirilebilir. Not, ad,
+    # sicil ve yönetici bilgileri sorgunun alan listesine hiç girmez.
+    taban = (
+        _db().collection("mazeret_bildirimleri")
+        .where(filter=FieldFilter("kadroDocId", "==", kadro_doc_id))
+        .select(["kadroDocId", *alanlar])
+    )
+    ozetler = []
+    for yil, ay in aylar:
+        sorgu = (
+            taban.where(filter=FieldFilter("yil", "==", yil))
+            .where(filter=FieldFilter("ay", "==", ay))
+        )
+        # Yanıt süre sınırına ulaşmadan girişe takvimsiz devam edilebilsin.
+        for doc in sorgu.stream(retry=None, timeout=2.0):
+            kayit = doc.to_dict() or {}
+            if (kayit.get("kadroDocId") != kadro_doc_id
+                    or type(kayit.get("yil")) is not int or kayit["yil"] != yil
+                    or type(kayit.get("ay")) is not int or kayit["ay"] != ay
+                    or kayit.get("tur") not in GECERLI_TURLER
+                    or kayit.get("durum") not in ("bekliyor", "onaylandi", "reddedildi")
+                    or not isinstance(kayit.get("referans"), str)
+                    or not re.fullmatch(r"[A-Z0-9]{6}", kayit["referans"])):
+                continue
+            gunler = kayit.get("gunler")
+            if (not isinstance(gunler, list) or not 1 <= len(gunler) <= MAX_GUN_SAYISI
+                    or any(type(g) is not int for g in gunler)):
+                continue
+            try:
+                gunler = gunleri_dogrula(gunler, yil, ay)
+            except ValueError:
+                continue
+            ozetler.append({**{k: kayit[k] for k in alanlar}, "gunler": gunler})
+    return sorted(ozetler, key=lambda b: (b["yil"], b["ay"], b["gunler"], b["referans"]))
+
+
+def _hiz_ref(anahtar: str, pencere: str, db=None):
     # TUZ dahil: sayaç doc ID'si de ham telefonu geri çevrilebilir şekilde saklamasın
     doc_id = hashlib.sha256(
         tuz() + f"{anahtar}|{pencere}".encode("utf-8")
     ).hexdigest()[:32]
-    return _db().collection("mazeret_hiz").document(doc_id)
+    if db is None:
+        db = _db()
+    return db.collection("mazeret_hiz").document(doc_id)
 
 
 def _sayac_degeri(dokuman) -> int:
@@ -333,24 +409,25 @@ def hiz_sayac(anahtar: str, pencere: str) -> int:
     return _sayac_degeri(_hiz_ref(anahtar, pencere).get())
 
 
+def _sayac_belgesi(sayac, pencere, simdi):
+    return {
+        "sayac": sayac, "pencere": pencere, "guncelleme": simdi,
+        "expireAt": simdi + timedelta(days=8),
+    }
+
+
 def _sayac_artir(anahtar: str, pencere: str, limit: int | None = None) -> int:
     """Yalnız okunan sürüm hâlâ geçerliyse yaz. Limit dolmuşsa sıfır döndür."""
     from google.api_core.exceptions import Conflict, FailedPrecondition, NotFound
 
     db = _db()
-    ref = _hiz_ref(anahtar, pencere)
+    ref = _hiz_ref(anahtar, pencere, db)
     for deneme in range(6):
         snapshot = ref.get()
         mevcut = _sayac_degeri(snapshot)
         if limit is not None and mevcut >= limit:
             return 0
-        simdi = datetime.now(timezone.utc)
-        veri = {
-            "sayac": mevcut + 1,
-            "pencere": pencere,
-            "guncelleme": simdi,
-            "expireAt": simdi + timedelta(days=8),
-        }
+        veri = _sayac_belgesi(mevcut + 1, pencere, datetime.now(timezone.utc))
         try:
             if snapshot.exists:
                 ref.update(veri, option=db.write_option(last_update_time=snapshot.update_time))
@@ -378,62 +455,93 @@ def hiz_sifirla(anahtar: str, pencere: str) -> None:
         logger.warning("Hız sayacı sıfırlanamadı: %s", exc)
 
 
-def bildirim_yaz(kadro: dict, yil: int, ay: int, gunler: list[int],
-                 tur: str, notu: str, ip_h: str) -> dict:
-    """
-    Bildirimi kaydeder. Aynı içerik tekrar gönderilirse yeni kayıt açmaz,
-    mevcut referansı döndürür (idempotent).
-    """
-    db = _db()
-    doc_id = bildirim_imzasi(kadro["id"], yil, ay, gunler, tur)
-    ref = db.collection("mazeret_bildirimleri").document(doc_id)
-    from google.api_core.exceptions import Conflict, FailedPrecondition, NotFound
+class BildirimEngeli(Exception):
+    """Etkin kadro veya gönderim kotası nedeniyle işlem yazılmadı."""
+
+    def __init__(self, durum: int, mesaj: str):
+        super().__init__(mesaj)
+        self.durum = durum
+
+
+def bildirimleri_yaz(kadro_doc_id: str, bildirimler: list[dict], ip_h: str,
+                     simdi: datetime) -> list[dict]:
+    """Doğrulanmış satırları, kadro kontrolünü ve iki sayacı tek işlemde birleştir."""
     from firebase_admin import firestore as fs
+    from google.api_core.exceptions import Aborted
 
-    # Aynı belgeyi ilk kez oluşturan istek kazanır. Yarışı kaybeden istek
-    # o belgenin referansını okur. Reddedilen başvuruda sürümü de doğrula.
-    for deneme in range(4):
-        mevcut = ref.get()
-        if mevcut.exists:
-            veri = mevcut.to_dict() or {}
-            if veri.get("durum") in ("bekliyor", "onaylandi"):
-                return {
-                    "referans": str(veri.get("referans") or "—"),
-                    "durum": str(veri.get("durum") or "bekliyor"),
-                    "tekrar": True,
-                }
+    db = _db()
+    kadro_ref = db.collection("kadro").document(kadro_doc_id)
+    koleksiyon = db.collection("mazeret_bildirimleri")
+    belgeler = [
+        koleksiyon.document(bildirim_imzasi(
+            kadro_doc_id, b["yil"], b["ay"], b["gunler"], b["tur"]
+        ))
+        for b in bildirimler
+    ]
+    gun = simdi.strftime("%Y%m%d")
+    saat = simdi.strftime("%Y%m%d%H")
+    sayaclar = [
+        (_hiz_ref(kadro_doc_id, gun, db), gun, BILDIR_TELEFON_LIMIT,
+         "Bugün için bildirim sınırına ulaştınız. Yarın tekrar deneyebilir veya yöneticiye başvurabilirsiniz.")
+    ]
+    if ip_h:
+        sayaclar.append((_hiz_ref("ip:" + ip_h, saat, db), saat, BILDIR_IP_LIMIT,
+                         "Çok fazla bildirim gönderildi. Lütfen 1 saat sonra tekrar deneyin."))
 
-        referans = referans_uret()
-        simdi = datetime.now(timezone.utc)
-        yeni = {
-            "kadroDocId": kadro["id"],
-            "ad": kadro.get("ad") or "",
-            "sicil": kadro.get("sicil") or "",
-            "birim": kadro.get("birim") or "",
-            "yil": yil,
-            "ay": ay,
-            "gunler": gunler,
-            "tur": tur,
-            "not": notu,
-            "durum": "bekliyor",
-            "referans": referans,
-            "olusturma": simdi,
-            "ipHash": ip_h,
-            "expireAt": simdi + timedelta(days=BILDIRIM_TTL_GUN),
-        }
-        try:
-            if mevcut.exists:
-                ref.update(
-                    {**yeni, "islemZamani": fs.DELETE_FIELD, "islemYapan": fs.DELETE_FIELD},
-                    option=db.write_option(last_update_time=mevcut.update_time),
-                )
-            else:
-                ref.create(yeni)
-        except (Conflict, FailedPrecondition, NotFound):
-            if deneme == 3:
-                raise
-            continue
-        return {"referans": referans, "durum": "bekliyor", "tekrar": False}
+    deneme = 0
+
+    @fs.transactional
+    def kaydet(tx):
+        nonlocal deneme
+        # Eşzamanlı iki gönderim kilitlenirse, tekrar aynı anda okuma yapmasınlar.
+        if deneme:
+            time.sleep(secrets.randbelow(150 * deneme) / 1000)
+        deneme += 1
+        # Firestore toplu okumada istek sırasını garanti etmez. Tek sorgu ile
+        # tüm sürümleri al, yanıtı giriş sırasıyla kur. İşlem yeniden denenirse
+        # önceki denemeden değişken bir sonuç ya da yazma listesi kalmaz.
+        refler = [kadro_ref, *belgeler, *(s[0] for s in sayaclar)]
+        okunan = {doc.reference.path: doc for doc in tx.get_all(refler)}
+        kadro = okunan[kadro_ref.path].to_dict()
+        if not kadro or not kadro.get("aktif", True):
+            raise BildirimEngeli(403, "Kaydınız bulunamadı. Yöneticiye başvurun.")
+
+        sonuc = []
+        yazilacak = []
+        for ref, b in zip(belgeler, bildirimler):
+            onceki = okunan[ref.path].to_dict() or {}
+            tekrar = onceki.get("durum") in ("bekliyor", "onaylandi")
+            referans = (onceki.get("referans") or "—") if tekrar else referans_uret()
+            if not tekrar:
+                # Reddedilmiş bildirimin eski karar alanları yeni belgeye taşınmaz.
+                yazilacak.append((ref, {
+                    **b, "kadroDocId": kadro_doc_id,
+                    "ad": kadro.get("ad") or "", "sicil": kadro.get("sicil") or "",
+                    "birim": kadro.get("birim") or "", "durum": "bekliyor",
+                    "referans": referans, "olusturma": simdi, "ipHash": ip_h,
+                    "expireAt": simdi + timedelta(days=BILDIRIM_TTL_GUN),
+                }))
+            sonuc.append({
+                "yil": b["yil"], "ay": b["ay"], "gunler": b["gunler"],
+                "tur": b["tur"], "referans": referans, "tekrar": tekrar,
+                "durum": onceki["durum"] if tekrar else "bekliyor",
+            })
+        if yazilacak:
+            for ref, pencere, limit, mesaj in sayaclar:
+                sayac = _sayac_degeri(okunan[ref.path])
+                if sayac >= limit:
+                    raise BildirimEngeli(429, mesaj)
+                yazilacak.append((ref, _sayac_belgesi(sayac + 1, pencere, simdi)))
+            for ref, veri in yazilacak:
+                tx.set(ref, veri)
+        return sonuc
+
+    try:
+        return kaydet(db.transaction())
+    except ValueError as exc:
+        if not isinstance(exc.__cause__, Aborted):
+            raise
+        raise BildirimEngeli(503, "İşlem yoğunluğu nedeniyle kayıt yapılamadı. Lütfen tekrar deneyin.") from exc
 
 
 def kadro_yaz(kayitlar: list[dict], *, tam_liste: bool = False) -> dict:

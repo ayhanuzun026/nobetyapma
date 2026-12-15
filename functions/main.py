@@ -1452,6 +1452,12 @@ def _istemci_ip(req) -> str:
     return req.remote_addr or ""
 
 
+def _portal_yaniti(payload, status=200):
+    yanit = _json_response(payload, status=status)
+    yanit.headers["Cache-Control"] = "private, no-store"
+    return yanit
+
+
 def _portal_ayarlari_kontrol(req):
     """İstek yöntemini ve portal yapılandırmasını Firestore erişiminden önce doğrular."""
     if req.method != 'POST':
@@ -1485,13 +1491,12 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         return ayar_hatasi
 
     import kadro_portal as kp
-    from datetime import datetime as _dt
 
     data = req.get_json(silent=True)
     if not isinstance(data, dict):
         return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
     ip_h = kp.ip_hash(_istemci_ip(req))
-    saatlik = _dt.now(kp.TR_TZ).strftime("%Y%m%d%H")
+    saatlik = datetime.now(kp.TR_TZ).strftime("%Y%m%d%H")
 
     try:
         telefon = kp.telefon_normalize(data.get("telefon"))
@@ -1521,14 +1526,23 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
                      "Bilgilerinizi kontrol edin veya yöneticiye başvurun."
         }, status=403)
 
-    return _json_response({
+    aylar = kp.ay_penceresi()
+    try:
+        bildirimler = kp.takvim_bildirimleri(kadro["id"], aylar)
+        takvim_eksik = False
+    except Exception as exc:
+        # Takvim kesintisi girişi engellemesin. Belge yollarını günlüğe yazma.
+        logger.warning("Portal takvimi okunamadı (%s)", type(exc).__name__)
+        bildirimler = []
+        takvim_eksik = True
+    return _portal_yaniti({
         "ok": True,
         "token": kp.token_uret(kadro["id"]),
         "ad": kadro["ad"],
         "birim": kadro["birim"],
-        "aylar": [
-            {"yil": y, "ay": a} for y, a in kp.ay_penceresi()
-        ],
+        "aylar": [{"yil": y, "ay": a} for y, a in aylar],
+        "bildirimler": bildirimler,
+        "takvimEksik": takvim_eksik,
         "turlar": list(kp.GECERLI_TURLER),
     }, status=200)
 
@@ -1543,7 +1557,6 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
         return ayar_hatasi
 
     import kadro_portal as kp
-    from datetime import datetime as _dt
 
     data = req.get_json(silent=True)
     if not isinstance(data, dict):
@@ -1557,53 +1570,21 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
                      "tekrar giriş yapın."
         }, status=401)
 
+    toplu = "bildirimler" in data
+    simdi = datetime.now(kp.TR_TZ)
     try:
-        yil, ay = kp.yil_ay_dogrula(data.get("yil"), data.get("ay"))
-        gunler = kp.gunleri_dogrula(data.get("gunler"), yil, ay)
-        tur = kp.tur_dogrula(data.get("tur"))
-        notu = kp.not_dogrula(data.get("not"))
+        satirlar = kp.bildirimleri_dogrula(data["bildirimler"] if toplu else [data], simdi)
     except ValueError as ve:
         return _json_response({"error": str(ve)}, status=400)
 
-    gun_pencere = _dt.now(kp.TR_TZ).strftime("%Y%m%d")
-    saatlik = _dt.now(kp.TR_TZ).strftime("%Y%m%d%H")
+    try:
+        sonuc = kp.bildirimleri_yaz(kadro_doc_id, satirlar, ip_h, simdi)
+    except kp.BildirimEngeli as engel:
+        return _json_response({"error": str(engel)}, status=engel.durum)
 
-    if kp.hiz_sayac(kadro_doc_id, gun_pencere) >= kp.BILDIR_TELEFON_LIMIT:
-        return _json_response({
-            "error": "Bugün için bildirim sınırına ulaştınız. Yarın tekrar "
-                     "deneyebilir veya yöneticiye başvurabilirsiniz."
-        }, status=429)
-    if ip_h and kp.hiz_sayac("ip:" + ip_h, saatlik) >= kp.BILDIR_IP_LIMIT:
-        return _json_response({
-            "error": "Çok fazla bildirim gönderildi. Lütfen 1 saat sonra deneyin."
-        }, status=429)
-
-    kadro = kp.kadro_getir(kadro_doc_id)
-    if not kadro:
-        return _json_response({
-            "error": "Kaydınız bulunamadı. Yöneticiye başvurun."
-        }, status=403)
-
-    if not kp.hiz_artir_esik_altinda(kadro_doc_id, gun_pencere, kp.BILDIR_TELEFON_LIMIT):
-        return _json_response({
-            "error": "Bugün için bildirim sınırına ulaştınız. Yarın tekrar deneyebilir veya yöneticiye başvurabilirsiniz."
-        }, status=429)
-    if ip_h and not kp.hiz_artir_esik_altinda("ip:" + ip_h, saatlik, kp.BILDIR_IP_LIMIT):
-        return _json_response({
-            "error": "Çok fazla bildirim gönderildi. Lütfen daha sonra tekrar deneyin."
-        }, status=429)
-
-    sonuc = kp.bildirim_yaz(kadro, yil, ay, gunler, tur, notu, ip_h)
-
-    return _json_response({
-        "ok": True,
-        "referans": sonuc["referans"],
-        "tekrar": sonuc["tekrar"],
-        "yil": yil,
-        "ay": ay,
-        "gunler": gunler,
-        "tur": tur,
-    }, status=200)
+    if toplu:
+        return _portal_yaniti({"ok": True, "bildirimler": sonuc}, status=200)
+    return _portal_yaniti({"ok": True, **sonuc[0]}, status=200)
 
 
 @https_fn.on_request(min_instances=0, max_instances=3, timeout_sec=120, memory=512, secrets=["KADRO_TUZ"])

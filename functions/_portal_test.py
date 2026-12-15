@@ -150,7 +150,8 @@ def test_tur_ve_not():
     print("tur_dogrula / not_dogrula")
     kontrol("mazeret gecerli", kp.tur_dogrula("mazeret") == "mazeret")
     kontrol("buyuk harf kabul", kp.tur_dogrula("YILLIK") == "yillik")
-    kontrol("bosluklu kabul", kp.tur_dogrula("  rapor ") == "rapor")
+    kontrol("bosluklu kabul", kp.tur_dogrula("  mazeret ") == "mazeret")
+    kontrol("rapor portaldan verilmez", beklenen_hata(kp.tur_dogrula, "  RAPOR "))
     kontrol("bilinmeyen tur reddedilir", beklenen_hata(kp.tur_dogrula, "izin"))
     kontrol("egitim portaldan verilmez", beklenen_hata(kp.tur_dogrula, "egitim"))
 
