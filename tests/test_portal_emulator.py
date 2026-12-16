@@ -277,6 +277,31 @@ class PortalEmulatorTest(unittest.TestCase):
         # Eski mazeret günleri yeni bildirimler için tekrar açık.
         self.assertTrue(self._yaz("test", [dict(yeni, gunler=[3, 5])], "ip", args[3])[0]["otomatik"])
 
+    def test_kapali_ayda_reddi_sil_ve_onceki_izni_kendi_kimligine_geri_koy(self):
+        pid, satirlar, ip, simdi = self._paket()
+        mazeret = satirlar[1]
+        kayitlar = self.db.collection("mazeret_bildirimleri")
+        bildirim = self._yaz(pid, [mazeret], ip, simdi)[0]
+        eski = next(iter(kayitlar.stream()))
+        izin = {"tur": "yillik", "gunler": [6], "referans": "QWE456", "otomatik": True}
+        eski.reference.update({"durum": "reddedildi", "oncekiOnay": izin, "not": "reddedilen not"})
+        kaynak = kp.duzeltme_dogrula(dict(bildirim, durum="reddedildi"), 2026, 12)
+        kapanis = simdi + timedelta(hours=1)
+        sonuc = self._yaz(pid, [mazeret], ip, kapanis, kaynak, sil=True)[0]
+        self.assertTrue(sonuc["silindi"])
+        self.assertEqual(sonuc["korunanOnay"], izin)
+        self.assertFalse(eski.reference.get().exists)
+        ref = kayitlar.document(kp.bildirim_imzasi(pid, 2026, 12, [6], "yillik"))
+        geri = ref.get().to_dict()
+        self.assertNotIn("not", geri)
+        self.assertNotIn("oncekiOnay", geri)
+        self.assertEqual(kp.takvim_bildirimleri(pid), [{**izin, "yil": 2026, "ay": 12, "durum": "onaylandi"}])
+        hareketler = list(self.db.collection("mazeret_hareketleri").stream())
+        self.assertEqual(len(hareketler), 2)
+        hareket = next(doc for doc in hareketler if doc.get("eylem") == "retSil")
+        self.assertEqual(hareket.get("onceki"), kaynak)
+        self.assertEqual(hareket.get("sonraki"), dict(izin, durum="onaylandi"))
+
     def test_nobet_izni_takvim_gecmis_ve_tur_degistirme(self):
         pid, satirlar, ip, simdi = self._paket()
         ilk = self._yaz(pid, [satirlar[1]], ip, simdi)[0]

@@ -498,6 +498,7 @@ function ilkGiris(telefon) {
       return uyari('İlk giriş doğrulanamadı. Tekrar deneyin.');
     }
     hesapAdimi('aktivasyon', '', false);
+    el('kurulum-eposta').hidden = sonuc.postaHazir === false;
     el('inp-hatirla').checked = hatirla;
     kurulum = {token:sonuc.kurulumToken, bitis:Date.now()+300000, zamanlayici:setTimeout(kurulumBitti,300000)};
   });
@@ -512,8 +513,10 @@ function girisYap(event) {
     if (!kurulum || kurulum.bitis <= Date.now()) return kurulumBitti();
     veri.kurulumToken = kurulum.token;
     const adres = el('inp-eposta');
-    if (adres.value && !epostaGecerli(adres)) return;
-    if (adres.value) veri.eposta = adres.value;
+    if (!el('kurulum-eposta').hidden && adres.value) {
+      if (!epostaGecerli(adres)) return;
+      veri.eposta = adres.value;
+    }
   } else {
     veri.telefon = telefonRakamlar(telefon.value);
     if (!/^5\d{9}$/.test(veri.telefon)) return uyari('Geçerli bir cep telefonu numarası girin.', telefon);
@@ -521,7 +524,7 @@ function girisYap(event) {
   if ((islem === 'aktivasyon' || islem === 'giris') && el('inp-hatirla').checked) veri.hatirla = true;
   if (islem === 'unuttum') {
     return gonder('kadro_dogrula', veri, el('btn-giris'), 'İsteniyor…', () => {
-      hesapAdimi('sifirla', 'Kayıtlı ve doğrulanmış bir e-postanız varsa kod gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.');
+      hesapAdimi('sifirla', 'Doğrulanmış bir e-postanız varsa gelen kutunuzu ve spam klasörünü kontrol edin. Kod gelmezse yöneticinizden şifre yenileme kodu alın.');
     });
   }
   if (islem === 'giris') {
@@ -555,23 +558,34 @@ function epostaAlanlariniTemizle() {
 
 function epostaGoster(durum, gonderildi) {
   epostaAlanlariniTemizle();
+  const kapali = oturum.postaHazir === false;
+  el('eposta-ipucu').textContent = kapali ? 'Şifre yenileme kodunu yöneticinizden alın' : 'Şifrenizi unutursanız kod almak için';
+  if (kapali) {
+    epostaPanel.dataset.durum = 'kapali';
+    epostaPanel.open = false;
+    el('eposta-durum').textContent = 'Kapalı';
+    el('eposta-sonuc').textContent = 'E-posta gönderimi kapalı. Şu anda doğrulama kodu gönderilemiyor. Bu durum mazeret ve izin bildirmenizi engellemez.';
+    el('eposta-form').hidden = el('eposta-dogrula').hidden = el('btn-eposta-koda-don').hidden = true;
+    return;
+  }
   epostaPanel.dataset.durum = durum;
   const bekliyor = durum === 'bekliyor';
   const dogrulandi = durum === 'dogrulandi';
-  el('eposta-durum').textContent = dogrulandi ? 'Doğrulandı' : bekliyor ? 'Doğrulama bekliyor' : 'Ekle';
+  const basarisiz = bekliyor && gonderildi === false;
+  el('eposta-durum').textContent = dogrulandi ? 'Doğrulandı' : basarisiz ? 'Kod gönderilemedi' : bekliyor ? 'Doğrulama bekliyor' : 'Ekle';
   el('eposta-sonuc').textContent = dogrulandi ? 'Şifrenizi yenilerken doğruladığınız e-postayı kullanabilirsiniz.'
-    : bekliyor && gonderildi === false ? 'Doğrulama kodu gönderilemedi. Daha sonra yeni kod isteyin. Şifre yenilemek için yöneticinizden de kod alabilirsiniz.'
+    : basarisiz ? 'Doğrulama kodu gönderilemedi. Adresinizi kontrol edip tekrar deneyin. Şifre yenilemek için yöneticinizden de kod alabilirsiniz.'
     : bekliyor ? 'Adresinizi doğrulamak için e-postanızdaki kodu girin. Kod ulaşmadıysa yeni kod isteyin.'
     : 'Şifrenizi unutursanız bu adrese yenileme kodu isteyebilirsiniz. E-posta eklemek isteğe bağlıdır.';
-  el('eposta-form').hidden = dogrulandi || bekliyor;
-  el('eposta-dogrula').hidden = !bekliyor;
+  el('eposta-form').hidden = dogrulandi || (bekliyor && !basarisiz);
+  el('eposta-dogrula').hidden = !bekliyor || basarisiz;
   el('btn-eposta-koda-don').hidden = true;
   if (bekliyor) epostaPanel.open = true;
 }
 
 function epostaIslemi(event) {
   event.preventDefault();
-  if (!oturum || istek) return;
+  if (!oturum || !oturum.postaHazir || istek) return;
   const form = event.currentTarget;
   const yeni = form === el('eposta-form');
   const veri = {islem: yeni ? 'eposta' : 'epostaDogrula', token: oturum.token};
@@ -611,7 +625,7 @@ function oturumuAc(veri) {
   el('bitir-ipucu').hidden = !cihazHatirlandi();
   turler.forEach(r => { r.parentElement.hidden = !izinli.includes(r.value); });
   oturum = {
-    token: veri.token, ad: veri.ad || 'Personel', izinli, varsayilan: izinli[0],
+    token: veri.token, ad: veri.ad || 'Personel', izinli, varsayilan: izinli[0], postaHazir:veri.postaHazir !== false,
     liste: [], duzenlenen: null, duzeltme: null, onizleme: [], gonderilen: [], donemler: new Map(),
     sunucuZamani: Number.isSafeInteger(veri.sunucuZamani) ? veri.sunucuZamani : null,
     baslamaAni: performance.now()
@@ -732,20 +746,33 @@ function aktifAyda(k) {
 }
 
 function silinebilir(k) {
-  return k.tur === 'mazeret' && !gecerliIzinTuru(k);
+  return k.tur === 'mazeret' && (k.durum === 'reddedildi' || (acikMi(k) && !gecerliIzinTuru(k)));
+}
+
+function korunanOnayGecerli(sonuc, beklenen) {
+  if (!beklenen) return !Object.hasOwn(sonuc, 'korunanOnay');
+  const onay = sonuc.korunanOnay;
+  return gecerliKayit(onay, sonuc) && onay.tur === beklenen.tur &&
+    onay.gunler.join() === beklenen.gunler.join() && onay.referans === beklenen.referans &&
+    (onay.otomatik === true) === (beklenen.otomatik === true) &&
+    (onay.otomatik === undefined || typeof onay.otomatik === 'boolean');
 }
 
 async function mazeretSil(k, buton) {
   if (!oturum || istek || oturum.duzenlenen || el('panel').dataset.adim !== 'gun' ||
       !oturum.gonderilen.includes(k) || !aktifAyda(k) || !gecerliBildirim(k) ||
-      !oturum.izinli.includes(k.tur) || !silinebilir(k)) return;
-  if (!acikMi(k)) return donemleriYenile();
+      !oturum.izinli.includes(k.tur)) return;
+  if (!silinebilir(k)) return donemleriYenile();
   const {yil, ay, tur, gunler, referans, durum} = k;
-  const onceki = k.oncekiOnay ? ' Önceki onayınız da kaldırılacak (' +
-    gunOzeti(k.oncekiOnay.gunler) + ' ' + ayAdi(k) + ').' : '';
-  if (!confirm(bildirimMetni(k) + ' · Referans ' + referans + '\nBu kayıttaki tüm günler silinecek.' +
-      onceki + ' Silmek istiyor musunuz?')) return;
-  if (!acikMi(k)) return donemleriYenile();
+  const ret = durum === 'reddedildi';
+  const korunan = ret && k.oncekiOnay;
+  let aciklama = ret ? 'Yalnızca reddedilen mazeret kaydı silinecek.' : 'Bu kayıttaki tüm günler silinecek.';
+  if (korunan) aciklama += '\nÖnceki onayınız korunacak. ' +
+    bildirimMetni({yil, ay, ...korunan}) + ' · Referans ' + korunan.referans;
+  else if (k.oncekiOnay) aciklama += ' Önceki onayınız da kaldırılacak (' +
+    gunOzeti(k.oncekiOnay.gunler) + ' ' + ayAdi(k) + ').';
+  if (!confirm(bildirimMetni(k) + ' · Referans ' + referans + '\n' + aciklama + '\nSilmek istiyor musunuz?')) return;
+  if (!silinebilir(k)) return donemleriYenile();
   const veri = {token: oturum.token, yil, ay, tur, gunler, sil: true,
     duzeltme: {tur, gunler, referans, durum}};
   const sonucMetni = el('silme-sonucu');
@@ -754,12 +781,17 @@ async function mazeretSil(k, buton) {
   try {
     await gonder('mazeret_bildir', veri, buton, 'Siliniyor…', sonuc => {
       if (sonuc.silindi !== true || !gecerliAy(sonuc) || !gecerliKayit(sonuc, sonuc) ||
-          sonuc.referans !== referans || !ayniBildirim(sonuc, k)) {
+          sonuc.referans !== referans || !ayniBildirim(sonuc, k) || !korunanOnayGecerli(sonuc, korunan)) {
         return uyari('Silme doğrulanamadı. Kaydınızı kontrol etmek için tekrar giriş yapın.');
       }
       oturum.gonderilen = oturum.gonderilen.filter(kayit => kayit !== k);
+      if (korunan) oturum.gonderilen.push({
+        yil, ay, durum: 'onaylandi', tur: korunan.tur, gunler: korunan.gunler,
+        referans: korunan.referans, otomatik: korunan.otomatik
+      });
       donemleriYenile();
-      sonucMetni.textContent = bildirimMetni(k) + ' silindi.';
+      sonucMetni.textContent = (ret ? 'Reddedilen kayıt · ' : '') + bildirimMetni(k) + ' silindi.' +
+        (korunan ? ' Önceki onayınız korundu.' : '');
       sonucMetni.hidden = false;
       sonucMetni.scrollIntoView({block: 'nearest'});
     });
@@ -785,22 +817,25 @@ function gonderilenleriCiz() {
     const kod = document.createElement('small');
     kod.textContent = `Referans ${k.referans}`;
     satir.append(bildirimMetni(k), durum, kod);
-    if (acikMi(k) && !oturum.duzenlenen && oturum.izinli.includes(k.tur) &&
-        oturum.izinli.includes(gecerliIzinTuru(k) || k.tur)) {
+    const duzeltilebilir = acikMi(k) && oturum.izinli.includes(gecerliIzinTuru(k) || k.tur);
+    if (!oturum.duzenlenen && oturum.izinli.includes(k.tur) && (duzeltilebilir || silinebilir(k))) {
       const islemler = document.createElement('div');
       islemler.className = 'kayit-islemleri';
-      const duzelt = document.createElement('button');
-      duzelt.textContent = 'Düzelt';
-      duzelt.setAttribute('aria-label', `Düzelt, ${bildirimMetni(k)}`);
-      duzelt.onclick = () => duzenle(k, true);
-      islemler.append(duzelt);
+      if (duzeltilebilir) {
+        const duzelt = document.createElement('button');
+        duzelt.textContent = 'Düzelt';
+        duzelt.setAttribute('aria-label', `Düzelt, ${bildirimMetni(k)}`);
+        duzelt.onclick = () => duzenle(k, true);
+        islemler.append(duzelt);
+      }
       if (silinebilir(k)) {
+        const ret = k.durum === 'reddedildi';
         const sil = document.createElement('button');
-        sil.className = 'mazeret-sil';
+        sil.className = ret ? 'ret-sil' : 'mazeret-sil';
         const etiket = document.createElement('span');
-        etiket.textContent = 'Sil';
+        etiket.textContent = ret ? 'Ret kaydını sil' : 'Sil';
         sil.append(etiket);
-        sil.setAttribute('aria-label', 'Sil, ' + bildirimMetni(k));
+        sil.setAttribute('aria-label', etiket.textContent + ', ' + bildirimMetni(k));
         sil.onclick = () => mazeretSil(k, sil);
         islemler.append(sil);
       }

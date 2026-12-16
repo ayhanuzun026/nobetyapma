@@ -270,6 +270,29 @@ portalTest('İlk girişte telefon ve T.C. son altı yeterlidir, şifre zorunlu v
   assert.equal(await p.textContent('#eposta-durum'), 'Ekle');
 });
 
+portalTest('Gönderici kapalıyken ilk kurulum adres istemez, bekleyen kod yerine yöneticiye yönlendirir', async t => {
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[],[
+    {json:{...ilkYanit.json,postaHazir:false}},
+    {json:{...oturum,postaHazir:false,epostaDurumu:'bekliyor'}}
+  ]);
+  await ilkGiris(p);
+  assert.ok(await p.isHidden('#inp-eposta'));
+  await p.evaluate(()=>{ document.getElementById('inp-eposta').value='deniz@example.org'; });
+  await yeniSifreGir(p);
+  await p.click('#btn-giris');
+  await p.waitForSelector('#kart-gun');
+  assert.ok(!Object.hasOwn(istekler[1][1],'eposta'));
+  assert.ok(await p.isEnabled('[data-gun="12"]'));
+  assert.equal(await p.textContent('#eposta-durum'),'Kapalı');
+  assert.match(await p.textContent('#eposta-ipucu'),/yöneticinizden/);
+  await p.click('#eposta-panel summary');
+  assert.match(await p.textContent('#eposta-sonuc'),/doğrulama kodu gönderilemiyor/);
+  assert.equal(await p.locator('#eposta-panel input:visible, #eposta-panel button:visible').count(),0);
+  await gorunum(p,'eposta-kapali',320);
+  await p.evaluate(()=>document.getElementById('eposta-form').requestSubmit());
+  assert.equal(istekler.length,2);
+});
+
 portalTest('İlk giriş doğrulaması beş dakika sonra sona erer ve yarım kalan kurulum temizlenir', async t => {
   const {p,istekler} = await sayfa(t,'/mazeret.html',[],[ilkYanit]);
   await p.clock.install();
@@ -305,12 +328,15 @@ portalTest('İlk girişte e-posta doğrulaması başarısız olsa da takvim aç�
   await p.waitForSelector('#kart-gun');
   assert.equal(istekler[1][1].eposta,eposta);
   assert.match(await p.textContent('#eposta-sonuc'), /gönderilemedi/);
-  await p.click('#btn-eposta-tekrar');
+  assert.ok(await p.isHidden('#eposta-kod'));
   await p.fill('#hesap-eposta', eposta);
   await p.fill('#hesap-sifre', sifre);
   await p.click('#eposta-form button');
   await p.waitForSelector('#eposta-kod');
   assert.deepEqual(istekler[2][1],{islem:'eposta',token:oturum.token,sifre,eposta});
+  await p.click('#btn-eposta-tekrar');
+  assert.ok(await p.isVisible('#hesap-eposta'));
+  await p.click('#btn-eposta-koda-don');
   assert.equal(await p.inputValue('#hesap-sifre'),'');
   await p.fill('#eposta-kod','12345678');
   await p.click('#eposta-dogrula [type=submit]');
@@ -1171,6 +1197,87 @@ portalTest('Eksik, yetki dışı ve süresi bitmiş kayıtlar için silme sunulm
   assert.equal(istekler.length, 3);
 });
 
+portalTest('Kapalı defterde sadece reddedilen mazeret, sahibi onaylayınca silinir', async t => {
+  const ay = {yil:2027,ay:12};
+  const ret = {tur:'mazeret', gunler:[12], referans:'RET012', durum:'reddedildi'};
+  const kimlik = {...oturum, aylar:[], bildirimler:[
+    {...ay,...ret},
+    {...ay,...ret,tur:'yillik',gunler:[13],referans:'YIL013'},
+    {...ay,...ret,tur:'nobetizni',gunler:[14],referans:'NOB014'},
+    {...ay,...ret,durum:'onaylandi',gunler:[15],referans:'KAY015'},
+    {...ay,...ret,durum:'bekliyor',gunler:[16],referans:'KAY016'}
+  ]};
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[
+    {json:{ok:true,silindi:true,...ay,tur:'mazeret',gunler:[12],referans:ret.referans}}
+  ],kimlik);
+  await giris(p);
+  await gorunum(p,'kapali-ret-sil',320);
+  assert.equal(await p.locator('#takvim-satirlari button').count(),1);
+  assert.equal(await p.locator('.mazeret-sil').count(),0);
+  let soru;
+  p.once('dialog', d => { soru=d.message(); return d.dismiss(); });
+  await p.click('.ret-sil');
+  assert.match(soru,/12 Aralık 2027.*RET012\s+.*reddedilen mazeret/);
+  assert.equal(istekler.length,1);
+  assert.equal(await p.getAttribute('[data-gun="12"]','data-durum'),'reddedildi');
+  p.once('dialog',d=>d.accept());
+  await p.click('.ret-sil');
+  await p.waitForSelector('#silme-sonucu');
+  assert.deepEqual(istekler[1],['/mazeret_bildir',{token:oturum.token,...ay,tur:ret.tur,gunler:ret.gunler,sil:true,duzeltme:ret}]);
+  assert.equal(await p.getAttribute('[data-gun="12"]','data-durum'),'');
+  assert.equal(await p.locator('#takvim-satirlari button').count(),0);
+  assert.equal(await p.locator('#takvim-satirlari>div').count(),4);
+  assert.equal(await p.locator('.gun:enabled').count(),0);
+});
+
+for (const [tur,durum] of [['mazeret','acik'],['yillik','kapali'],['nobetizni','acik']]) {
+  portalTest('Ret kaydı silindiğinde önceki onay korunur · ' + tur, async t => {
+    const ay = {yil:2027,ay:12};
+    const oncekiOnay = {tur,gunler:[3,4],referans:'ESKI34',...(tur==='yillik'?{}:{otomatik:true})};
+    const ret = {...ay,tur:'mazeret',gunler:[4,6],referans:'RET046',durum:'reddedildi'};
+    const {p} = await sayfa(t,'/mazeret.html',[
+      {json:{ok:true,silindi:true,...ret,korunanOnay:{otomatik:false,...oncekiOnay}}}
+    ],{...oturum,aylar:durum==='acik'?oturum.aylar:[],bildirimler:[{...ret,oncekiOnay}]});
+    await giris(p);
+    await gorunum(p, 'ret-koruma-'+tur, 320);
+    assert.equal(await p.locator('.mazeret-sil').count(),0);
+    let soru;
+    p.once('dialog',d=>{ soru=d.message(); return d.accept(); });
+    await p.click('.ret-sil');
+    await p.waitForSelector('#silme-sonucu');
+    assert.match(soru,/Önceki onayınız korunacak.*3–4 Aralık 2027.*ESKI34/);
+    assert.match(await p.textContent('#silme-sonucu'),/korundu/);
+    assert.doesNotMatch(await p.textContent('#takvim-satirlari'), /RET046/);
+    assert.match(await p.textContent('#takvim-satirlari'), /ESKI34/);
+    assert.deepEqual(await p.evaluate(()=>JSON.parse(JSON.stringify(oturum.gonderilen))),[
+      {...ay,...oncekiOnay,durum:'onaylandi'}
+    ]);
+    assert.equal(await p.locator('.ret-sil').count(),0);
+    assert.equal(await p.locator('.mazeret-sil').count(), tur==='mazeret'?1:0);
+    assert.equal(await p.getAttribute('[data-gun="6"]','data-durum'),'');
+    assert.equal(await p.getAttribute('[data-gun="4"]','data-tur'),tur);
+    assert.equal(await p.getAttribute('[data-gun="3"]','data-durum'),'onaylandi');
+  });
+}
+
+portalTest('Ret silme yanıtında asıl onay eksik veya farklıysa takvim değişmez', async t => {
+  const oncekiOnay = {tur:'yillik',gunler:[18],referans:'YIL018',otomatik:true};
+  const ret = {yil:2027,ay:12,tur:'mazeret',gunler:[19],referans:'RET019',durum:'reddedildi'};
+  const yanitlar = [{},{tur:'nobetizni'},{gunler:[17]},{referans:'YIL017'},{otomatik:false}]
+    .map((degisiklik,i)=>({json:{ok:true,...ret,silindi:true,...(i?{korunanOnay:{...oncekiOnay,...degisiklik}}:{})}}));
+  const {p} = await sayfa(t,'/mazeret.html',yanitlar,{...oturum,bildirimler:[{...ret,oncekiOnay}]});
+  await giris(p);
+  for (let kalan=yanitlar.length; kalan>0; kalan--) {
+    p.once('dialog',d=>d.accept());
+    await p.click('.ret-sil');
+    await p.waitForSelector('#kart-gun:not([inert])');
+    assert.match(await p.textContent('#uyari'),/Silme doğrulanamadı/);
+    assert.ok(await p.isHidden('#silme-sonucu'));
+    assert.equal(await p.getAttribute('[data-gun="19"]','data-durum'),'reddedildi');
+    assert.equal(await p.getAttribute('[data-gun="18"]','data-durum'),'onaylandi');
+  }
+});
+
 portalTest('Silme için kişi onayı gerekir, yalnız seçilen mazeret kalkar ve listeyle taslaklar korunur', async t => {
   const ay = {yil: 2027, ay: 12};
   const duzeltme = {tur: 'mazeret', gunler: [4,5], referans: 'KAY045', durum: 'onaylandi'};
@@ -1427,6 +1534,69 @@ portalTest('Yönetici kapalı defterde kayıtları görür, düzeltir ve onay ve
   assert.ok(islemler[1][1].sil);
   assert.deepEqual(await p.evaluate(() => personelListesi[0].mazeretler), []);
   assert.equal(await p.locator('#portal-aktif button').count(), 0);
+});
+
+portalTest('Yönetici kapalı defterde reddedilen mazereti bulur ve önceki izni koruyarak siler', async t => {
+  const {p} = await sayfa(t, '/index.html');
+  await p.clock.setFixedTime(new Date('2027-12-01T10:00:00Z'));
+  await p.evaluate(() => {
+    const yil = 2027, ay = 12, uid = 'ornek-yonetici';
+    const baslangic = {toMillis:()=>Date.parse('2027-11-15T12:00:00Z')};
+    const bitis = {toMillis:()=>baslangic.toMillis()+3600000};
+    auth = {currentUser:{uid,isAnonymous:false}};
+    db = {collection:()=>({doc:()=>({get:async()=>({exists:true,data:()=>({yil,ay,baslangic,bitis})})})})};
+    getYilAy = () => ({yil,ay});
+    veriYuklendi = true;
+    aktifDonem = {yil,ay};
+    const kisi = {ad:'Ada Örnek',sicil:'007'};
+    personelListesi = [{...kisi,id:1,mazeretler:[7],yillikIzinler:[5,6]}];
+    const oncekiOnay = {tur:'yillik',gunler:[5,6],referans:'IZIN56'};
+    const ret = {...kisi,yil,ay,tur:'mazeret',gunler:[7],durum:'reddedildi',
+      referans:'RET007',id:'a'.repeat(32),oncekiOnay};
+    portalIzleme = {yil,ay,uid,kayitlar:[ret,{...kisi,yil,ay,tur:'yillik',gunler:[8],
+      durum:'reddedildi',referans:'YIL008',id:'b'.repeat(32)}],hareketler:[],kapandi:true,gecmis:[]};
+    portalIzleri = [{pid:1,tur:'yillik',ref:oncekiOnay.referans,gunler:[5,6]}];
+    _donemBulutRevizyonlari.set(getStorageKey(uid,yil,ay),1);
+    kaydet = () => {};
+    window.islemler = [];
+    authFetch = async (url, opts) => {
+      window.islemler.push([url,JSON.parse(opts.body)]);
+      const onay = {...kisi,yil,ay,...oncekiOnay,durum:'onaylandi',id:'c'.repeat(32)};
+      portalIzleme.kayitlar[0] = onay;
+      portalIzleme.hareketler.push({...kisi,yil,ay,kaynak:'yonetici',eylem:'retSil',
+        onceki:ret,sonraki:onay,zaman:bitis});
+      return {ok:true,json:async()=>({ok:true,silindi:true,yil,ay,tur:ret.tur,gunler:ret.gunler,
+        referans:ret.referans,korunanOnay:{...oncekiOnay,otomatik:false}})};
+    };
+    portalModalCiz(yil,ay);
+  });
+  assert.equal(await p.textContent('#portal-durum'),'Kapalı');
+  await p.click('#portal-ret-baslik');
+  assert.equal(await p.locator('[data-ret-sil]').count(),1);
+  assert.match(await p.textContent('#portal-aktif'),/IZIN56/);
+  assert.match(await p.textContent('#portal-ret-liste'),/RET007/);
+  await p.fill('#portal-arsiv-ara','YIL008');
+  assert.equal(await p.locator('[data-ret-sil]').count(),0);
+  await p.fill('#portal-arsiv-ara','ada ornek');
+  await gorunum(p,'yonetici-ret',320,'#portal-modal');
+  let soru;
+  p.once('dialog',d=>{ soru=d.message(); return d.dismiss(); });
+  await p.click('[data-ret-sil]');
+  assert.match(soru,/RET007.*korunacak/);
+  assert.equal(await p.evaluate(()=>islemler.length),0);
+  p.once('dialog',d=>d.accept());
+  await p.click('[data-ret-sil]');
+  const istekler = await p.evaluate(()=>window.islemler);
+  assert.equal(istekler.length,1);
+  assert.match(istekler[0][0],/mazeret_bildir$/);
+  assert.deepEqual(istekler[0][1],{yil:2027,ay:12,gunler:[7],tur:'mazeret',yoneticiId:'a'.repeat(32),
+    sil:true,duzeltme:{tur:'mazeret',gunler:[7],referans:'RET007',durum:'reddedildi'}});
+  assert.equal(await p.locator('[data-ret-sil]').count(),0);
+  assert.match(await p.textContent('#portal-arsiv-mesaj'),/Ret kaydı silindi/);
+  assert.match(await p.textContent('#portal-gecmis-liste'),/Ret kaydı silindi/);
+  assert.match(await p.textContent('#portal-aktif'),/IZIN56/);
+  assert.deepEqual(await p.evaluate(()=>personelListesi[0].yillikIzinler),[5,6]);
+  assert.deepEqual(await p.evaluate(()=>personelListesi[0].mazeretler),[7]);
 });
 
 portalTest('Mazeret defteri doğrulanamayan tarihlerde yazmayı kapatır ve yenilemeyle planlanan takvimi gösterir', async t => {

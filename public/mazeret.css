@@ -207,7 +207,7 @@ span[data-durum] {font-size:.77rem; font-weight:600; padding:3px 8px; border-rad
 #takvim-satirlari small {align-self:center; font-size:.8rem}
 #takvim-satirlari .kayit-islemleri {display:flex; gap:6px; justify-self:end}
 #takvim-satirlari button {min-width:44px; min-height:44px; padding:0 10px; background:var(--hafif); border-radius:9px}
-#takvim-satirlari .mazeret-sil {background:var(--uyari); color:var(--hata)}
+#takvim-satirlari .mazeret-sil,#takvim-satirlari .ret-sil {background:var(--uyari); color:var(--hata)}
 #silme-sonucu {background:var(--nane); color:var(--yesil); padding:10px 12px; font-size:.9rem; border-radius:10px}
 #defter-yonlendirme {font-weight:600; margin-top:5px}
 #takvim-satirlari .onceki-onay {grid-column:1/-1; color:var(--yesil); font-weight:600}

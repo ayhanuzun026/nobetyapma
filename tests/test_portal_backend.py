@@ -203,7 +203,8 @@ class PortalTest(unittest.TestCase):
 
     def _ilk_giris(self):
         yanit = self._hesap("ilkGiris", tcSon6=self.tc6)
-        self.assertEqual(set(yanit), {"ok", "kurulumToken"})
+        self.assertEqual(set(yanit), {"ok", "kurulumToken", "postaHazir"})
+        self.assertEqual(yanit["postaHazir"], self.hazir.return_value)
         self.assertTrue(yanit["ok"])
         self.assertIsNone(kp.token_dogrula(yanit["kurulumToken"]))
         return yanit["kurulumToken"]
@@ -510,6 +511,23 @@ class PortalTest(unittest.TestCase):
             self._hesap("giris", 429, sifre=self.sifre)
             self._hesap("giris", 429, sifre=self.sifre, telefon="5550000001")
 
+    def test_posta_kapaliyken_kurulum_devam_eder_kod_uretilmez(self):
+        self._hesap_hazirla()
+        self.hazir.return_value = False
+        sonuc = self._kur(self.eposta)
+        self.assertFalse(sonuc["postaHazir"])
+        self.assertEqual(sonuc["epostaDurumu"], "yok")
+        self.assertNotIn("epostaGonderildi", sonuc)
+        self._hesap("eposta", 503, token=sonuc["token"], sifre=self.sifre, eposta=self.eposta)
+        self._hesap("unuttum", 503)
+        self.mail.assert_not_called()
+        self.assertNotIn("bekleyenEposta", self.belgeler[self.hesap_yolu])
+        self.assertNotIn("dogrulamaKod", self.belgeler[self.hesap_yolu])
+        self.hazir.return_value = True
+        self.assertTrue(self._hesap("giris", sifre=self.sifre)["postaHazir"])
+        self.assertTrue(self._hesap("eposta", token=sonuc["token"], sifre=self.sifre,
+                                   eposta=self.eposta)["epostaGonderildi"])
+
     def test_hiz_siniri_bilinmeyen_hesap_ve_posta_hatasi(self):
         self._hesap_hazirla()
         self.mail.side_effect = TimeoutError("gizli posta hatası")
@@ -814,6 +832,113 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(hareketler[2]["onceki"]["tur"], "yillik")
         self.assertNotIn("özel not", str(hareketler))
 
+    def _reddedilen_mazeret(self, gun=3):
+        belge = {"yil": 2026, "ay": 12, "gunler": [gun], "tur": "mazeret", "durum": "reddedildi",
+                 "referans": "RED123", "kadroDocId": "b" * 64, "ad": "P1", "sicil": "T01", "birim": "Test",
+                 "not": "reddedilen özel not", "islemYapan": "yönetici", "olusturma": self.simdi,
+                 "expireAt": self.simdi + timedelta(days=30)}
+        path = "mazeret_bildirimleri/" + kp.bildirim_imzasi("b" * 64, 2026, 12, [gun], "mazeret")
+        sil = {"yil": 2026, "ay": 12, "gunler": [gun], "tur": "mazeret", "sil": True,
+               "duzeltme": kp.duzeltme_dogrula(belge, 2026, 12)}
+        return path, belge, sil
+
+    def test_ret_sil_acik_ve_kapali_ayda_sahip_ve_yonetici(self):
+        belgeler, tx = self._islem()
+        for kapali in (False, True):
+            if kapali:
+                del belgeler["mazeret_donemleri/2026-12"]
+            for yonetici in (False, True):
+                path, belge, sil = self._reddedilen_mazeret()
+                belgeler[path] = belge
+                if yonetici:
+                    sil["yoneticiId"] = path.split("/")[1]
+                with patch.object(main, "_admin_mi", return_value=yonetici):
+                    yanit = self._gonder(sil)
+                    self._gonder(sil, 409)
+                self.assertNotIn(path, belgeler)
+                self.assertEqual(yanit, {"ok": True, "silindi": True, "yil": 2026, "ay": 12,
+                                         "gunler": [3], "tur": "mazeret", "referans": "RED123"})
+                hareket = tx.create.call_args.args[1]
+                self.assertEqual(hareket["eylem"], "retSil")
+                self.assertEqual(hareket["kaynak"], "yonetici" if yonetici else "personel")
+                self.assertEqual(hareket["onceki"], sil["duzeltme"])
+                self.assertIsNone(hareket["sonraki"])
+                self.assertNotIn("not", hareket["onceki"])
+
+    def test_ret_sil_onceki_onayi_ayni_veya_farkli_belgeye_geri_koyar(self):
+        belgeler, tx = self._islem()
+        del belgeler["mazeret_donemleri/2026-12"]
+        for tur, gunler, ek in [("mazeret", [3], {"otomatik": True}), ("mazeret", [4], {}),
+                               ("yillik", [7, 8], {"otomatik": False}), ("nobetizni", [10], {"otomatik": True})]:
+            with self.subTest(tur=tur, gunler=gunler):
+                path, belge, sil = self._reddedilen_mazeret()
+                onay = {"tur": tur, "gunler": gunler, "referans": "ABC234", **ek}
+                belge["oncekiOnay"] = dict(onay, notu="içerik")
+                belgeler[path] = belge
+                hedef = "mazeret_bildirimleri/" + kp.bildirim_imzasi("b" * 64, 2026, 12, gunler, tur)
+                if tur == "nobetizni":
+                    sil["yoneticiId"] = path.split("/")[1]
+                with patch.object(main, "_admin_mi", return_value=True):
+                    yanit = self._gonder(sil)
+                self.assertEqual(yanit["korunanOnay"], onay)
+                self.assertNotIn("not", str(yanit))
+                if path != hedef:
+                    self.assertNotIn(path, belgeler)
+                geri = belgeler.pop(hedef)
+                self.assertEqual(geri["durum"], "onaylandi")
+                self.assertEqual(geri["kadroDocId"], "b" * 64)
+                self.assertEqual(geri["sicil"], "T01")
+                self.assertEqual(geri["expireAt"], belge["expireAt"])
+                for k, v in onay.items():
+                    self.assertEqual(geri[k], v)
+                for alan in ("not", "oncekiOnay", "islemYapan", "duzeltmeImzasi"):
+                    self.assertNotIn(alan, geri)
+                hareket = tx.create.call_args.args[1]
+                self.assertEqual(hareket["eylem"], "retSil")
+                self.assertEqual(hareket["onceki"], sil["duzeltme"])
+                self.assertEqual(hareket["sonraki"], dict(onay, durum="onaylandi"))
+                self.assertNotIn("oncekiTalep", hareket)
+
+    def test_ret_sil_bozuk_onceki_onay_ve_dolu_hedefte_islem_yapmaz(self):
+        belgeler, tx = self._islem()
+        path, belge, sil = self._reddedilen_mazeret()
+        belgeler[path] = belge
+        onay = {"tur": "yillik", "gunler": [4], "referans": "ABC234"}
+        for eksik in (None, {}, dict(onay, tur="rapor"), dict(onay, gunler=[32]), dict(onay, gunler=[4, 4]),
+                      dict(onay, otomatik="evet"), dict(onay, ay=11), dict(onay, kadroDocId="c" * 64)):
+            belge["oncekiOnay"] = eksik
+            self._gonder(sil, 409)
+        belge["oncekiOnay"] = onay
+        hedef = "mazeret_bildirimleri/" + kp.bildirim_imzasi("b" * 64, 2026, 12, [4], "yillik")
+        belgeler[hedef] = dict(belge, tur="yillik", gunler=[4], oncekiOnay=None)
+        self._gonder(sil, 409)
+        del belgeler[hedef]
+        belgeler["mazeret_bildirimleri/diger"] = dict(belge, durum="onaylandi", gunler=[4, 6])
+        self._gonder(sil, 409)
+        tx.delete.assert_not_called()
+        tx.create.assert_not_called()
+        tx.set.assert_not_called()
+
+    def test_ret_sil_oturum_sahiplik_durum_ve_referans_dogrulamasi(self):
+        belgeler, tx = self._islem()
+        del belgeler["mazeret_donemleri/2026-12"]
+        path, belge, sil = self._reddedilen_mazeret()
+        belgeler[path] = belge
+        self._gonder(dict(sil, token=kp.token_uret("b" * 64, "0" * 32)), 401)
+        self._gonder(dict(sil, yoneticiId=path.split("/")[1]), 401)
+        self._gonder(dict(sil, duzeltme=dict(sil["duzeltme"], referans="ABC777")), 409)
+        self._gonder(dict(sil, gunler=[4]), 400)
+        self._gonder(dict(sil, sil=False), 409)
+        for fark in ({"kadroDocId": "c" * 64}, {"gunler": [1]}, {"durum": "onaylandi"}, {"durum": "bekliyor"}):
+            with patch.dict(belge, fark):
+                self._gonder(sil, 409)
+        for tur in ("yillik", "nobetizni"):
+            diger = dict(sil, tur=tur, duzeltme=dict(sil["duzeltme"], tur=tur))
+            self._gonder(diger, 400)
+        tx.create.assert_not_called()
+        tx.delete.assert_not_called()
+        tx.set.assert_not_called()
+
     def test_eski_izin_onayini_iceren_talebin_turu_degistirilemez_ve_silinemez(self):
         belgeler, tx = self._islem()
         veri = {"yil": 2026, "ay": 12, "gunler": [3], "tur": "mazeret"}
@@ -833,7 +958,8 @@ class PortalTest(unittest.TestCase):
             for onceki, hedef in (("nobetizni", "yillik"), ("yillik", "nobetizni")):
                 belgeler[path]["oncekiOnay"]["tur"] = onceki
                 self._gonder(dict(veri, tur=hedef, duzeltme=kaynak), 409)
-                self._gonder(dict(veri, duzeltme=kaynak, sil=True), 409)
+                if durum == "bekliyor":
+                    self._gonder(dict(veri, duzeltme=kaynak, sil=True), 409)
             for gunler in ([2], [3], [4]):
                 hata = self._gonder(dict(veri, gunler=gunler, duzeltme=kaynak), 409)
                 self.assertIn("yıllık izin", hata["error"])

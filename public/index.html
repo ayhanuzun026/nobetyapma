@@ -5449,7 +5449,7 @@
             if (!Array.isArray(veri.hesaplar)) throw new Error('Eksik yanıt');
             hesaplar = veri.hesaplar.sort((a,b) => a.ad.localeCompare(b.ad,'tr'));
             alan('posta').textContent = veri.postaHazir ? '' :
-              'E-posta gönderimi yapılandırılmamış. Hesap kurtarmak için yönetici kodu kullanabilirsiniz.';
+              'E-posta gönderimi yapılandırılmamış. Doğrulama ve şifre yenileme e-postaları gönderilemiyor. Yönetici kodu için “Şifreyi sıfırla”yı seçin.';
             ciz();
           }
         } catch {
@@ -6013,7 +6013,8 @@
           <span class="portal-etiket ${PORTAL_TURLERI[k.tur].sinif}">${portalTurEtiketi(k.tur)}</span>
           <small>${escapeHtml(k.referans)} · ${k.otomatik ? 'Otomatik kabul' : 'Onaylandı'}</small>
           ${duzenlenir && b.not ? `<small class="portal-not">${escapeHtml(b.not)}</small>` : ''}
-          ${b.durum !== 'onaylandi' ? '<small>Önceki onay geçerli. Değişiklik talebini inceleyin.</small>' : ''}</div>
+          ${b.durum === 'reddedildi' ? '<small>Değişiklik reddedildi. Önceki onay geçerli.</small>'
+            : b.durum === 'bekliyor' ? '<small>Önceki onay geçerli. Değişiklik talebini inceleyin.</small>' : ''}</div>
           ${duzenlenir ? `<div class="portal-eylem">
             <button type="button" class="btn btn-secondary" data-duzenle="${i}">Düzenle</button>
             <button type="button" class="btn portal-reddet" data-sil="${i}">${izin ? 'İptal et' : 'Sil'}</button>
@@ -6032,17 +6033,45 @@
           alan('duzelt-gunler').select();
         };
       });
+      const retler = (takip.kayitlar || []).filter(b => b.durum === 'reddedildi' && b.tur === 'mazeret')
+        .sort((a,b) => String(a.ad || '').localeCompare(String(b.ad || ''),'tr'));
+      alan('ret-baslik').textContent = `Reddedilen mazeretler (${retler.length})`;
+      const gorunenRetler = retler.filter(eslesir);
+      alan('ret-liste').innerHTML = gorunenRetler.map((b,i) => {
+        const gunler = portalGunleri(b);
+        const silinebilir = !CANLI_TEST_MODU && !takip.hata && gunler.length && b.id && b.referans;
+        return `<div class="portal-satir">
+          <div><strong>${escapeHtml(b.ad)} · ${gunler.join(', ')} ${AY_ISIMLERI[b.ay]}</strong>
+          <small>${escapeHtml(b.referans)} · Reddedildi</small>
+          ${b.oncekiOnay ? '<small>Önceki onaylı günler korunur.</small>' : ''}</div>
+          ${silinebilir ? `<button type="button" class="btn portal-reddet" data-ret-sil="${i}">Ret kaydını sil</button>` : ''}
+        </div>`;
+      }).join('') || '<p>Gösterilecek reddedilmiş mazeret yok.</p>';
+      alan('ret-liste').querySelectorAll('[data-ret-sil]').forEach(btn => {
+        btn.onclick = () => portalYoneticiDegistir(gorunenRetler[btn.dataset.retSil], true);
+      });
       const islemler = (takip.hareketler || []).filter(eslesir).sort((a,b) => b.zaman.toMillis() - a.zaman.toMillis());
       const ozet = k => k ? `${portalTurEtiketi(k.tur)} · ${escapeHtml(k.gunler.join(', '))} · ${escapeHtml(k.referans)}` : '';
       alan('gecmis-liste').innerHTML = islemler.map(h => {
         const zaman = new Date(h.zaman.toMillis()).toLocaleString('tr-TR', {
           timeZone:'Europe/Istanbul', dateStyle:'short', timeStyle:'short'
         });
-        const tur = {ekle:'Eklendi', duzelt:'Düzeltildi', sil:'Silindi'}[h.eylem];
+        const tur = {ekle:'Eklendi', duzelt:'Düzeltildi', sil:'Silindi', retSil:'Ret kaydı silindi'}[h.eylem];
         return `<div class="portal-satir"><div><strong>${escapeHtml(h.ad)} · ${tur}</strong>
           <small>${zaman} · ${h.kaynak === 'yonetici' ? 'Yönetici' : 'Personel'}</small>
           <small>${[ozet(h.oncekiTalep || h.onceki),ozet(h.sonraki)].filter(Boolean).join(' → ')}</small></div></div>`;
       }).join('') || '<p>Gösterilecek değişiklik yok.</p>';
+    }
+
+    function portalRetSilindi(b, sonuc) {
+      if (sonuc.silindi !== true || sonuc.referans !== b.referans || sonuc.yil !== b.yil ||
+          sonuc.ay !== b.ay || sonuc.tur !== b.tur || portalGunleri(sonuc).join() !== portalGunleri(b).join()) return false;
+      const eski = b.oncekiOnay, geri = sonuc.korunanOnay;
+      if (!eski) return !Object.hasOwn(sonuc, 'korunanOnay');
+      return geri?.referans === eski.referans && geri.tur === eski.tur &&
+        (geri.otomatik === undefined || typeof geri.otomatik === 'boolean') &&
+        (geri.otomatik === true) === (eski.otomatik === true) &&
+        portalGunleri({...b,gunler:geri.gunler}).join() === portalGunleri({...b,gunler:eski.gunler}).join();
     }
 
     async function portalYoneticiDegistir(b, sil) {
@@ -6050,7 +6079,8 @@
       if (!modal || CANLI_TEST_MODU || !b || !takip || takip.hata || _portalKararSuruyor ||
           donemOnayiSuruyor || !portalKarariGuncel(b, takip.uid)) return;
       const {yil, ay, tur, durum, referans} = b;
-      if (!portalEtkinKayit(b) || durum !== 'onaylandi') return;
+      const ret = sil && durum === 'reddedildi' && tur === 'mazeret';
+      if (ret ? !takip.kayitlar?.includes(b) : !portalEtkinKayit(b) || durum !== 'onaylandi') return;
       const girdi = modal.querySelector('#portal-duzelt-gunler');
       if (!sil && !/^\d{1,2}(?:[,\s]+\d{1,2})*$/.test(girdi.value.trim())) {
         return alert('Bu ayın günlerini virgülle ayırarak girin.');
@@ -6059,13 +6089,14 @@
       if (!portalGunleri({yil,ay,gunler}).length) return alert('Bu ayın günlerini virgülle ayırarak girin.');
       if (!sil && gunler.join() === b.gunler.join()) return alert('Günlerde değişiklik yok.');
       const ad = PORTAL_ISARETLER[portalIsaretAlani(tur)];
-      const metin = sil ? (tur === 'mazeret' ? 'Mazeret silinecek.' : `${ad} bildirimi iptal edilecek.`)
+      const metin = ret ? `Reddedilen mazeret (${referans}) silinecek. Önceki onaylı günler korunacak.`
+        : sil ? (tur === 'mazeret' ? 'Mazeret silinecek.' : `${ad} bildirimi iptal edilecek.`)
         : `Yeni günler · ${gunler.join(', ')}`;
       const p = portalPersonelBul(b).personel;
       const iz = portalIzleri.find(i => i.pid === p?.id && i.ref === referans && (i.tur || 'mazeret') === tur);
       const korunan = b.gunler.filter(g => p?.[portalIsaretAlani(tur)]?.includes(g) &&
         !iz?.gunler.includes(g) && (sil || !gunler.includes(g)));
-      const bilgi = korunan.length ? `\nPortalın eklediği doğrulanamayan günler çizelgede korunacak. Lütfen kontrol edin · ${korunan.join(', ')}` : '';
+      const bilgi = !ret && korunan.length ? `\nPortalın eklediği doğrulanamayan günler çizelgede korunacak. Lütfen kontrol edin · ${korunan.join(', ')}` : '';
       if (!confirm(`${b.ad} · ${AY_ISIMLERI[ay]} ${yil} · ${portalTurEtiketi(tur)} · ${b.gunler.join(', ')}\n${metin}${bilgi}\nDevam edilsin mi?`)) return;
       portalKararKilidi(true);
       try {
@@ -6074,12 +6105,14 @@
             duzeltme:{tur, gunler:b.gunler, referans, durum}})
         });
         const sonuc = await yanit.json();
-        if (!yanit.ok || !sonuc?.ok || (sil ? !sonuc.silindi : sonuc.durum !== 'onaylandi')) {
+        if (!yanit.ok || !sonuc?.ok || (sil ? !sonuc.silindi : sonuc.durum !== 'onaylandi') ||
+            (ret && !portalRetSilindi(b, sonuc))) {
           throw new Error(sonuc?.error || 'İşlem doğrulanamadı.');
         }
         if (modal === _portalPencere) {
-          modal.querySelector('#portal-duzelt').hidden = true;
-          modal.querySelector('#portal-arsiv-mesaj').textContent = !sil ? `${ad} güncellendi.`
+          if (!ret) modal.querySelector('#portal-duzelt').hidden = true;
+          modal.querySelector('#portal-arsiv-mesaj').textContent = ret ? 'Ret kaydı silindi.'
+            : !sil ? `${ad} güncellendi.`
             : tur === 'mazeret' ? 'Mazeret silindi.' : `${ad} iptal edildi.`;
           modal.ozetSifirla();
         }
@@ -6356,7 +6389,7 @@
             <section class="portal-arsiv">
               <strong>${donem} · Mazeret ve yıllık izin yönetimi</strong>
               <div class="portal-bilgi">Mazeret, yıllık izin ve nöbet izni günleri nöbet takvimine otomatik işlenir. Bu işlem resmî izin onayı yerine geçmez. Defter kapandıktan sonra da kayıtları düzenleyebilir veya iptal edebilirsiniz.</div>
-              <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Kabul edilen mazeret ve geçmişte ara">
+              <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Mazeret, izin ve geçmişte ara">
               <div id="portal-arsiv-mesaj" role="status"></div>
               <div id="portal-duzelt" hidden>
                 <label for="portal-duzelt-gunler" id="portal-duzelt-ad"></label>
@@ -6367,6 +6400,7 @@
                 </div>
               </div>
               <details><summary id="portal-aktif-baslik">Kabul edilen mazeretler ve izinler</summary><div id="portal-aktif"></div></details>
+              <details><summary id="portal-ret-baslik">Reddedilen mazeretler</summary><div id="portal-ret-liste"></div></details>
               <details><summary>Bildirim geçmişi · Türkiye saati</summary><div id="portal-gecmis-liste"></div></details>
             </section>
             <strong>${donem} · Bekleyen bildirimler</strong>

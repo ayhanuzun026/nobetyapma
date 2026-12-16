@@ -545,7 +545,23 @@ def _aktif_tarihler(kayit):
         yield kayit["yil"], kayit["ay"], gun
 
 
-def _hareket(kadro, kadro_doc_id, belge_id, zaman, yonetici, onceki, sonraki):
+def _korunan_onay(eski, mevcut):
+    """Reddi silerken eksik veya bozuk bir onayı yok sayıp kaybetme."""
+    if "oncekiOnay" not in eski:
+        return None
+    ham = eski["oncekiOnay"]
+    onay = mevcut.get("oncekiOnay")
+    if (not onay or not isinstance(ham.get("otomatik", False), bool)
+            or ham.get("durum", "onaylandi") != "onaylandi"
+            or any(ham.get(k, eski[k]) != eski[k] for k in ("kadroDocId", "yil", "ay"))
+            or len(ham["gunler"]) != len(onay["gunler"])):
+        raise BildirimEngeli(409, "Önceki onay doğrulanamadı. Kayıt korunuyor.")
+    if "otomatik" in ham:
+        onay["otomatik"] = ham["otomatik"]
+    return onay
+
+
+def _hareket(kadro, kadro_doc_id, belge_id, zaman, yonetici, onceki, sonraki, *, ret_sil=False):
     """Yalnız tarihçe için gereken alanları sakla. Not ve bağlantı bilgisi yazma."""
     def ozet(k):
         return {a: k[a] for a in ("tur", "gunler", "referans", "durum", "otomatik") if a in k} if k else None
@@ -560,7 +576,9 @@ def _hareket(kadro, kadro_doc_id, belge_id, zaman, yonetici, onceki, sonraki):
         "onceki": ozet(onceki), "sonraki": ozet(sonraki),
         "expireAt": zaman + timedelta(days=BILDIRIM_TTL_GUN),
     }
-    if onceki and "oncekiOnay" in onceki:
+    if ret_sil:
+        hareket["eylem"] = "retSil"
+    elif onceki and "oncekiOnay" in onceki:
         hareket["oncekiTalep"] = hareket["onceki"]
         hareket["onceki"] = {**onceki["oncekiOnay"], "durum": "onaylandi"}
     return hareket
@@ -609,7 +627,10 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
         raise ValueError("Her düzeltmeyi ayrı gönderin.")
     db = _db()
     koleksiyon = db.collection("mazeret_bildirimleri")
-    donemler = {} if yonetici else {
+    # Kapalı dönemdeki istisna yalnızca aynı işlemde reddedildiği
+    # doğrulanan mazeret kaydını kaldırmak için kullanılabilir.
+    ret_sil = sil and duzeltme["durum"] == "reddedildi" and duzeltme["tur"] == "mazeret"
+    donemler = {} if yonetici or ret_sil else {
         belge_id: db.collection("mazeret_donemleri").document(belge_id)
         for belge_id in dict.fromkeys(_donem_id(b["yil"], b["ay"]) for b in bildirimler)
     }
@@ -677,6 +698,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
         sonuc = []
         yazilacak = []
         hareketler = []
+        eskiyi_sil = tasima or sil
         for ref, b in zip(belgeler, bildirimler):
             yil, ay = b["yil"], b["ay"]
             hedef = okunan[ref.path].to_dict()
@@ -704,7 +726,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 mevcut = _kaydi_dogrula(eski, kadro_doc_id, yil, ay, duzeltme)
                 if any(mevcut[k] != duzeltme[k] for k in ("durum", "referans")):
                     raise _cakisma()
-                if yonetici and mevcut["durum"] != "onaylandi":
+                if yonetici and mevcut["durum"] != "onaylandi" and not ret_sil:
                     raise _cakisma()
                 if "not" not in b:
                     yeni["not"] = eski.get("not") or ""
@@ -716,7 +738,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             if mevcut and "oncekiOnay" in mevcut:
                 yeni["oncekiOnay"] = mevcut["oncekiOnay"]
             onceki_tur = yeni.get("oncekiOnay", {}).get("tur")
-            if not yonetici and onceki_tur in IZIN_TURLERI and (sil or b["tur"] != onceki_tur):
+            if not yonetici and not ret_sil and onceki_tur in IZIN_TURLERI and (sil or b["tur"] != onceki_tur):
                 raise BildirimEngeli(
                     409, f"Onaylı {IZIN_TURLERI[onceki_tur]} kaydının türünü değiştirmek veya "
                          "kaydı iptal etmek için yöneticinize başvurun."
@@ -733,9 +755,24 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                         "BILDIRIM_DEGISTI",
                     )
             if sil:
-                hareketler.append(_hareket(kadro, kadro_doc_id, ref.id, zaman, yonetici, mevcut, None))
-                sonuc.append({"yil": yil, "ay": ay, "tur": b["tur"], "gunler": b["gunler"],
-                              "referans": mevcut["referans"], "silindi": True})
+                yanit = {"yil": yil, "ay": ay, "tur": b["tur"], "gunler": b["gunler"],
+                         "referans": mevcut["referans"], "silindi": True}
+                korunan = _korunan_onay(eski, mevcut) if ret_sil else None
+                geri = None
+                if korunan:
+                    # Hedefte reddedilmiş başka bir talep olsa bile üzerine yazma.
+                    hedef_ref = kayit_ref(kadro_doc_id, b, korunan)
+                    eskiyi_sil = hedef_ref.path != eski_ref.path
+                    if eskiyi_sil and next(tx.get_all([hedef_ref])).exists:
+                        raise _cakisma()
+                    geri = {k: eski[k] for k in ("kadroDocId", "ad", "sicil", "birim", "yil", "ay",
+                                                 "olusturma", "expireAt") if k in eski}
+                    geri.update(korunan, durum="onaylandi")
+                    yazilacak.append((hedef_ref, geri))
+                    yanit["korunanOnay"] = korunan
+                hareketler.append(_hareket(eski if ret_sil else kadro, kadro_doc_id, ref.id,
+                                           zaman, yonetici, mevcut, geri, ret_sil=ret_sil))
+                sonuc.append(yanit)
                 continue
             # Yeni bildirim takvimde hemen geçerli. Önceki sürüm hareketlerde kalır.
             yeni.pop("oncekiOnay", None)
@@ -752,7 +789,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 if sayac >= limit:
                     raise BildirimEngeli(429, mesaj)
                 yazilacak.append((ref, _sayac_belgesi(sayac + 1, pencere, zaman)))
-            if tasima or sil:
+            if eskiyi_sil:
                 tx.delete(eski_ref)
             for ref, veri in yazilacak:
                 tx.set(ref, veri)

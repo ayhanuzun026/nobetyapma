@@ -233,8 +233,8 @@ def islem_yap(data, ip_h, uid=None, *, cerez=None, yeni_cerez=None):
         raise kp.BildirimEngeli(400, "Geçersiz karakter.") from None
     except ValueError as exc:
         raise kp.BildirimEngeli(400, str(exc)) from None
-    if islem == "unuttum" and not portal_posta.posta_hazir():
-        raise kp.BildirimEngeli(503, "E-posta hizmeti yapılandırılmamış. Yönetici kodu kullanın.")
+    if islem in ("unuttum", "eposta") and not portal_posta.posta_hazir():
+        raise kp.BildirimEngeli(503, "E-posta gönderimi kapalı. Şifrenizi yenilemek için yöneticinizden kod alın.")
     kadro_ref = db.collection("kadro").document(pid)
     ref = db.collection(HESAPLAR).document(pid)
     deneme = 0
@@ -348,7 +348,7 @@ def islem_yap(data, ip_h, uid=None, *, cerez=None, yeni_cerez=None):
                 if yonetici:
                     hesap.pop("eposta", None)
 
-        if islem in ("aktivasyon", "eposta") and data.get("eposta"):
+        if islem in ("aktivasyon", "eposta") and data.get("eposta") and portal_posta.posta_hazir():
             hesap["bekleyenEposta"] = data["eposta"]
             kod = _kod_uret(hesap, pid, "dogrulamaKod", simdi)
             posta = data["eposta"], kod, "dogrula"

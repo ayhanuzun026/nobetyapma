@@ -1528,6 +1528,9 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         yanit = _portal_yaniti(sonuc)
         yanit.delete_cookie("__session", **ayarlar)
         return yanit
+    if giris or islem in ("ilkGiris", "hatirla"):
+        from portal_posta import posta_hazir
+        sonuc["postaHazir"] = posta_hazir()
     if not giris and islem != "hatirla":
         return _portal_yaniti(sonuc)
     bildirim_id = sonuc.pop("bildirimId")
