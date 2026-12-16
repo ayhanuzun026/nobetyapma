@@ -321,6 +321,22 @@ class PortalTest(unittest.TestCase):
         self.assertEqual([h["yoneticiUid"] for h in hareketler], [None, self.uid])
         self.assertTrue(all(h["zaman"] == self.simdi for h in hareketler))
 
+    def test_sekiz_karakterli_sifre_kurulum_giris_ve_sifirlama(self):
+        self._hesap_hazirla()
+        token = self._ilk_giris()
+        kisa, ilk, yeni = "Ornek12", "Ornek123", "Farkli12"
+        hata = self._hesap("aktivasyon", 400, kurulumToken=token, yeniSifre=kisa)
+        self.assertIn("8 ile 128", hata["error"])
+        self._hesap("aktivasyon", kurulumToken=token, yeniSifre=ilk)
+        self._hesap("giris", 400, sifre=kisa)
+        self._hesap("giris", sifre=ilk)
+        kod = self._kod_olustur()
+        self._hesap("sifirla", 400, kod=kod, yeniSifre=kisa)
+        self._hesap("giris", sifre=ilk)
+        self._hesap("sifirla", kod=kod, yeniSifre=yeni)
+        self._hesap("giris", 403, sifre=ilk)
+        self._hesap("giris", sifre=yeni)
+
     def test_kurtarma_kodunu_yenileme_ve_sure(self):
         self._hesap_hazirla()
         self._kur()
@@ -355,7 +371,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(self.hesap_yolu, self.belgeler)
         self._gonder({"token": token, "yil": 2026, "ay": 12, "gunler": [1], "tur": "mazeret"}, 401)
         self._hesap("aktivasyon", 403, telefon=self.tel, tcSon6=self.tc6, kod="00000000", yeniSifre=self.sifre)
-        for sifre in ("1" * 9, "1" * 129, " " * 10, True):
+        for sifre in ("1" * 7, "1" * 129, " " * 8, True):
             self._hesap("aktivasyon", 400, kurulumToken=token, yeniSifre=sifre)
         istek = {"kurulumToken": token, "yeniSifre": self.sifre}
         bozuk = token[:-1] + ("a" if token[-1] != "a" else "0")

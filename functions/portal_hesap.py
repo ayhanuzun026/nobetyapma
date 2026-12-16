@@ -142,8 +142,8 @@ def _girdi(data):
         raise ValueError("Geçersiz hesap işlemi.")
     if islem in ("giris", "eposta", "aktivasyon", "sifirla"):
         sifre = data.get("sifre" if islem in ("giris", "eposta") else "yeniSifre")
-        if not isinstance(sifre, str) or not 10 <= len(sifre) <= 128 or not sifre.strip():
-            raise ValueError("Şifre 10 ile 128 karakter arasında olmalıdır.")
+        if not isinstance(sifre, str) or not 8 <= len(sifre) <= 128 or not sifre.strip():
+            raise ValueError("Şifre 8 ile 128 karakter arasında olmalıdır.")
         sifre.encode()
     if islem in ("sifirla", "epostaDogrula"):
         kod = data.get("kod")

@@ -14,7 +14,7 @@ after(async () => { await tarayici?.close(); });
 
 const simdi = Date.parse('2027-12-10T12:00:00+03:00');
 const sure = {baslangic: simdi - 3600000, bitis: simdi + 7200000};
-const sifre = '001234!örnek';
+const sifre = '001234!ö';
 const girisVerisi = {islem: 'giris', telefon: '5550000001', sifre};
 const oturum = {
   ok: true, token: 'test-oturumu', ad: 'Deniz Örnek', turlar: ['mazeret', 'yillik'],
@@ -145,10 +145,10 @@ portalTest('İlk girişte telefon ve T.C. son altı yeterlidir, şifre zorunlu v
   const {p, istekler} = await sayfa(t,'/mazeret.html',[],[ilkYanit,{json:oturum}]);
   await p.fill('#inp-telefon', girisVerisi.telefon);
   assert.match(await p.textContent('#sifre-etiket'),/ilk girişte T.C. son 6 hane/);
-  for (const deger of ['00123', 'x'.repeat(129)]) {
+  for (const deger of ['00123', '1234567', 'x'.repeat(129)]) {
     await p.fill('#inp-sifre', deger);
     await p.click('#btn-giris');
-    assert.match(await p.textContent('#uyari'), /10 ile 128/);
+    assert.match(await p.textContent('#uyari'), /8 ile 128/);
   }
   await p.click('#btn-goster');
   await ilkGiris(p);
@@ -158,9 +158,11 @@ portalTest('İlk girişte telefon ve T.C. son altı yeterlidir, şifre zorunlu v
   assert.equal(await p.inputValue('#inp-sifre'), '');
   assert.equal(await p.getAttribute('#inp-sifre','type'), 'password');
   for (const w of [320,390,1280]) await gorunum(p,'aktivasyon',w);
-  await p.fill('#inp-sifre','123456');
-  await p.click('#btn-giris');
-  assert.match(await p.textContent('#uyari'), /10 ile 128/);
+  for (const deger of ['123456', '1234567']) {
+    await p.fill('#inp-sifre', deger);
+    await p.click('#btn-giris');
+    assert.match(await p.textContent('#uyari'), /8 ile 128/);
+  }
   await p.fill('#inp-sifre',sifre);
   await p.fill('#inp-sifre-tekrar', 'uyuşmayan şifre');
   await p.click('#btn-giris');

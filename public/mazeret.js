@@ -458,8 +458,8 @@ async function gonder(hedef, veri, buton, bekleme, basarili) {
 
 function sifreGecerli(alan) {
   const uzunluk = [...alan.value].length;
-  if (alan.value.trim() && uzunluk >= 10 && uzunluk <= 128) return true;
-  uyari('Şifreniz 10 ile 128 karakter arasında olmalı.', alan);
+  if (alan.value.trim() && uzunluk >= 8 && uzunluk <= 128) return true;
+  uyari('Şifreniz 8 ile 128 karakter arasında olmalı.', alan);
   return false;
 }
 
