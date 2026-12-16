@@ -68,6 +68,8 @@ async function sayfa(t, url = '/mazeret.html', yanitlar = [], kimlik = oturum) {
 }
 
 async function giris(p, tel = '+90 (555) 000 00 01') {
+  // Çıkış isteği tamamlanana kadar giriş formu görünür ama etkileşime kapalıdır.
+  await p.waitForSelector('#kart-kimlik:not([inert])');
   await p.fill('#inp-telefon', tel);
   await p.fill('#inp-sifre', sifre);
   await p.press('#inp-sifre', 'Enter');
@@ -119,7 +121,7 @@ portalTest('Üç telefon biçimi aynı numarayı gönderir ve şifrenin başınd
     await giris(p, tel);
     assert.equal(await p.inputValue('#inp-sifre'), '');
     await p.click('#btn-cikis');
-    await p.waitForSelector('#kart-kimlik');
+    await p.waitForSelector('#kart-kimlik:not([inert])');
   }
   assert.deepEqual(istekler, bicimler.flatMap(() =>
     [['/kadro_dogrula', girisVerisi], ['/kadro_dogrula', {islem:'cikis'}]]));
