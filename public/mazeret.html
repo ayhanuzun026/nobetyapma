@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261216-2">
-  <script defer src="mazeret.js?v=20261216-2"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261216-3">
+  <script defer src="mazeret.js?v=20261216-3"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -46,10 +46,10 @@
 
       <form id="kart-kimlik" data-islem="giris" autocomplete="off" novalidate>
         <h2 tabindex="-1">Giriş yapın</h2>
-        <p id="kimlik-aciklama">Kurumunuza kayıtlı cep telefonunuz ve kişisel şifrenizle giriş yapın.</p>
+        <p id="kimlik-aciklama">İlk girişte kayıtlı cep telefonunuzu ve T.C. kimlik numaranızın son 6 hanesini girin. Sonraki girişlerde kişisel şifrenizi kullanın.</p>
         <p id="kimlik-sonuc" class="bilgi" role="status" hidden></p>
         <button type="button" class="ikincil" id="btn-hatirla" hidden><span>Kayıtlı hesabımla devam et</span></button>
-        <div class="alan">
+        <div class="alan" data-islemler="giris unuttum sifirla">
           <label for="inp-telefon">Cep telefonu</label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#tel"/></svg>
@@ -57,21 +57,15 @@
           </div>
           <p id="telefon-ipucu" class="ipucu">05XX, 5XX veya +90 5XX ile başlayabilirsiniz.</p>
         </div>
-        <div class="alan" data-islemler="aktivasyon" hidden>
-          <label for="inp-tc">T.C. kimlik numaranızın son 6 hanesi</label>
-          <div class="girdi">
-            <input id="inp-tc" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" required>
-          </div>
-        </div>
-        <div class="alan" data-islemler="aktivasyon sifirla" hidden>
-          <label id="kod-etiket" for="inp-kod">Aktivasyon kodu</label>
+        <div class="alan" data-islemler="sifirla" hidden>
+          <label for="inp-kod">Şifre yenileme kodu</label>
           <div class="girdi">
             <input id="inp-kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="8 rakam" required>
           </div>
           <p class="ipucu">Kod tek kullanımlıktır ve 15 dakika geçerlidir.</p>
         </div>
         <div class="alan" data-islemler="giris aktivasyon sifirla">
-          <label id="sifre-etiket" for="inp-sifre">Şifre</label>
+          <label id="sifre-etiket" for="inp-sifre">Şifre veya ilk girişte T.C. son 6 hane</label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#kilit"/></svg>
             <input id="inp-sifre" type="password" autocomplete="current-password" required>
@@ -99,7 +93,6 @@
         </div>
         <button id="btn-giris" class="ana" type="submit"><span>Giriş yap</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         <div class="hesap-secimleri">
-          <button type="button" id="btn-aktivasyon" data-islemler="giris">İlk giriş · Hesabımı etkinleştir</button>
           <button type="button" id="btn-unuttum" data-islemler="giris">Şifremi unuttum</button>
           <button type="button" id="btn-kodum-var" data-islemler="unuttum" hidden>Kodum var · Şifremi yenile</button>
           <button type="button" id="btn-kod-iste" data-islemler="sifirla" hidden>Yeni kod iste</button>
@@ -267,7 +260,7 @@
   <dialog id="yardim-penceresi" aria-labelledby="yardim-baslik">
     <h2 id="yardim-baslik">Bildirim yardımı</h2>
     <h3>İlk kez giriş yapıyorum</h3>
-    <p>Yöneticinizden aktivasyon kodu isteyin. “Hesabımı etkinleştir”e dokunun. Kayıtlı cep telefonunuzu, T.C. kimlik numaranızın son 6 hanesini ve kodunuzu girin. Kişisel şifrenizi oluşturun. Sonraki girişlerde cep telefonunuzu ve bu şifreyi kullanın.</p>
+    <p>Kayıtlı cep telefonunuzu yazın. Şifre alanına T.C. kimlik numaranızın yalnızca son 6 hanesini, varsa baştaki sıfırlarla birlikte girin. “Giriş yap”a dokunun ve 5 dakika içinde kişisel şifrenizi oluşturun. Sonraki girişlerde bu şifreyi kullanın.</p>
     <h3>Şifremi nasıl yenilerim?</h3>
     <p>“Şifremi unuttum”a dokunun. Doğruladığınız e-posta adresinize kod isteyin. E-postaya erişiminiz yoksa yöneticinizden kurtarma kodu alın ve “Kodum var”ı seçin. Şifrenizi yeniledikten sonra tekrar giriş yapın.</p>
     <h3>E-posta eklemek zorunlu mu?</h3>

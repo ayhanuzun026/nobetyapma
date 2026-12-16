@@ -1499,7 +1499,7 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
     cihaz_istegi = islem in ("hatirla", "cikis")
     if cihaz_istegi and (req.mimetype != "application/json" or req.headers.get("X-Portal-Istek") != "1"):
         return _portal_yaniti({"error": "Geçersiz portal isteği."}, status=403)
-    if (cihaz_istegi or giris) and req.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+    if (cihaz_istegi or giris or islem == "ilkGiris") and req.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
         return _portal_yaniti({"error": "İşlemi personel portalından yapın."}, status=403)
     if giris and not isinstance(data.get("hatirla", False), bool):
         return _portal_yaniti({"error": "Geçersiz cihaz tercihi."}, status=400)

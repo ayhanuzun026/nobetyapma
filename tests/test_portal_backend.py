@@ -183,7 +183,9 @@ class PortalTest(unittest.TestCase):
         self.enterContext(patch.object(main.fb_auth, "verify_id_token", side_effect=lambda token: {"uid": token}))
 
     def _hesap(self, islem, status=200, *, yonetici=None, **data):
-        govde = {"islem": islem, "telefon": self.tel, **data}
+        govde = {"islem": islem, **data}
+        if islem in ("giris", "ilkGiris", "sifirla", "unuttum"):
+            govde.setdefault("telefon", self.tel)
         baslik = {"Authorization": f"Bearer {yonetici}"} if yonetici else {}
         with Flask(__name__).test_request_context("/", method="POST", json=govde, headers=baslik,
                                                  environ_base={"REMOTE_ADDR": "127.0.0.1"}):
@@ -192,16 +194,22 @@ class PortalTest(unittest.TestCase):
             self.assertIn("no-store", yanit.headers["Cache-Control"])
             return yanit.get_json()
 
-    def _kod_olustur(self, amac="aktivasyon"):
+    def _kod_olustur(self, amac="sifirla"):
         yanit = self._hesap("kodOlustur", id=self.pid, yonetici=self.uid)
         self.assertRegex(yanit["kod"], "^[0-9]{8}$")
         self.assertEqual(yanit["amac"], amac)
         self.assertEqual(yanit["bitis"], int((self.simdi + timedelta(minutes=15)).timestamp() * 1000))
         return yanit["kod"]
 
+    def _ilk_giris(self):
+        yanit = self._hesap("ilkGiris", tcSon6=self.tc6)
+        self.assertEqual(set(yanit), {"ok", "kurulumToken"})
+        self.assertTrue(yanit["ok"])
+        self.assertIsNone(kp.token_dogrula(yanit["kurulumToken"]))
+        return yanit["kurulumToken"]
+
     def _kur(self, eposta=None):
-        return self._hesap("aktivasyon", kod=self._kod_olustur(), tcSon6=self.tc6, yeniSifre=self.sifre,
-                           eposta=eposta)
+        return self._hesap("aktivasyon", kurulumToken=self._ilk_giris(), yeniSifre=self.sifre, eposta=eposta)
 
     def _cihaz(self, islem, cerez=None, status=200, *, baslik=None, **data):
         headers = {"X-Portal-Istek": "1", "Sec-Fetch-Site": "same-origin"} if baslik is None else baslik
@@ -221,8 +229,7 @@ class PortalTest(unittest.TestCase):
 
     def test_hatirla_aktivasyonda_guvenli_cerez_ve_sabit_otuz_gun(self):
         self._hesap_hazirla()
-        yanit = self._cihaz("aktivasyon", telefon=self.tel, tcSon6=self.tc6, yeniSifre=self.sifre,
-                            kod=self._kod_olustur(), hatirla=True)
+        yanit = self._cihaz("aktivasyon", kurulumToken=self._ilk_giris(), yeniSifre=self.sifre, hatirla=True)
         self.assertTrue(yanit.get_json()["hatirlandi"])
         cerez = SimpleCookie(yanit.headers["Set-Cookie"])["__session"]
         self.assertTrue(cerez["httponly"] and cerez["secure"])
@@ -291,10 +298,12 @@ class PortalTest(unittest.TestCase):
             for uid in (None, "diger"):
                 self._hesap(islem, 401, yonetici=uid, id=self.pid)
         self._hesap("kodOlustur", 400, yonetici=self.uid, id="../kadro/")
+        self._hesap("kodOlustur", 409, yonetici=self.uid, id=self.pid)
         self._hesap(None, 400, tcSon6=self.tc6)
         self._hesap("giris", 400, tcSon6=self.tc6)
         self._hesap("giris", 403, sifre=self.sifre)
         self._kur(self.eposta)
+        self._kod_olustur()
         with patch.object(self.db, "collection") as koleksiyon:
             kadro = Mock(id=self.pid, **{"to_dict.return_value": self.kadro})
             hesap = Mock(id=self.pid, **{"to_dict.return_value": self.belgeler[self.hesap_yolu]})
@@ -308,26 +317,56 @@ class PortalTest(unittest.TestCase):
             "sonSifirlamaZamani": None,
         }])
         hareketler = [v for k, v in self.belgeler.items() if k.startswith(ph.HAREKETLER + "/")]
-        self.assertEqual([h["eylem"] for h in hareketler], ["aktivasyonKodu", "aktivasyon"])
-        self.assertTrue(all(h["yoneticiUid"] == self.uid and h["zaman"] == self.simdi for h in hareketler))
+        self.assertEqual([h["eylem"] for h in hareketler], ["aktivasyon", "sifirlaKodu"])
+        self.assertEqual([h["yoneticiUid"] for h in hareketler], [None, self.uid])
+        self.assertTrue(all(h["zaman"] == self.simdi for h in hareketler))
 
-    def test_aktivasyon_tek_kullanim_sure_tc_yenileme_ve_sifre_korumasi(self):
+    def test_kurtarma_kodunu_yenileme_ve_sure(self):
         self._hesap_hazirla()
+        self._kur()
         eski = self._kod_olustur()
         kod = self._kod_olustur()
         self.assertNotEqual(eski, kod)
         belge = self.belgeler[self.hesap_yolu]
         self.assertEqual(set(belge["yoneticiKod"]), {"bitis", "ozet"})
         self.assertNotEqual(belge["yoneticiKod"]["ozet"], kod)
-        for sifre in ("1" * 9, "1" * 129, " " * 10, True):
-            self._hesap("aktivasyon", 400, tcSon6=self.tc6, kod=kod, yeniSifre=sifre)
-        istek = {"tcSon6": self.tc6, "kod": kod, "yeniSifre": self.sifre}
-        self._hesap("aktivasyon", 403, **dict(istek, tcSon6="123456"))
-        self._hesap("aktivasyon", 403, **dict(istek, kod=eski))
-        self._hesap("sifirla", 403, **istek)
+        self._hesap("sifirla", 403, kod=eski, yeniSifre=self.sifre)
         with patch.object(kp, "_simdi", return_value=self.simdi + timedelta(minutes=15)):
+            self._hesap("sifirla", 403, kod=kod, yeniSifre=self.sifre)
+
+    def test_ilk_giris_hatasi_genel_ve_oran_sinirli(self):
+        self._hesap_hazirla()
+        self.kadro["aktif"] = False
+        hata = self._hesap("ilkGiris", 403, tcSon6=self.tc6)
+        self.kadro["aktif"] = True
+        self.assertEqual(hata, self._hesap("ilkGiris", 403, telefon="5550000001", tcSon6=self.tc6))
+        self.assertEqual(hata, self._hesap("ilkGiris", 403, tcSon6="999999"))
+        with patch.object(kp, "DOGRULA_HATA_LIMIT", 2):
+            self._hesap("ilkGiris", 429, tcSon6=self.tc6)
+        with patch.object(kp, "DOGRULA_IP_HATA_LIMIT", 3):
+            self._hesap("ilkGiris", 429, telefon="5550000002", tcSon6=self.tc6)
+        self.assertNotIn(self.hesap_yolu, self.belgeler)
+        self.tercihler.assert_not_called()
+        kp.takvim_bildirimleri.assert_not_called()
+
+    def test_ilk_giris_tek_kullanim_sure_parola_ve_kadro_bagi(self):
+        self._hesap_hazirla()
+        token = self._ilk_giris()
+        self.assertNotIn(self.hesap_yolu, self.belgeler)
+        self._gonder({"token": token, "yil": 2026, "ay": 12, "gunler": [1], "tur": "mazeret"}, 401)
+        self._hesap("aktivasyon", 403, telefon=self.tel, tcSon6=self.tc6, kod="00000000", yeniSifre=self.sifre)
+        for sifre in ("1" * 9, "1" * 129, " " * 10, True):
+            self._hesap("aktivasyon", 400, kurulumToken=token, yeniSifre=sifre)
+        istek = {"kurulumToken": token, "yeniSifre": self.sifre}
+        bozuk = token[:-1] + ("a" if token[-1] != "a" else "0")
+        self._hesap("aktivasyon", 403, **dict(istek, kurulumToken=bozuk))
+        for degisiklik in ({"tcSon6Hash": "b" * 64}, {"aktif": False}, {"sicil": "T02"}):
+            with patch.dict(self.kadro, degisiklik):
+                self._hesap("aktivasyon", 403, **istek)
+        with patch.object(kp, "_simdi", return_value=self.simdi + timedelta(minutes=5)):
             self._hesap("aktivasyon", 403, **istek)
         yanit = self._hesap("aktivasyon", **istek)
+        belge = self.belgeler[self.hesap_yolu]
         self.assertEqual(yanit["epostaDurumu"], "yok")
         self.assertNotIn("epostaGonderildi", yanit)
         self.assertEqual(yanit["oturumBitis"] - yanit["sunucuZamani"], 1800_000)
@@ -335,9 +374,24 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("yoneticiKod", belge)
         self.assertGreaterEqual(belge["sifre"]["tekrar"], 600_000)
         self.assertNotIn(self.sifre, str(self.belgeler))
-        self._hesap("aktivasyon", 403, **istek)
+        self._hesap("aktivasyon", 403, **dict(istek, yeniSifre=self.sifre + "."))
+        hata = self._hesap("ilkGiris", 403, tcSon6=self.tc6)
+        self.assertEqual(hata, self._hesap("ilkGiris", 403, tcSon6="990011"))
         self._hesap("giris", 403, sifre=self.sifre + ".")
         self.assertEqual(self._hesap("giris", sifre=self.sifre)["ad"], "Örnek")
+
+    def test_eskiden_uretilen_aktivasyon_kodu_kaldirilir_bildirimler_korunur(self):
+        self._hesap_hazirla()
+        eski = {"bag": kp.kadro_bagi(self.kadro), "bildirimId": "c" * 64, "yoneticiUid": self.uid}
+        kod = ph._kod_uret(eski, self.pid, "yoneticiKod", self.simdi)
+        self.belgeler[self.hesap_yolu] = eski
+        self._hesap("kodOlustur", 409, yonetici=self.uid, id=self.pid)
+        self._kur()
+        hesap = self.belgeler[self.hesap_yolu]
+        self.assertEqual(hesap["bildirimId"], "c" * 64)
+        self.assertNotIn("yoneticiKod", hesap)
+        self.assertNotIn("yoneticiUid", hesap)
+        self._hesap("sifirla", 403, kod=kod, yeniSifre=self.sifre)
 
     def test_eposta_dogrulama_yenileme_ve_kurtarmada_oturum_iptali(self):
         self._hesap_hazirla()

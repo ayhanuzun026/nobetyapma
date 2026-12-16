@@ -5380,29 +5380,31 @@
           const bilgi = document.createElement('small');
           bilgi.textContent = (h.kuruldu ? 'Şifre oluşturuldu' : 'İlk giriş bekleniyor') + ' · ' + eposta;
           etiket.append(bilgi);
-          if (h.sonKodZamani || h.sonSifirlamaZamani) {
+          if (h.kuruldu && (h.sonKodZamani || h.sonSifirlamaZamani)) {
             const gecmis = document.createElement('small');
             gecmis.textContent = [h.sonKodZamani && 'Son kod ' + zaman(h.sonKodZamani),
               h.sonSifirlamaZamani && 'Son sıfırlama ' + zaman(h.sonSifirlamaZamani)].filter(Boolean).join(' · ');
             etiket.append(gecmis);
           }
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn ' + (h.kuruldu ? 'btn-secondary' : 'btn-primary');
-          btn.disabled = !h.aktif;
-          btn.textContent = !h.aktif ? 'Pasif' : h.kuruldu ? 'Şifreyi sıfırla' : 'İlk giriş kodu';
-          btn.onclick = () => istek(h);
-          satir.append(etiket, btn);
+          satir.append(etiket);
+          if (h.kuruldu || !h.aktif) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-secondary';
+            btn.disabled = !h.aktif;
+            btn.textContent = h.aktif ? 'Şifreyi sıfırla' : 'Pasif';
+            btn.onclick = () => istek(h);
+            satir.append(btn);
+          }
           liste.append(satir);
         }
         durum.textContent = eslesenler.length ? `${eslesenler.length} / ${hesaplar.length} kişi` : 'Eşleşen personel yok.';
       }
       async function istek(h) {
         if (!yetkili() || bekliyor) return;
-        if (h && (!h.aktif || !hesaplar.includes(h) || !confirm(
+        if (h && (!h.aktif || !h.kuruldu || !hesaplar.includes(h) || !confirm(
           `${h.ad}${h.sicil ? ' · ' + h.sicil : ''}\nKimliği doğruladınız mı?\n` +
-          (h.kuruldu ? 'Kişi bu kodla şifresini yenilediğinde eski e-posta bağlantısı kaldırılır.' :
-            'Bu kod ilk girişte telefon ve T.C. son 6 hanesi ile kullanılır.') +
+          'Kişi bu kodla şifresini yenilediğinde eski e-posta bağlantısı kaldırılır.' +
           '\nÖnceki yönetici kodu geçersiz olacak. Yeni kod oluşturulsun mu?'))) return;
         koduGizle();
         const no = ++sira;
@@ -5425,12 +5427,12 @@
           }
           if (h) {
             if (!/^[0-9]{8}$/.test(veri.kod) || !Number.isSafeInteger(veri.bitis) ||
-                !['aktivasyon','sifirla'].includes(veri.amac)) throw new Error('Eksik yanıt');
+                veri.amac !== 'sifirla') throw new Error('Eksik yanıt');
             const kalan = Math.min(900000, veri.bitis - Date.now());
             if (kalan <= 0) throw new Error('Süre doldu');
             h.sonKodZamani = veri.bitis - 900000;
             ciz();
-            alan('bilgi').textContent = h.ad + ' · ' + (veri.amac === 'aktivasyon' ? 'İlk giriş' : 'Şifre yenileme') +
+            alan('bilgi').textContent = h.ad + ' · Şifre yenileme' +
               ' · ' + zaman(veri.bitis) + ' itibarıyla geçersiz (Türkiye saati)';
             kod.textContent = veri.kod;
             sonuc.hidden = false;
@@ -6271,8 +6273,8 @@
           </div>
           <div class="modal-body">
             <details class="portal-arsiv" id="portal-hesaplar" ${CANLI_TEST_MODU ? 'hidden' : ''}>
-              <summary>Personel hesapları · İlk giriş ve şifre sıfırlama</summary>
-              <div class="portal-bilgi">Kadro tüm aylar için ortaktır. Kimliği doğruladıktan sonra kodu yalnız ilgili kişiye iletin. Tek kullanımlık kod 15 dakika geçerlidir.</div>
+              <summary>Personel hesapları · Şifre sıfırlama</summary>
+              <div class="portal-bilgi">Personel ilk girişte telefon numarası ve T.C. kimlik numarasının son 6 hanesiyle kendi şifresini oluşturur. Şifresini unutan kişiye kimliğini doğruladıktan sonra 15 dakika geçerli tek kullanımlık kod verebilirsiniz.</div>
               <div id="portal-hesap-posta" class="portal-bilgi"></div>
               <div class="portal-araclar mt-2">
                 <input type="search" autocomplete="off" id="portal-hesap-ara" aria-label="Kadroda ara" placeholder="Ad soyad veya sicil">

@@ -16,7 +16,8 @@ const ADIMLAR = ['kimlik', 'gun', 'kontrol', 'basari'];
 // Cihaz çerezi için yerel emülatörde de Hosting yönlendirmeleri kullanılır.
 
 const telefon = el('inp-telefon');
-const tc = el('inp-tc');
+const GIRIS_ETIKETI = el('sifre-etiket').textContent;
+let kurulum = null;
 const sifre = el('inp-sifre');
 const kimlik = el('kart-kimlik');
 const epostaPanel = el('eposta-panel');
@@ -24,7 +25,7 @@ const HATIRLA_ISARETI = 'mazeret.portal.hatirla';
 const CIHAZ_BASLIKLARI = {'Content-Type': 'application/json', 'X-Portal-Istek': '1'};
 const HESAP_ADIMLARI = {
   giris: ['Giriş yapın', el('kimlik-aciklama').textContent, 'Giriş yap'],
-  aktivasyon: ['Hesabınızı etkinleştirin', 'İlk giriş için yöneticinizden aktivasyon kodu alın ve aşağıdaki alanları doldurun.', 'Hesabımı etkinleştir'],
+  aktivasyon: ['Şifrenizi oluşturun', 'Bilgileriniz doğrulandı. Devam etmek için 5 dakika içinde kişisel şifrenizi oluşturun.', 'Şifremi oluştur ve giriş yap'],
   unuttum: ['Şifremi unuttum', 'Doğrulanmış e-postanıza yenileme kodu isteyin. E-postaya erişiminiz yoksa yöneticinizden kurtarma kodu alıp “Kodum var”ı seçin.', 'E-postama kod gönder'],
   sifirla: ['Şifrenizi yenileyin', 'E-postanızdaki kodu veya yöneticinizden aldığınız kurtarma kodunu girin.', 'Şifremi yenile']
 };
@@ -288,6 +289,8 @@ function alanHatasiniTemizle(alan) {
 }
 
 function kimligiTemizle() {
+  clearTimeout(kurulum?.zamanlayici);
+  kurulum = null;
   for (const alan of kimlik.querySelectorAll('input')) {
     if (alan.type === 'checkbox') alan.checked = false;
     else alan.value = '';
@@ -311,8 +314,7 @@ function hesapAdimi(islem, mesaj = '', telefonuKoru = true) {
   kimlik.querySelector('h2').textContent = baslik;
   el('kimlik-aciklama').textContent = aciklama;
   el('btn-giris').querySelector('span').textContent = eylem;
-  el('kod-etiket').textContent = islem === 'aktivasyon' ? 'Aktivasyon kodu' : 'Şifre yenileme kodu';
-  el('sifre-etiket').textContent = islem === 'giris' ? 'Şifre' : 'Yeni şifre';
+  el('sifre-etiket').textContent = islem === 'giris' ? GIRIS_ETIKETI : 'Yeni şifre';
   sifre.autocomplete = islem === 'giris' ? 'current-password' : 'new-password';
   el('kimlik-sonuc').hidden = !mesaj;
   el('kimlik-sonuc').textContent = mesaj;
@@ -430,6 +432,9 @@ async function gonder(hedef, veri, buton, bekleme, basarili) {
     if (oturum && hedef === 'mazeret_bildir') tarihiGoster();
   }
   if (denetleyici.signal.aborted) return;
+  if (veri.islem === 'aktivasyon' && [401,403].includes(yanit.status)) {
+    return kurulumBitti();
+  }
   if (veri.islem === 'hatirla' && [401,403].includes(yanit.status)) {
     cihazIsareti(false);
     return hesapAdimi('giris', 'Bu cihazda otomatik giriş sona erdi. Şifrenizle giriş yapın.');
@@ -464,39 +469,62 @@ function epostaGecerli(alan) {
   return false;
 }
 
+function kurulumBitti() {
+  hesapAdimi('giris', 'İlk giriş doğrulaması sona erdi. Bilgilerinizi yeniden girin.', false);
+}
+
+function ilkGiris(telefon) {
+  const hatirla = el('inp-hatirla').checked;
+  const veri = {islem:'ilkGiris', telefon, tcSon6:sifre.value};
+  sifre.value = '';
+  sifreGoster(false);
+  return gonder('kadro_dogrula', veri, el('btn-giris'), 'Doğrulanıyor…', sonuc => {
+    if (typeof sonuc.kurulumToken !== 'string' || !sonuc.kurulumToken) {
+      return uyari('İlk giriş doğrulanamadı. Tekrar deneyin.');
+    }
+    hesapAdimi('aktivasyon', '', false);
+    el('inp-hatirla').checked = hatirla;
+    kurulum = {token:sonuc.kurulumToken, bitis:Date.now()+300000, zamanlayici:setTimeout(kurulumBitti,300000)};
+  });
+}
+
 function girisYap(event) {
   event.preventDefault();
   if (istek || oturum) return;
-  const numara = telefonRakamlar(telefon.value);
-  if (!/^5\d{9}$/.test(numara)) return uyari('Geçerli bir cep telefonu numarası girin.', telefon);
   const islem = kimlik.dataset.islem;
-  const veri = {islem, telefon: numara};
+  const veri = {islem};
+  if (islem === 'aktivasyon') {
+    if (!kurulum || kurulum.bitis <= Date.now()) return kurulumBitti();
+    veri.kurulumToken = kurulum.token;
+    const adres = el('inp-eposta');
+    if (adres.value && !epostaGecerli(adres)) return;
+    if (adres.value) veri.eposta = adres.value;
+  } else {
+    veri.telefon = telefonRakamlar(telefon.value);
+    if (!/^5\d{9}$/.test(veri.telefon)) return uyari('Geçerli bir cep telefonu numarası girin.', telefon);
+  }
   if ((islem === 'aktivasyon' || islem === 'giris') && el('inp-hatirla').checked) veri.hatirla = true;
   if (islem === 'unuttum') {
     return gonder('kadro_dogrula', veri, el('btn-giris'), 'İsteniyor…', () => {
       hesapAdimi('sifirla', 'Kayıtlı ve doğrulanmış bir e-postanız varsa kod gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.');
     });
   }
-  if (islem === 'aktivasyon') {
-    if (!/^\d{6}$/.test(tc.value)) return uyari('T.C. kimlik numaranızın son 6 rakamını girin.', tc);
-    veri.tcSon6 = tc.value;
-    const adres = el('inp-eposta');
-    if (adres.value && !epostaGecerli(adres)) return;
-    if (adres.value) veri.eposta = adres.value;
-  }
   if (islem === 'giris') {
+    if (/^\d{6}$/.test(sifre.value)) return ilkGiris(veri.telefon);
     if (!sifreGecerli(sifre)) return;
     veri.sifre = sifre.value;
   } else {
-    const kod = el('inp-kod');
-    if (!/^\d{8}$/.test(kod.value)) return uyari('8 rakamlı kodunuzu girin.', kod);
+    if (islem === 'sifirla') {
+      const kod = el('inp-kod');
+      if (!/^\d{8}$/.test(kod.value)) return uyari('8 rakamlı kodunuzu girin.', kod);
+      veri.kod = kod.value;
+    }
     if (!sifreGecerli(sifre)) return;
     if (el('inp-sifre-tekrar').value !== sifre.value) return uyari('Şifreler eşleşmiyor.', el('inp-sifre-tekrar'));
-    veri.kod = kod.value;
     veri.yeniSifre = sifre.value;
   }
   sifreGoster(false);
-  tc.value = sifre.value = el('inp-kod').value = el('inp-sifre-tekrar').value = '';
+  sifre.value = el('inp-kod').value = el('inp-sifre-tekrar').value = '';
   const basarili = islem === 'sifirla'
     ? () => hesapAdimi('giris', 'Şifreniz yenilendi. Yeni şifrenizle giriş yapın.', false)
     : oturumuAc;
@@ -1130,7 +1158,6 @@ el('mesai-tercih').onchange = e => {
   tercihGoster(a);
 };
 el('btn-goster').onclick = () => sifreGoster(sifre.type === 'password');
-el('btn-aktivasyon').onclick = () => hesapAdimi('aktivasyon');
 el('btn-unuttum').onclick = el('btn-kod-iste').onclick = () => hesapAdimi('unuttum');
 el('btn-kodum-var').onclick = () => hesapAdimi('sifirla');
 el('btn-girise-don').onclick = () => hesapAdimi('giris');
@@ -1145,14 +1172,6 @@ el('btn-eposta-tekrar').onclick = () => {
 };
 el('btn-eposta-koda-don').onclick = () => epostaGoster('bekliyor');
 epostaPanel.ontoggle = () => { if (!epostaPanel.open) epostaAlanlariniTemizle(); };
-tc.onpaste = event => {
-  const rakamlar = event.clipboardData?.getData('text').replace(/\D/g, '');
-  if (rakamlar?.length > 6) {
-    event.preventDefault();
-    tc.value = '';
-    uyari('Yalnızca son 6 rakamı girin.', tc);
-  }
-};
 for (const alan of document.querySelectorAll('#kart-kimlik input, #eposta-panel input')) {
   alan.oninput = () => {
     if (alan === telefon) {

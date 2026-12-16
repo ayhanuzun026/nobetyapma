@@ -127,70 +127,97 @@ portalTest('Üç telefon biçimi aynı numarayı gönderir ve şifrenin başınd
     [['/kadro_dogrula', girisVerisi], ['/kadro_dogrula', {islem:'cikis'}]]));
 });
 
+const ilkYanit = {json:{ok:true,kurulumToken:'ornek-kurulum'}};
+async function ilkGiris(p) {
+  await p.fill('#inp-telefon',girisVerisi.telefon);
+  await p.fill('#inp-sifre','000123');
+  await p.click('#btn-giris');
+  await p.waitForSelector('#inp-sifre-tekrar');
+}
+
 async function yeniSifreGir(p, kod = '00123456') {
-  await p.fill('#inp-kod', kod);
+  if (await p.isVisible('#inp-kod')) await p.fill('#inp-kod', kod);
   await p.fill('#inp-sifre', sifre);
   await p.fill('#inp-sifre-tekrar', sifre);
 }
 
-portalTest('İlk girişte kod, T.C. son altı ve kişisel şifre gerekir, e-posta isteğe bağlıdır', async t => {
-  const {p, istekler} = await sayfa(t);
+portalTest('İlk girişte telefon ve T.C. son altı yeterlidir, şifre zorunlu ve e-posta isteğe bağlıdır', async t => {
+  const {p, istekler} = await sayfa(t,'/mazeret.html',[],[ilkYanit,{json:oturum}]);
   await p.fill('#inp-telefon', girisVerisi.telefon);
-  assert.ok(await p.isHidden('#inp-tc'));
-  for (const deger of ['001234', 'x'.repeat(129)]) {
+  assert.match(await p.textContent('#sifre-etiket'),/ilk girişte T.C. son 6 hane/);
+  for (const deger of ['00123', 'x'.repeat(129)]) {
     await p.fill('#inp-sifre', deger);
     await p.click('#btn-giris');
     assert.match(await p.textContent('#uyari'), /10 ile 128/);
   }
   await p.click('#btn-goster');
-  await p.click('#btn-aktivasyon');
+  await ilkGiris(p);
+  assert.ok(await p.isHidden('#inp-telefon'));
+  assert.ok(await p.isHidden('#inp-kod'));
+  assert.ok(await p.isHidden('#kart-gun'));
   assert.equal(await p.inputValue('#inp-sifre'), '');
   assert.equal(await p.getAttribute('#inp-sifre','type'), 'password');
   for (const w of [320,390,1280]) await gorunum(p,'aktivasyon',w);
-  await p.fill('#inp-tc','000123');
-  await yeniSifreGir(p,'12345');
+  await p.fill('#inp-sifre','123456');
   await p.click('#btn-giris');
-  assert.match(await p.textContent('#uyari'), /8 rakamlı/);
-  await p.fill('#inp-kod','00123456');
+  assert.match(await p.textContent('#uyari'), /10 ile 128/);
+  await p.fill('#inp-sifre',sifre);
   await p.fill('#inp-sifre-tekrar', 'uyuşmayan şifre');
   await p.click('#btn-giris');
   assert.match(await p.textContent('#uyari'), /eşleşmiyor/);
-  assert.equal(istekler.length,0);
+  assert.equal(istekler.length,1);
   await p.fill('#inp-sifre-tekrar',sifre);
   await p.click('#btn-giris');
   await p.waitForSelector('#kart-gun');
-  assert.deepEqual(istekler,[['/kadro_dogrula', {islem:'aktivasyon',telefon:girisVerisi.telefon,
-    tcSon6:'000123',kod:'00123456',yeniSifre:sifre}]]);
+  assert.deepEqual(istekler,[
+    ['/kadro_dogrula', {islem:'ilkGiris',telefon:girisVerisi.telefon,tcSon6:'000123'}],
+    ['/kadro_dogrula', {islem:'aktivasyon',kurulumToken:'ornek-kurulum',yeniSifre:sifre}]
+  ]);
   assert.ok(await p.locator('#kart-kimlik input').evaluateAll(inputs => inputs.every(i => i.type === 'checkbox' ? !i.checked : !i.value)));
   assert.equal(await p.textContent('#eposta-durum'), 'Ekle');
 });
 
+portalTest('İlk giriş doğrulaması beş dakika sonra sona erer ve yarım kalan kurulum temizlenir', async t => {
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[],[ilkYanit]);
+  await p.clock.install();
+  await ilkGiris(p);
+  await yeniSifreGir(p);
+  await p.fill('#inp-eposta','deniz@example.org');
+  await p.clock.fastForward(300001);
+  assert.ok(await p.isVisible('#inp-telefon'));
+  assert.match(await p.textContent('#kimlik-sonuc'),/doğrulaması sona erdi/);
+  assert.ok(await p.isHidden('#inp-sifre-tekrar'));
+  assert.equal(await p.inputValue('#inp-sifre'),'');
+  assert.equal(await p.inputValue('#inp-eposta'),'');
+  assert.equal(await p.evaluate(()=>localStorage.length + sessionStorage.length),0);
+  assert.equal(istekler.length,1);
+});
+
 portalTest('İlk girişte e-posta doğrulaması başarısız olsa da takvim açıktır, kod yeniden istenebilir', async t => {
   const {p, istekler} = await sayfa(t, '/mazeret.html', [], [
+    ilkYanit,
     {json: {...oturum, epostaDurumu:'bekliyor',epostaGonderildi:false}},
     {json: {ok:true, epostaDurumu:'bekliyor',epostaGonderildi:true}},
     {status:403, json: {error:'Kod geçersiz.'}},
     {json: {ok:true, epostaDurumu:'dogrulandi'}}
   ]);
   const eposta = 'deniz@example.org';
-  await p.click('#btn-aktivasyon');
-  await p.fill('#inp-telefon',girisVerisi.telefon);
-  await p.fill('#inp-tc','001234');
+  await ilkGiris(p);
   await yeniSifreGir(p);
   await p.fill('#inp-eposta','eksik');
   await p.click('#btn-giris');
-  assert.equal(istekler.length,0);
+  assert.equal(istekler.length,1);
   await p.fill('#inp-eposta',eposta);
   await p.click('#btn-giris');
   await p.waitForSelector('#kart-gun');
-  assert.equal(istekler[0][1].eposta,eposta);
+  assert.equal(istekler[1][1].eposta,eposta);
   assert.match(await p.textContent('#eposta-sonuc'), /gönderilemedi/);
   await p.click('#btn-eposta-tekrar');
   await p.fill('#hesap-eposta', eposta);
   await p.fill('#hesap-sifre', sifre);
   await p.click('#eposta-form button');
   await p.waitForSelector('#eposta-kod');
-  assert.deepEqual(istekler[1][1],{islem:'eposta',token:oturum.token,sifre,eposta});
+  assert.deepEqual(istekler[2][1],{islem:'eposta',token:oturum.token,sifre,eposta});
   assert.equal(await p.inputValue('#hesap-sifre'),'');
   await p.fill('#eposta-kod','12345678');
   await p.click('#eposta-dogrula [type=submit]');
@@ -200,7 +227,7 @@ portalTest('İlk girişte e-posta doğrulaması başarısız olsa da takvim aç�
   await p.fill('#eposta-kod','01234567');
   await p.click('#eposta-dogrula [type=submit]');
   await p.waitForSelector('#eposta-panel[data-durum=dogrulandi]');
-  assert.deepEqual(istekler[3][1],{islem:'epostaDogrula',token:oturum.token,kod:'01234567'});
+  assert.deepEqual(istekler[4][1],{islem:'epostaDogrula',token:oturum.token,kod:'01234567'});
   assert.ok(await p.isHidden('#eposta-kod'));
   assert.ok(await p.locator('#eposta-panel input').evaluateAll(inputs => inputs.every(i => !i.value)));
 });
@@ -314,18 +341,18 @@ portalTest('Cihaz hatırlama isteğe bağlıdır, Bitir hatırlamayı korur, Ç�
 
 portalTest('Etkinleştirmede hatırlama seçilir, kısa oturum bitince korunur ve geçersiz cihazda kaldırılır', async t => {
   const {p,istekler} = await sayfa(t,'/mazeret.html',[],[
+    ilkYanit,
     {json:{...oturum,hatirlandi:true,oturumBitis:simdi+60000}},
     {status:401,json:{error:'Yeniden giriş yapın.'}}
   ]);
   await p.clock.install();
-  await p.click('#btn-aktivasyon');
-  await p.fill('#inp-telefon',girisVerisi.telefon);
-  await p.fill('#inp-tc','001234');
-  await yeniSifreGir(p);
   await p.check('#inp-hatirla');
+  await ilkGiris(p);
+  assert.ok(await p.isChecked('#inp-hatirla'));
+  await yeniSifreGir(p);
   await p.click('#btn-giris');
   await p.waitForSelector('#kart-gun');
-  assert.equal(istekler[0][1].hatirla,true);
+  assert.equal(istekler[1][1].hatirla,true);
   await p.clock.fastForward(61000);
   assert.ok(await p.isVisible('#btn-hatirla'));
   assert.deepEqual(await p.evaluate(()=>Object.values(localStorage)),['1']);
@@ -409,7 +436,7 @@ portalTest('Personel formu dönem bağlantısını açar, farklı ayların tasla
   assert.equal(istekler.length, 0);
   await giris(p);
   assert.deepEqual(istekler, [['/kadro_dogrula', girisVerisi]]);
-  assert.equal(await p.inputValue('#inp-tc'), '');
+  assert.equal(await p.inputValue('#inp-sifre'), '');
   assert.equal(await p.textContent('#ay-adi'), 'Şubat 2028');
   assert.deepEqual(await p.locator('#tur-secici input').evaluateAll(inputs => inputs.map(i => i.value)),
     ['mazeret', 'yillik']);
@@ -600,22 +627,14 @@ portalTest('Kaldırılan gün tekrar seçilebilir, son seçim dahil edilir ve ke
   assert.doesNotMatch(await p.textContent('body'), /Not A|Not B/);
 });
 
-portalTest('Eksik veya fazla kimlik bilgisi gönderilmez ve hız sınırında seçimler düzenlenebilir', async t => {
+portalTest('Eksik kimlik bilgisi gönderilmez ve hız sınırında seçimler düzenlenebilir', async t => {
   const {p, istekler} = await sayfa(t, '/mazeret.html', [
     {status: 429, json: {error: 'Bildirim sınırına ulaştınız.'}}
   ]);
   await p.fill('#inp-telefon', '5550000001');
-  await p.click('#btn-aktivasyon');
-  await p.fill('#inp-tc', '00123');
+  await p.fill('#inp-sifre', '00123');
   await p.click('#btn-giris');
   assert.equal(istekler.length, 0);
-  await p.locator('#inp-tc').evaluate(input => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData('text/plain', '00000000000');
-    input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
-  });
-  assert.equal(await p.inputValue('#inp-tc'), '');
-  await p.click('#btn-girise-don');
   await giris(p);
   await p.click('[data-gun="15"]');
   await p.click('#btn-incele');
@@ -646,7 +665,7 @@ portalTest('Eski dönem, kesinti ve 401 sonrasında başka personele not, kimlik
   assert.equal(await p.textContent('#ozet-not'), 'Notum');
   await p.click('#btn-gonder');
   await p.waitForSelector('#kart-kimlik');
-  for (const id of ['inp-sifre', 'inp-tc', 'inp-telefon', 'inp-not']) assert.equal(await p.inputValue('#' + id), '');
+  for (const id of ['inp-sifre', 'inp-telefon', 'inp-not']) assert.equal(await p.inputValue('#' + id), '');
   assert.equal(await p.textContent('#ozet-not'), '');
   await giris(p, '5550000002');
   assert.ok(await p.isChecked('[value="mazeret"]'));
@@ -1466,7 +1485,7 @@ portalTest('WhatsApp özeti yalnız kapalı defterin ayını ve anonim toplamlar
   assert.equal(p.context().pages().length, 1);
 });
 
-portalTest('Yönetici ilk giriş ve kurtarma kodlarını ayrı üretir, kapatınca kod silinir', async t => {
+portalTest('Yönetici yalnız şifresi olan personele kurtarma kodu verir, kapatınca kod silinir', async t => {
   const {p} = await sayfa(t, '/index.html');
   await p.evaluate(() => {
     auth = {currentUser:{uid:'test-yonetici', isAnonymous:false}};
@@ -1481,37 +1500,34 @@ portalTest('Yönetici ilk giriş ve kurtarma kodlarını ayrı üretir, kapatın
         {id:'c'.repeat(64),ad:'Eski Personel',aktif:false,kuruldu:true,epostaDurumu:'bekliyor'}
       ];
       return {ok:true,json:async()=>veri.islem === 'hesaplar' ? {ok:true,hesaplar,postaHazir:false} :
-        {ok:true,kod:'00123456',amac:veri.id === hesaplar[0].id ? 'aktivasyon' : 'sifirla',bitis:Date.now()+900000}};
+        {ok:true,kod:'00123456',amac:'sifirla',bitis:Date.now()+900000}};
     };
     portalModalCiz(2026,10);
   });
   const liste = p.locator('#portal-hesap-liste');
   await p.click('#portal-hesaplar summary');
-  await liste.getByText('İlk giriş kodu').waitFor();
+  await liste.getByText(/İlk giriş bekleniyor/).waitFor();
   assert.equal(await liste.locator('b').count(),0);
   assert.ok(await liste.getByText('Pasif').isDisabled());
   assert.match(await p.textContent('#portal-hesap-posta'), /yapılandırılmamış/);
   await p.fill('#portal-hesap-ara','ornek ada');
-  assert.equal(await liste.locator('button').count(),1);
+  assert.equal(await liste.locator('button').count(),0);
+  assert.match(await liste.innerText(), /İlk giriş bekleniyor/);
+  await p.fill('#portal-hesap-ara','008');
   p.once('dialog',d=>d.dismiss());
-  await liste.getByText('İlk giriş kodu').click();
+  await liste.getByText('Şifreyi sıfırla').click();
   assert.equal(await p.evaluate(()=>hesapIstekleri.length),1);
   p.once('dialog',d=>d.accept());
-  await liste.getByText('İlk giriş kodu').click();
-  assert.equal(await p.textContent('#portal-hesap-deger'),'00123456');
-  assert.match(await p.textContent('#portal-hesap-bilgi'), /İlk giriş/);
-  await gorunum(p,'yonetici-hesap',390,'#portal-modal');
-  await p.fill('#portal-hesap-ara','008');
-  assert.equal(await p.textContent('#portal-hesap-deger'),'');
-  p.once('dialog',d=>d.accept());
   await liste.getByText('Şifreyi sıfırla').click();
+  assert.equal(await p.textContent('#portal-hesap-deger'),'00123456');
+  await gorunum(p,'yonetici-hesap',390,'#portal-modal');
   assert.match(await p.textContent('#portal-hesap-bilgi'), /Şifre yenileme/);
   await p.click('#portal-hesaplar summary');
   await p.waitForFunction(()=>document.querySelector('#portal-hesap-deger').textContent === '');
   const istekler = await p.evaluate(()=>hesapIstekleri);
   assert.ok(istekler.every(([url]) => url.endsWith('/kadro_dogrula')));
   assert.deepEqual(istekler.map(([,v])=>v),[{islem:'hesaplar'},
-    {islem:'kodOlustur',id:'a'.repeat(64)},{islem:'kodOlustur',id:'b'.repeat(64)}]);
+    {islem:'kodOlustur',id:'b'.repeat(64)}]);
   assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(localStorage)), /00123456/);
 });
 

@@ -105,15 +105,15 @@ class PortalEmulatorTest(unittest.TestCase):
     def _yaz(self, *args, **kwargs):
         return kp.bildirimleri_yaz(*args, **kwargs, oturum_surumu="f" * 32)
 
-    def test_aktivasyon_kodu_eszamanli_iki_istekten_birini_kabul_eder(self):
+    def test_ilk_giris_eszamanli_iki_sifre_isteginden_birini_kabul_eder(self):
         telefon = "5550000000"
         pid = kp.tel_hash(telefon)
         self.db.collection("kadro").document(pid).set({
             "ad": "Test", "tcSon6Hash": kp.tc_son6_hash(telefon, "001234"), "aktif": True,
         })
-        kod = ph.islem_yap({"islem": "kodOlustur", "id": pid}, "", "admin")
-        veri = {"islem": "aktivasyon", "telefon": telefon, "tcSon6": "001234",
-                "kod": kod["kod"], "yeniSifre": "Güçlü test şifresi"}
+        ilk = ph.islem_yap({"islem": "ilkGiris", "telefon": telefon, "tcSon6": "001234"}, "ip")
+        self.assertEqual(set(ilk), {"ok", "kurulumToken"})
+        veri = {"islem": "aktivasyon", "kurulumToken": ilk["kurulumToken"], "yeniSifre": "Güçlü test şifresi"}
 
         def etkinlestir():
             try:
@@ -125,8 +125,8 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertCountEqual(_iki_istek(etkinlestir), [200, 403])
         hesap = ph.islem_yap({"islem": "hesaplar"}, "", "admin")["hesaplar"][0]
         self.assertTrue(hesap["kuruldu"])
-        self.assertIsNotNone(hesap["sonKodZamani"])
-        self.assertEqual(len(list(self.db.collection(ph.HAREKETLER).stream())), 2)
+        self.assertIsNone(hesap["sonKodZamani"])
+        self.assertEqual(len(list(self.db.collection(ph.HAREKETLER).stream())), 1)
 
     def test_eszamanli_bildirimler_ayni_referansi_alir(self):
         args = self._paket()
@@ -152,9 +152,9 @@ class PortalEmulatorTest(unittest.TestCase):
             "ad": "Test", "tcSon6Hash": kp.tc_son6_hash(tel, tc), "aktif": True,
         })
         yonetici = {"islem": "kodOlustur", "id": pid}
-        kod = ph.islem_yap(yonetici, "", "admin")["kod"]
+        ilk = ph.islem_yap({"islem": "ilkGiris", "telefon": tel, "tcSon6": tc}, "ip")
         a, b = "a" * 64, "b" * 64
-        ph.islem_yap({"islem": "aktivasyon", "telefon": tel, "tcSon6": tc, "kod": kod,
+        ph.islem_yap({"islem": "aktivasyon", "kurulumToken": ilk["kurulumToken"],
                       "yeniSifre": sifre, "hatirla": True}, "ip", yeni_cerez=a)
         ph.islem_yap({"islem": "giris", "telefon": tel, "sifre": sifre, "hatirla": True}, "ip", yeni_cerez=b)
         cihazlar = self.db.collection(ph.CIHAZLAR)

@@ -4,8 +4,8 @@
 
 Yönetici hesabıyla **4. Kısıtlar → Portal Bildirimleri → Personel hesapları** bölümünü açın. Ad veya sicille arama yapın. Bu liste bütün aylar için ortaktır.
 
-1. Personelin kimliğini doğrulayın. **İlk giriş kodu** ile oluşan 8 haneli kodu yalnız o kişiye iletin. Kod 15 dakika geçerlidir ve bir kez kullanılabilir.
-2. Personel ilk girişte cep telefonu, T.C. kimlik numarasının son 6 hanesi ve kodla kişisel şifresini oluşturur. Sonraki girişlerde telefon ve şifre kullanır. Eski giriş biçimi tek başına çalışmaz.
+1. Personel ilk girişte cep telefonunu ve şifre alanına T.C. kimlik numarasının son 6 hanesini girer. Yönetici kodu gerekmez.
+2. Doğrulamadan sonra 5 dakika içinde kişisel şifresini oluşturur. Bu adım tamamlanınca takvim açılır. Sonraki girişlerde telefon ve kişisel şifre kullanılır. T.C. son 6 hanesiyle kayıtlı şifre değiştirilemez.
 3. E-posta isteğe bağlıdır. İlk girişte veya sonradan eklenen adres, gelen kod girilince kurtarma için kullanılabilir.
 4. **Şifremi unuttum** ile doğrulanmış adrese yenileme sayfasının bağlantısı ve ayrı bir kod gönderilir. Personel kodu ve telefonunu girerek yeni şifre oluşturur.
 5. Posta kutusuna erişilemiyorsa kimliği doğrulayıp **Şifreyi sıfırla** ile yönetici kodu üretin. Önceki kod geçersiz olur. Yönetici koduyla şifre yenilendiğinde eski posta bağlantısı kaldırılır. Personel adresini yeniden doğrulayabilir. Her iki yöntem de eski oturumları geçersiz kılar.
@@ -40,7 +40,7 @@ firebase functions:secrets:set PORTAL_SMTP --format json --project nobetyap-29ac
 {"host":"smtp.example.org","port":587,"username":"portal@example.org","password":"UYGULAMA_PAROLASI","from":"portal@example.org"}
 ```
 
-Yeni bir sır sürümü tanımlandığında `kadro_dogrula` işlevi yeniden yayımlanmalıdır. İlk geçişte `kadro_dogrula`, `mazeret_bildir`, `mazeret_excel`, `mesai_tercihi`, Firestore kuralları, dizin ayarları ve Hosting sürümünü birlikte güncelleyin. Geçişten önce personele ilk giriş için yönetici kodu gerekeceğini duyurun. Yönetici ekranındaki yapılandırma bilgisi yalnızca ayarın biçimini denetler. Teslimatı yetkili bir test posta kutusunda kontrol edin.
+Yeni bir sır sürümü tanımlandığında `kadro_dogrula` işlevi yeniden yayımlanmalıdır. İlk geçişte `kadro_dogrula`, `mazeret_bildir`, `mazeret_excel`, `mesai_tercihi`, Firestore kuralları, dizin ayarları ve Hosting sürümünü birlikte güncelleyin. Yönetici ekranındaki yapılandırma bilgisi yalnızca ayarın biçimini denetler. Teslimatı yetkili bir test posta kutusunda kontrol edin.
 
 ## Kapanış ve paylaşım
 

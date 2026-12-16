@@ -14,6 +14,8 @@ import portal_posta
 
 
 KOD_SURESI = timedelta(minutes=15)
+KURULUM_SURESI = timedelta(minutes=5)
+KURULUM_HATASI = "İlk giriş doğrulanamadı. Bilgilerinizi kontrol edin veya şifrenizle giriş yapın."
 PBKDF2_TEKRAR = 600_000
 HESAPLAR = "portal_hesaplari"
 HAREKETLER = "portal_hesap_hareketleri"
@@ -23,6 +25,19 @@ CIHAZ_SURESI = timedelta(days=30)
 
 def _ms(zaman):
     return int(zaman.timestamp() * 1000) if zaman else None
+
+
+def _kurulum_token(pid, kadro, bitis):
+    # Oturum imzasından bağımsızdır. TC parmak izi belirteçte yer almaz.
+    metin = f"ilk.{pid}.{bitis}"
+    imza = hmac.digest(kp.tuz(), f"{metin}|{kp.kadro_bagi(kadro)}".encode(), "sha256").hex()
+    return f"{metin}.{imza}"
+
+
+def _kurulum_gecerli(token, pid, kadro, simdi):
+    bitis = int(token.split(".")[2])
+    return (simdi.timestamp() < bitis <= (simdi + KURULUM_SURESI).timestamp()
+            and hmac.compare_digest(token, _kurulum_token(pid, kadro, bitis)))
 
 
 def _sifre_ozeti(sifre, tuz, tekrar):
@@ -115,7 +130,12 @@ def _girdi(data):
         pid = data.get("id")
         if not isinstance(pid, str) or not re.fullmatch(r"[a-f0-9]{64}", pid):
             raise ValueError("Geçersiz personel kaydı.")
-    elif islem in ("giris", "aktivasyon", "sifirla", "unuttum"):
+    elif islem == "aktivasyon":
+        token = data.get("kurulumToken")
+        if not isinstance(token, str) or not re.fullmatch(r"ilk\.[0-9a-f]{64}\.[0-9]{10}\.[0-9a-f]{64}", token):
+            raise kp.BildirimEngeli(403, KURULUM_HATASI)
+        pid = token.split(".")[1]
+    elif islem in ("giris", "ilkGiris", "sifirla", "unuttum"):
         telefon = kp.telefon_normalize(data.get("telefon"))
         pid = kp.tel_hash(telefon)
     else:
@@ -125,11 +145,11 @@ def _girdi(data):
         if not isinstance(sifre, str) or not 10 <= len(sifre) <= 128 or not sifre.strip():
             raise ValueError("Şifre 10 ile 128 karakter arasında olmalıdır.")
         sifre.encode()
-    if islem in ("aktivasyon", "sifirla", "epostaDogrula"):
+    if islem in ("sifirla", "epostaDogrula"):
         kod = data.get("kod")
         if not isinstance(kod, str) or not re.fullmatch("[0-9]{8}", kod):
             raise ValueError("8 haneli kodu girin.")
-    tc = kp.tc_son6_hash(telefon, kp.tc_son6_dogrula(data.get("tcSon6"))) if islem == "aktivasyon" else None
+    tc = kp.tc_son6_hash(telefon, kp.tc_son6_dogrula(data.get("tcSon6"))) if islem == "ilkGiris" else None
     if islem == "eposta" or (islem == "aktivasyon" and data.get("eposta")):
         adres = data.get("eposta")
         if not isinstance(adres, str) or len(adres) > 254 or not re.fullmatch(
@@ -265,18 +285,23 @@ def islem_yap(data, ip_h, uid=None, *, cerez=None, yeni_cerez=None):
 
         posta = None
         sonuc = {"ok": True}
-        kuruldu = bool(hesap.get("sifre"))
+        kuruldu = bool(hesap.get("sifre") or hesap.get("surum"))
+        if islem == "ilkGiris":
+            eslesme = hmac.compare_digest(kadro.get("tcSon6Hash", ""), tc)
+            if not aktif or kuruldu or not eslesme:
+                return hata(KURULUM_HATASI)
+            bitis = int((simdi + KURULUM_SURESI).timestamp())
+            return {"ok": True, "kurulumToken": _kurulum_token(pid, kadro, bitis)}, None
         if islem == "kodOlustur":
             if not aktif:
                 raise kp.BildirimEngeli(409, "Personel bulunamadı veya aktif değil.")
-            if not hesap:
-                hesap = _ilk_hesap(db, tx, pid, kadro, eski)
-            amac = "sifirla" if kuruldu else "aktivasyon"
+            if not kuruldu:
+                raise kp.BildirimEngeli(409, "Şifre oluşturulmamış. Personel ilk giriş ekranını kullanabilir.")
             hesap.pop("postaKod", None)
             kod = _kod_uret(hesap, pid, "yoneticiKod", simdi)
             hesap.update(sonKodZamani=simdi, yoneticiUid=uid)
-            hareket(amac + "Kodu", uid)
-            sonuc.update(kod=kod, amac=amac, bitis=_ms(hesap["yoneticiKod"]["bitis"]))
+            hareket("sifirlaKodu", uid)
+            sonuc.update(kod=kod, amac="sifirla", bitis=_ms(hesap["yoneticiKod"]["bitis"]))
         elif islem in ("giris", "eposta"):
             if not _sifre_dogru(hesap, data["sifre"]) or not aktif:
                 return hata("Telefon numarası veya şifre hatalı.")
@@ -298,13 +323,20 @@ def islem_yap(data, ip_h, uid=None, *, cerez=None, yeni_cerez=None):
             hesap.pop("dogrulamaKod")
             hesap.pop("postaKod", None)
         else:
-            yonetici = _kod_dogru(hesap, pid, "yoneticiKod", data["kod"], simdi)
             if islem == "aktivasyon":
-                uygun = not kuruldu and yonetici and hmac.compare_digest(kadro.get("tcSon6Hash", ""), tc)
+                if not aktif or kuruldu or not _kurulum_gecerli(data["kurulumToken"], pid, kadro, kp._simdi()):
+                    return hata(KURULUM_HATASI)
+                # Önceki sürümde yönetici kodu hazırlanmışsa yalnız bildirim
+                # kimliğini koru. Kod ve diğer bekleyen alanları devralma.
+                if hesap.get("bildirimId"):
+                    hesap = {"bag": hesap["bag"], "bildirimId": hesap["bildirimId"]}
+                else:
+                    hesap = _ilk_hesap(db, tx, pid, kadro, eski)
+                yonetici = False
             else:
-                uygun = kuruldu and (yonetici or _kod_dogru(hesap, pid, "postaKod", data["kod"], simdi))
-            if not aktif or not uygun:
-                return hata("Bilgiler veya kod geçersiz ya da kodun süresi dolmuş.")
+                yonetici = _kod_dogru(hesap, pid, "yoneticiKod", data["kod"], simdi)
+                if not aktif or not kuruldu or not (yonetici or _kod_dogru(hesap, pid, "postaKod", data["kod"], simdi)):
+                    return hata("Bilgiler veya kod geçersiz ya da kodun süresi dolmuş.")
             if not yeni_sifre:
                 _sifre_kaydet(yeni_sifre, data["yeniSifre"])
             hesap.update(yeni_sifre)

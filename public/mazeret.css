@@ -60,7 +60,7 @@ label,legend {font-size:.92rem; font-weight:600; display:block}
 .girdi input {padding:0; height:52px; border:none; background:none; width:100%; min-width:0; color:var(--metin); font-size:1.055rem}
 .girdi input:focus,textarea:focus {outline:0}
 ::placeholder {color:var(--soluk); opacity:.72}
-#inp-tc,#inp-kod,#eposta-kod {letter-spacing:.18em}
+#inp-kod,#eposta-kod {letter-spacing:.18em}
 #inp-kod::placeholder {letter-spacing:normal}
 .hesap-secimleri {display:flex; flex-wrap:wrap; gap:0 12px; justify-content:space-between; margin-top:12px}
 .hesap-secimleri button {min-height:44px; margin-inline:auto}

@@ -2,7 +2,7 @@
 Mazeret Portalı — personelin kendi mazeret/izin bildirimini girmesi.
 
 Personel girişini portal_hesap doğrular. TC son 6 yalnızca ilk hesap
-kurulumunda yönetici koduyla birlikte kullanılır.
+kurulumunda telefon numarasıyla birlikte kullanılır.
 
     kadro/{telHash}  ->  { ad, sicil, birim, aktif, tcSon6Hash }
 
