@@ -277,6 +277,27 @@ class PortalEmulatorTest(unittest.TestCase):
         # Eski mazeret günleri yeni bildirimler için tekrar açık.
         self.assertTrue(self._yaz("test", [dict(yeni, gunler=[3, 5])], "ip", args[3])[0]["otomatik"])
 
+    def test_nobet_izni_takvim_gecmis_ve_tur_degistirme(self):
+        pid, satirlar, ip, simdi = self._paket()
+        ilk = self._yaz(pid, [satirlar[1]], ip, simdi)[0]
+        izin = dict(satirlar[1], tur="nobetizni")
+        onay = self._yaz(pid, [izin], ip, simdi, kp.duzeltme_dogrula(ilk, 2026, 12))[0]
+        self.assertTrue(onay["otomatik"])
+        takvim = kp.takvim_bildirimleri(pid)
+        self.assertEqual(takvim, [{k: v for k, v in onay.items() if k != "tekrar"}])
+        kaynak = kp.duzeltme_dogrula(onay, 2026, 12)
+        for tur in ("yillik", "mazeret"):
+            with self.assertRaises(kp.BildirimEngeli) as hata:
+                self._yaz(pid, [dict(izin, tur=tur, gunler=[6])], ip, simdi, kaynak)
+            self.assertEqual(hata.exception.durum, 409)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz(pid, [dict(izin, tur="yillik", gunler=[5])], ip, simdi)
+        self.assertIn("05.12.2026", str(hata.exception))
+        belge = next(iter(self.db.collection("mazeret_bildirimleri").stream()))
+        self._yaz(None, [izin], "", simdi + timedelta(hours=1), kaynak, yonetici_id=belge.id, sil=True)
+        self.assertEqual(kp.takvim_bildirimleri(pid), [])
+        self.assertEqual(len(list(self.db.collection("mazeret_hareketleri").stream())), 3)
+
     def test_yillik_izin_yonetici_iptali_kapali_ayda_gecmisi_korur(self):
         pid, satirlar, ip, simdi = self._paket()
         izin = satirlar[2]

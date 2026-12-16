@@ -17,7 +17,7 @@ const sure = {baslangic: simdi - 3600000, bitis: simdi + 7200000};
 const sifre = '001234!ö';
 const girisVerisi = {islem: 'giris', telefon: '5550000001', sifre};
 const oturum = {
-  ok: true, token: 'test-oturumu', ad: 'Deniz Örnek', turlar: ['mazeret', 'yillik'],
+  ok: true, token: 'test-oturumu', ad: 'Deniz Örnek', turlar: ['mazeret', 'yillik', 'nobetizni'],
   sunucuZamani: simdi, oturumBitis: simdi + 1800000, epostaDurumu: 'yok', hatirlandi: false, tercihler: [],
   aylar: [{yil: 2027, ay: 12}, {yil: 2028, ay: 1}, {yil: 2028, ay: 2}].map(a => ({...a, ...sure}))
 };
@@ -441,7 +441,7 @@ portalTest('Personel formu dönem bağlantısını açar, farklı ayların tasla
   assert.equal(await p.inputValue('#inp-sifre'), '');
   assert.equal(await p.textContent('#ay-adi'), 'Şubat 2028');
   assert.deepEqual(await p.locator('#tur-secici input').evaluateAll(inputs => inputs.map(i => i.value)),
-    ['mazeret', 'yillik']);
+    ['mazeret', 'yillik', 'nobetizni']);
   assert.equal(await p.locator('.gun').count(), 29);
   await p.click('[data-gun="29"]');
   await p.click('#btn-aralik');
@@ -913,76 +913,114 @@ portalTest('Mazeret ve mazeret düzeltmesi otomatik onayla takvime yansır', asy
   assert.equal(await p.locator('.mazeret-sil').count(), 1);
 });
 
-portalTest('Yıllık izin silinemez veya mazerete dönüştürülemez, gün düzeltmesi otomatik kabul edilir', async t => {
-  const ay = {yil: 2027, ay: 12};
-  const yillik = {...ay, tur: 'yillik', gunler: [3], referans: 'IZIN03', durum: 'onaylandi', otomatik: true};
-  const kimlik = {...oturum, bildirimler: [yillik]};
-  const {p, istekler} = await sayfa(t, '/mazeret.html', [
-    {json: {ok: true, ...yillik, gunler: [4], referans: 'IZIN04'}}
-  ], kimlik);
+portalTest('Tarihli nöbet izni Nİ olarak kaydedilir ve aylık mesai tercihinden bağımsızdır', async t => {
+  const ay = {yil:2027, ay:12};
+  const {p,istekler} = await sayfa(t, '/mazeret.html', [], {
+    ...oturum, tercihler:[{...ay,tercih:'mesai'}]
+  });
   await giris(p);
-  assert.ok(await p.isHidden('#takvim-uyari'));
-  assert.equal(await p.locator('.mazeret-sil').count(), 0);
-  await p.click('#takvim-satirlari button:has-text("Düzelt")');
-  assert.ok(await p.isDisabled('[value="mazeret"]'));
-  assert.match(await p.textContent('#tur-bilgisi'), /nöbet planı için otomatik kabul edilir.*resmî izin/);
-  assert.match(await p.textContent('#tur-bilgisi'), /yöneticinize başvurun/);
-  await p.click('[data-gun="3"]');
-  await p.click('[data-gun="4"]');
+  await p.check('[name=tur][value=nobetizni]');
+  assert.match(await p.textContent('#tur-bilgisi'), /Aylık mesai tercihiniz değişmez/);
+  await p.click('[data-gun="17"]');
+  assert.equal(await p.textContent('[data-gun="17"]'), '17Nİ');
+  assert.match(await p.textContent('#takvim-anahtar'), /Nİ Nöbet izni/);
+  for (const w of [320,390,1280]) await gorunum(p,'nobet-izni',w);
   await p.click('#btn-listeye-ekle');
+  await p.click('#btn-incele');
+  assert.equal(await p.textContent('#ozet-tur'), 'Nöbet izni');
   await p.click('#btn-gonder');
   await p.waitForSelector('#kart-basari');
   assert.match(await p.textContent('#onay-bilgisi'), /Nöbet planı için otomatik kabul edildi/);
   await p.click('#btn-yeni');
-  assert.equal(await p.getAttribute('[data-gun="3"]', 'data-durum'), '');
-  assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
-  assert.equal(await p.textContent('[data-gun="4"]'), '4Yİ');
-  assert.equal(await p.locator('.mazeret-sil').count(), 0);
-  assert.ok(await p.isEnabled('[value="mazeret"]'));
-  assert.equal(istekler[1][1].duzeltme.referans, 'IZIN03');
+  assert.match(await p.getAttribute('[data-gun="17"]','aria-label'), /Nöbet izni, Kabul edildi/);
+  assert.ok(await p.isChecked('[name=tercih][value=mesai]'));
+  assert.equal(await p.locator('.mazeret-sil').count(),0);
+  assert.deepEqual(istekler.slice(1), [['/mazeret_bildir', {...ay,token:oturum.token,tur:'nobetizni',gunler:[17],not:''}]]);
 });
 
-portalTest('Mazereti yıllık izne çevirme otomatik kabul edilir, ardından iptal yetkisi yöneticidedir', async t => {
-  const eski = {tur: 'mazeret', gunler: [4], referans: 'DEG004', durum: 'onaylandi'};
-  const kimlik = {...oturum, bildirimler: [{...eski, yil: 2027, ay: 12, otomatik: true}]};
-  const {p, istekler} = await sayfa(t, '/mazeret.html', [], kimlik);
-  await giris(p);
-  await p.click('#takvim-satirlari button:has-text("Düzelt")');
-  await p.check('[value="yillik"]');
-  await p.click('#btn-listeye-ekle');
-  assert.match(await p.textContent('#kontrol-aciklama'), /nöbet planı için otomatik kabul edilir/);
-  await p.click('#btn-gonder');
-  await p.waitForSelector('#kart-basari');
-  await p.click('#btn-yeni');
-  assert.deepEqual(istekler[1][1].duzeltme, eski);
-  assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
-  assert.equal(await p.textContent('[data-gun="4"]'), '4Yİ');
-  assert.equal(await p.locator('.mazeret-sil').count(), 0);
-  await p.click('#takvim-satirlari button:has-text("Düzelt")');
-  assert.ok(await p.isDisabled('[value="mazeret"]'));
-});
+const izinTurleri = [
+  {tur:'yillik', ad:'Yıllık İzin', kod:'Yİ', alan:'yillikIzinler'},
+  {tur:'nobetizni', ad:'Nöbet İzni', kod:'Nİ', alan:'nobetIzinleri'}
+];
 
-portalTest('Bekleyen veya reddedilen eski bir değişiklik üzerinden geçerli yıllık izin kaldırılamaz', async t => {
-  const bildirimler = ['bekliyor','reddedildi'].map((durum, i) => ({
-    yil: 2027, ay: 12, tur: 'mazeret', gunler: [3+i], referans: 'ESKI0'+i, durum,
-    oncekiOnay: {tur: 'yillik', gunler: [6+i], referans: 'IZIN0'+i}
-  }));
-  const {p, istekler} = await sayfa(t, '/mazeret.html', [], {...oturum, bildirimler});
-  await giris(p);
-  assert.equal(await p.locator('.mazeret-sil').count(), 0);
-  for (const i of [0,1]) {
-    await p.locator('#takvim-satirlari button:has-text("Düzelt")').nth(i).click();
+for (const {tur,ad,kod} of izinTurleri) {
+  portalTest(`${ad} silinemez veya başka türe dönüştürülemez, gün ve not düzeltmesi otomatik kabul edilir`, async t => {
+    const ay = {yil: 2027, ay: 12};
+    const izin = {...ay, tur, gunler: [3], referans: 'IZIN03', durum: 'onaylandi', otomatik: true};
+    const kimlik = {...oturum, bildirimler: [izin]};
+    const {p, istekler} = await sayfa(t, '/mazeret.html', [
+      {json: {ok: true, ...izin, gunler: [4], referans: 'IZIN04'}}
+    ], kimlik);
+    await giris(p);
+    assert.ok(await p.isHidden('#takvim-uyari'));
+    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    await p.click('#takvim-satirlari button:has-text("Düzelt")');
     assert.ok(await p.isDisabled('[value="mazeret"]'));
-    assert.ok(await p.isChecked('[value="yillik"]'));
-    assert.equal(await p.textContent('#secim-gunler'), String(6+i));
-    await p.click('#btn-vazgec');
+    assert.deepEqual(await p.locator('#tur-secici input:enabled').evaluateAll(inputs => inputs.map(r => r.value)), [tur]);
+    assert.match(await p.textContent('#tur-bilgisi'), /nöbet planı için otomatik kabul edilir.*resmî izin/);
+    assert.match(await p.textContent('#tur-bilgisi'), /yöneticinize başvurun/);
+    await p.click('[data-gun="3"]');
+    await p.click('[data-gun="4"]');
+    await p.fill('#inp-not','Tarih düzeltmesi');
+    await p.click('#btn-listeye-ekle');
+    await p.click('#btn-gonder');
+    await p.waitForSelector('#kart-basari');
+    assert.match(await p.textContent('#onay-bilgisi'), /Nöbet planı için otomatik kabul edildi/);
+    await p.click('#btn-yeni');
+    assert.equal(await p.getAttribute('[data-gun="3"]', 'data-durum'), '');
+    assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
+    assert.equal(await p.textContent('[data-gun="4"]'), '4' + kod);
+    assert.equal(await p.locator('.mazeret-sil').count(), 0);
     assert.ok(await p.isEnabled('[value="mazeret"]'));
-  }
-  await p.click('[data-gun="4"]');
-  await p.click('#btn-incele');
-  assert.match(await p.textContent('#uyari'), /yöneticinize başvurun/);
-  assert.equal(istekler.length, 1);
-});
+    assert.equal(istekler[1][1].duzeltme.referans, 'IZIN03');
+    assert.equal(istekler[1][1].tur, tur);
+    assert.equal(istekler[1][1].not, 'Tarih düzeltmesi');
+  });
+
+  portalTest(`Mazeret → ${ad} otomatik kabul edilir, ardından iptal yetkisi yöneticidedir`, async t => {
+    const eski = {tur: 'mazeret', gunler: [4], referans: 'DEG004', durum: 'onaylandi'};
+    const kimlik = {...oturum, bildirimler: [{...eski, yil: 2027, ay: 12, otomatik: true}]};
+    const {p, istekler} = await sayfa(t, '/mazeret.html', [], kimlik);
+    await giris(p);
+    await p.click('#takvim-satirlari button:has-text("Düzelt")');
+    await p.check('[value="' + tur + '"]');
+    await p.click('#btn-listeye-ekle');
+    assert.match(await p.textContent('#kontrol-aciklama'), /nöbet planı için otomatik kabul edilir/);
+    await p.click('#btn-gonder');
+    await p.waitForSelector('#kart-basari');
+    await p.click('#btn-yeni');
+    assert.deepEqual(istekler[1][1].duzeltme, eski);
+    assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
+    assert.equal(await p.textContent('[data-gun="4"]'), '4' + kod);
+    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    await p.click('#takvim-satirlari button:has-text("Düzelt")');
+    assert.ok(await p.isDisabled('[value="mazeret"]'));
+    assert.deepEqual(await p.locator('#tur-secici input:enabled').evaluateAll(inputs => inputs.map(r => r.value)), [tur]);
+  });
+
+  portalTest(`${ad} bekleyen veya reddedilen eski bir değişiklik üzerinden kaldırılamaz`, async t => {
+    const bildirimler = ['bekliyor','reddedildi'].map((durum, i) => ({
+      yil: 2027, ay: 12, tur: 'mazeret', gunler: [3+i], referans: 'ESKI0'+i, durum,
+      oncekiOnay: {tur, gunler: [6+i], referans: 'IZIN0'+i}
+    }));
+    const {p, istekler} = await sayfa(t, '/mazeret.html', [], {...oturum, bildirimler});
+    await giris(p);
+    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    for (const i of [0,1]) {
+      await p.locator('#takvim-satirlari button:has-text("Düzelt")').nth(i).click();
+      assert.ok(await p.isDisabled('[value="mazeret"]'));
+      assert.deepEqual(await p.locator('#tur-secici input:enabled').evaluateAll(inputs => inputs.map(r => r.value)), [tur]);
+      assert.ok(await p.isChecked('[value="' + tur + '"]'));
+      assert.equal(await p.textContent('#secim-gunler'), String(6+i));
+      await p.click('#btn-vazgec');
+      assert.ok(await p.isEnabled('[value="mazeret"]'));
+    }
+    await p.click('[data-gun="4"]');
+    await p.click('#btn-incele');
+    assert.match(await p.textContent('#uyari'), /yöneticinize başvurun/);
+    assert.equal(istekler.length, 1);
+  });
+}
 
 portalTest('Eksik, karışmış veya silmeye ait yanıtla tek bildirim kaydedilmiş sayılmaz', async t => {
   const kayit = {ok: true, yil: 2027, ay: 12, gunler: [5], tur: 'mazeret', referans: 'KAY005', durum: 'onaylandi'};
@@ -1329,61 +1367,63 @@ portalTest('Mazeret defteri doğrulanamayan tarihlerde yazmayı kapatır ve yeni
   assert.ok(await p.isEnabled('#portal-bitis'));
 });
 
-portalTest('Yıllık izin çizelgeye otomatik gelir ve yönetici yalnız onay verirse iptal edilir', async t => {
-  const {p} = await sayfa(t, '/index.html');
-  await p.clock.setFixedTime(new Date('2027-12-01T10:00:00Z'));
-  await p.evaluate(() => {
-    const yil = 2027, ay = 12, uid = 'ornek-yonetici';
-    const baslangic = {toMillis: () => Date.now() - 7200000};
-    const bitis = {toMillis: () => Date.now() - 3600000};
-    auth = {currentUser: {uid, isAnonymous: false}};
-    db = {collection: () => ({doc: () => ({get: async () => ({exists: true,
-      data: () => ({yil, ay, baslangic, bitis})})})})};
-    getYilAy = () => ({yil, ay});
-    veriYuklendi = true;
-    aktifDonem = {yil, ay};
-    personelListesi = [{id: 1, ad: 'Ada Örnek', sicil: '007', mazeretler: [2], yillikIzinler: [3]}];
-    const kayit = {ad: 'Ada Örnek', sicil: '007', yil, ay, tur: 'yillik', gunler: [5, 6],
-      durum: 'onaylandi', otomatik: true, id: 'a'.repeat(32), kadroDocId: 'b'.repeat(64), referans: 'IZIN56'};
-    portalIzleme = {yil, ay, uid, kayitlar: [kayit], hareketler: [], kapandi: true, gecmis: []};
-    _donemBulutRevizyonlari.set(getStorageKey(uid, yil, ay), 1);
-    kaydet = () => {};
-    window.islemler = [];
-    authFetch = async (url, opts) => {
-      const veri = JSON.parse(opts.body);
-      window.islemler.push([url, veri]);
-      portalIzleme.hareketler.push({ad: kayit.ad, sicil: kayit.sicil, yil, ay, eylem: 'sil',
-        kaynak: 'yonetici', onceki: kayit, sonraki: null, zaman: {toMillis: () => Date.now()}});
-      portalIzleme.kayitlar = [];
-      return {ok: true, json: async () => ({ok: true, silindi: true, yil, ay, tur: kayit.tur,
-        gunler: kayit.gunler, referans: kayit.referans})};
-    };
-    portalEsitle();
-    portalModalCiz(yil, ay);
+for (const {tur,ad,alan} of izinTurleri) {
+  portalTest(`${ad} çizelgeye otomatik gelir ve yönetici yalnız onay verirse iptal edilir`, async t => {
+    const {p} = await sayfa(t, '/index.html');
+    await p.clock.setFixedTime(new Date('2027-12-01T10:00:00Z'));
+    await p.evaluate(({tur,alan}) => {
+      const yil = 2027, ay = 12, uid = 'ornek-yonetici';
+      const baslangic = {toMillis: () => Date.now() - 7200000};
+      const bitis = {toMillis: () => Date.now() - 3600000};
+      auth = {currentUser: {uid, isAnonymous: false}};
+      db = {collection: () => ({doc: () => ({get: async () => ({exists: true,
+        data: () => ({yil, ay, baslangic, bitis})})})})};
+      getYilAy = () => ({yil, ay});
+      veriYuklendi = true;
+      aktifDonem = {yil, ay};
+      personelListesi = [{id: 1, ad: 'Ada Örnek', sicil: '007', mazeretler: [2], [alan]: [3]}];
+      const kayit = {ad: 'Ada Örnek', sicil: '007', yil, ay, tur, gunler: [5, 6],
+        durum: 'onaylandi', otomatik: true, id: 'a'.repeat(32), kadroDocId: 'b'.repeat(64), referans: 'IZIN56'};
+      portalIzleme = {yil, ay, uid, kayitlar: [kayit], hareketler: [], kapandi: true, gecmis: []};
+      _donemBulutRevizyonlari.set(getStorageKey(uid, yil, ay), 1);
+      kaydet = () => {};
+      window.islemler = [];
+      authFetch = async (url, opts) => {
+        const veri = JSON.parse(opts.body);
+        window.islemler.push([url, veri]);
+        portalIzleme.hareketler.push({ad: kayit.ad, sicil: kayit.sicil, yil, ay, eylem: 'sil',
+          kaynak: 'yonetici', onceki: kayit, sonraki: null, zaman: {toMillis: () => Date.now()}});
+        portalIzleme.kayitlar = [];
+        return {ok: true, json: async () => ({ok: true, silindi: true, yil, ay, tur: kayit.tur,
+          gunler: kayit.gunler, referans: kayit.referans})};
+      };
+      portalEsitle();
+      portalModalCiz(yil, ay);
+    }, {tur,alan});
+    assert.deepEqual(await p.evaluate(alan => personelListesi[0][alan], alan), [3, 5, 6]);
+    assert.equal(await p.textContent('#portal-durum'), 'Kapalı');
+    await p.click('#portal-aktif-baslik');
+    const aktif = p.locator('#portal-aktif'), iptal = aktif.locator('[data-sil]');
+    assert.ok((await aktif.textContent()).includes(ad));
+    assert.equal(await aktif.locator('[data-duzenle]').innerText(), 'Düzenle');
+    assert.equal(await iptal.innerText(), 'İptal et');
+    p.once('dialog', d => d.dismiss());
+    await iptal.click();
+    assert.deepEqual(await p.evaluate(() => window.islemler), []);
+    assert.deepEqual(await p.evaluate(alan => personelListesi[0][alan], alan), [3, 5, 6]);
+    p.once('dialog', d => d.accept());
+    await iptal.click();
+    const islemler = await p.evaluate(() => window.islemler);
+    assert.equal(islemler.length, 1);
+    assert.match(islemler[0][0], /mazeret_bildir$/);
+    assert.deepEqual(islemler[0][1], {yil: 2027, ay: 12, tur, gunler: [5, 6],
+      yoneticiId: 'a'.repeat(32), sil: true,
+      duzeltme: {tur, gunler: [5, 6], referans: 'IZIN56', durum: 'onaylandi'}});
+    assert.deepEqual(await p.evaluate(alan => personelListesi[0][alan], alan), [3]);
+    assert.deepEqual(await p.evaluate(() => personelListesi[0].mazeretler), [2]);
+    assert.equal(await aktif.locator('button').count(), 0);
   });
-  assert.deepEqual(await p.evaluate(() => personelListesi[0].yillikIzinler), [3, 5, 6]);
-  assert.equal(await p.textContent('#portal-durum'), 'Kapalı');
-  await p.click('#portal-aktif-baslik');
-  const aktif = p.locator('#portal-aktif'), iptal = aktif.locator('[data-sil]');
-  assert.match(await aktif.textContent(), /Yıllık İzin/);
-  assert.equal(await aktif.locator('[data-duzenle]').innerText(), 'Düzenle');
-  assert.equal(await iptal.innerText(), 'İptal et');
-  p.once('dialog', d => d.dismiss());
-  await iptal.click();
-  assert.deepEqual(await p.evaluate(() => window.islemler), []);
-  assert.deepEqual(await p.evaluate(() => personelListesi[0].yillikIzinler), [3, 5, 6]);
-  p.once('dialog', d => d.accept());
-  await iptal.click();
-  const islemler = await p.evaluate(() => window.islemler);
-  assert.equal(islemler.length, 1);
-  assert.match(islemler[0][0], /mazeret_bildir$/);
-  assert.deepEqual(islemler[0][1], {yil: 2027, ay: 12, tur: 'yillik', gunler: [5, 6],
-    yoneticiId: 'a'.repeat(32), sil: true,
-    duzeltme: {tur: 'yillik', gunler: [5, 6], referans: 'IZIN56', durum: 'onaylandi'}});
-  assert.deepEqual(await p.evaluate(() => personelListesi[0].yillikIzinler), [3]);
-  assert.deepEqual(await p.evaluate(() => personelListesi[0].mazeretler), [2]);
-  assert.equal(await aktif.locator('button').count(), 0);
-});
+}
 
 portalTest('WhatsApp özeti yalnız kapalı defterin ayını ve anonim toplamları içerir, mesaj göndermez', async t => {
   const {p, istekler} = await sayfa(t, '/index.html');

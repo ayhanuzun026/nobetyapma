@@ -776,6 +776,7 @@
     .portal-satir > strong { font-size:16px; flex-basis:160px; }
     .portal-etiket { display:inline-block; padding:4px 10px; border-radius:99px; font-size:12px; font-weight:700; color:#1e40af; background:#e8efff; }
     .portal-yillik { color:#065f46; background:#dcfce7; }
+    .portal-nobetizni { color:#9a3412; background:#ffedd5; }
     .portal-rapor { color:#6b21a8; background:#f3e8ff; }
     .portal-tarih { margin-top:10px; font-weight:650; }
     .portal-not { margin-top:8px; white-space:pre-wrap; font-size:13px; color:#334155; }
@@ -5166,7 +5167,12 @@
     // ============================================
     // MAZERET PORTALI (personel self-servis) — yönetici tarafı
     // ============================================
-    // Yeni mazeret ve yıllık izin bildirimleri nöbet planına otomatik işlenir.
+    // Tarihli bildirimler nöbet planına otomatik işlenir. Aylık tercihler ayrıdır.
+    const PORTAL_TURLERI = {
+      mazeret: {alan:'mazeretler', etiket:'Mazeret', sinif:''},
+      yillik: {alan:'yillikIzinler', etiket:'Yıllık İzin', sinif:'portal-yillik'},
+      nobetizni: {alan:'nobetIzinleri', etiket:'Nöbet İzni', sinif:'portal-nobetizni'}
+    };
 
     const PORTAL_DOSYA = 'mazeret.html';
     const BACKEND_URL_HESAP = 'https://us-central1-nobetyap-29acf.cloudfunctions.net/kadro_dogrula';
@@ -5187,7 +5193,7 @@
     }
 
     function portalTurEtiketi(tur) {
-      return tur === 'yillik' ? 'Yıllık İzin' : tur === 'rapor' ? 'Rapor' : 'Mazeret';
+      return tur === 'rapor' ? 'Rapor' : PORTAL_TURLERI[tur]?.etiket || 'Geçersiz tür';
     }
 
     // Bildirimi personel satırıyla eşleştir: önce sicil, sonra normalleştirilmiş ad
@@ -5320,7 +5326,8 @@
     function portalKapanisMetni(yil, ay, kayitlar) {
       // Kimlik yalnız kişi ve günleri tekilleştirmede kullanılır. Paylaşıma
       // hiçbir başvuru alanı, kişisel tarih, not veya referans eklenmez.
-      const kisiler = new Set(), gunler = {mazeret:new Set(), yillik:new Set()};
+      const kisiler = new Set();
+      const gunler = Object.fromEntries(Object.keys(PORTAL_TURLERI).map(tur => [tur, new Set()]));
       for (const b of kayitlar) {
         const k = portalEtkinKayit(b);
         if (!k || b.yil !== yil || b.ay !== ay) continue;
@@ -5333,8 +5340,8 @@
         `${AY_ISIMLERI[ay]} ${yil} nöbet planı için mazeret defteri kapandı.`,
         '',
         `Geçerli kaydı olan personel · ${kisiler.size}`,
-        `Mazeret · ${gunler.mazeret.size} kişi-gün`,
-        `Yıllık izin · ${gunler.yillik.size} kişi-gün`,
+        ...Object.entries(PORTAL_TURLERI).map(([tur, {alan}]) =>
+          `${PORTAL_ISARETLER[alan]} · ${gunler[tur].size} kişi-gün`),
         '',
         'Bu toplamlar portaldaki geçerli bildirimleri kapsar. Lütfen kendi kaydınızı kontrol edin. Bir hata varsa yöneticiye özelden bildirin.',
         portalBaglantisi(yil, ay).adres
@@ -5785,19 +5792,19 @@
 
     function portalEtkinKayit(b) {
       const onay = b.durum === 'onaylandi' ? b : b.oncekiOnay;
-      return onay?.tur === 'mazeret' || onay?.tur === 'yillik' ? onay : null;
+      return Object.hasOwn(PORTAL_TURLERI, onay?.tur) ? onay : null;
     }
 
     // Türsüz izler önceki sürümde yalnız mazeretler için oluşturuldu.
     function portalIz(pid, kayit, gunler) {
       const iz = {pid, ref:kayit.referans, gunler};
-      if (kayit.tur === 'yillik') iz.tur = 'yillik';
+      if (kayit.tur !== 'mazeret') iz.tur = kayit.tur;
       return iz;
     }
 
     function portalAktarimPlani(bildirimler, hareketler, izler) {
       const sorunlar = new Set(), yeniIzler = [];
-      const alanlar = ['mazeretler', 'yillikIzinler'];
+      const alanlar = Object.values(PORTAL_TURLERI).map(t => t.alan);
       const yeniGunler = new Map(personelListesi.map(p => [p, Object.fromEntries(
         alanlar.map(alan => [alan, new Set((p[alan] || []).map(Number))])
       )]));
@@ -5918,7 +5925,7 @@
         for (const satir of plan.degisen) satir.p[satir.alan] = satir.gunler;
         if (plan.degisen.length) {
           mazeretDegisti = true;
-          hedefleriBayatIsaretle('Personelin mazeret veya yıllık izin günleri değişti.');
+          hedefleriBayatIsaretle('Personelin mazeret veya izin günleri değişti.');
           if (currentStep === 4) mazeretGridOlustur();
           if (currentStep === 5) hedefTablosuGuncelle();
         }
@@ -5995,24 +6002,24 @@
         .sort((a,b) => String(a.ad || '').localeCompare(String(b.ad || ''),'tr'));
       const eslesir = b => !ara || portalAdNormalize([b.ad, b.sicil, b.referans, b.onceki?.referans,
         b.sonraki?.referans, b.oncekiOnay?.referans].join(' ')).includes(ara);
-      alan('aktif-baslik').textContent = `Kabul edilen mazeretler ve yıllık izinler (${kayitlar.length})`;
+      alan('aktif-baslik').textContent = `Kabul edilen mazeretler ve izinler (${kayitlar.length})`;
       const acik = kayitlar.filter(eslesir);
       alan('aktif').innerHTML = acik.map((b,i) => {
         const k = portalEtkinKayit(b);
         const duzenlenir = !CANLI_TEST_MODU && !takip.hata && b.durum === 'onaylandi';
-        const yillik = k.tur === 'yillik';
+        const izin = k.tur !== 'mazeret';
         return `<div class="portal-satir">
           <div><strong>${escapeHtml(b.ad)} · ${escapeHtml(k.gunler.join(', '))} ${AY_ISIMLERI[b.ay]}</strong>
-          <span class="portal-etiket ${yillik ? 'portal-yillik' : ''}">${portalTurEtiketi(k.tur)}</span>
+          <span class="portal-etiket ${PORTAL_TURLERI[k.tur].sinif}">${portalTurEtiketi(k.tur)}</span>
           <small>${escapeHtml(k.referans)} · ${k.otomatik ? 'Otomatik kabul' : 'Onaylandı'}</small>
           ${duzenlenir && b.not ? `<small class="portal-not">${escapeHtml(b.not)}</small>` : ''}
           ${b.durum !== 'onaylandi' ? '<small>Önceki onay geçerli. Değişiklik talebini inceleyin.</small>' : ''}</div>
           ${duzenlenir ? `<div class="portal-eylem">
             <button type="button" class="btn btn-secondary" data-duzenle="${i}">Düzenle</button>
-            <button type="button" class="btn portal-reddet" data-sil="${i}">${yillik ? 'İptal et' : 'Sil'}</button>
+            <button type="button" class="btn portal-reddet" data-sil="${i}">${izin ? 'İptal et' : 'Sil'}</button>
           </div>` : ''}
         </div>`;
-      }).join('') || '<p>Gösterilecek mazeret veya yıllık izin yok.</p>';
+      }).join('') || '<p>Gösterilecek mazeret veya izin yok.</p>';
       alan('aktif').querySelectorAll('button').forEach(btn => {
         btn.onclick = () => {
           if (btn.dataset.sil !== undefined) return portalYoneticiDegistir(acik[btn.dataset.sil], true);
@@ -6051,8 +6058,8 @@
       const gunler = sil ? b.gunler : [...new Set(girdi.value.trim().split(/[,\s]+/).map(Number))].sort((a,b) => a-b);
       if (!portalGunleri({yil,ay,gunler}).length) return alert('Bu ayın günlerini virgülle ayırarak girin.');
       if (!sil && gunler.join() === b.gunler.join()) return alert('Günlerde değişiklik yok.');
-      const yillik = tur === 'yillik';
-      const metin = sil ? (yillik ? 'Nöbet planındaki yıllık izin bildirimi iptal edilecek.' : 'Mazeret silinecek.')
+      const ad = PORTAL_ISARETLER[portalIsaretAlani(tur)];
+      const metin = sil ? (tur === 'mazeret' ? 'Mazeret silinecek.' : `${ad} bildirimi iptal edilecek.`)
         : `Yeni günler · ${gunler.join(', ')}`;
       const p = portalPersonelBul(b).personel;
       const iz = portalIzleri.find(i => i.pid === p?.id && i.ref === referans && (i.tur || 'mazeret') === tur);
@@ -6072,9 +6079,8 @@
         }
         if (modal === _portalPencere) {
           modal.querySelector('#portal-duzelt').hidden = true;
-          modal.querySelector('#portal-arsiv-mesaj').textContent = yillik
-            ? (sil ? 'Yıllık izin iptal edildi.' : 'Yıllık izin güncellendi.')
-            : (sil ? 'Mazeret silindi.' : 'Mazeret güncellendi.');
+          modal.querySelector('#portal-arsiv-mesaj').textContent = !sil ? `${ad} güncellendi.`
+            : tur === 'mazeret' ? 'Mazeret silindi.' : `${ad} iptal edildi.`;
           modal.ozetSifirla();
         }
       } catch (e) {
@@ -6138,7 +6144,7 @@
     }
 
     function portalIsaretAlani(tur) {
-      return tur === 'yillik' ? 'yillikIzinler' : tur === 'rapor' ? 'raporlar' : tur === 'mazeret' ? 'mazeretler' : null;
+      return tur === 'rapor' ? 'raporlar' : PORTAL_TURLERI[tur]?.alan || null;
     }
 
     function portalGunleri(b) {
@@ -6210,7 +6216,7 @@
              ${personelListesi.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.ad)}${p.sicil ? ' · ' + escapeHtml(p.sicil) : ''}</option>`).join('')}
            </select>`;
       const turGecerli = !!portalIsaretAlani(b.tur);
-      const etiket = b.tur === 'yillik' ? 'portal-yillik' : b.tur === 'rapor' ? 'portal-rapor' : '';
+      const etiket = b.tur === 'rapor' ? 'portal-rapor' : PORTAL_TURLERI[b.tur]?.sinif || '';
       const fark = portalDegisiklikler(b, personel);
       return `<article class="portal-kart" data-idx="${i}">
         <div>
@@ -6335,8 +6341,8 @@
               </div>
               <div id="portal-ozet-mesaj" class="portal-bilgi" role="status"></div>
               <div id="portal-dosya">
-                <strong>İsimli mazeret ve yıllık izin listesi</strong>
-                <div class="portal-bilgi">Excel’de geçerli portal kayıtları ad soyad ve günlere göre MZ ve Yİ olarak gösterilir. Notlar ve iletişim bilgileri eklenmez. Kayıt yoksa boş şablon indirilir.</div>
+                <strong>İsimli mazeret ve izin listesi</strong>
+                <div class="portal-bilgi">Excel’de ad soyad ve günlere göre mazeret (MZ), yıllık izin (Yİ) ve nöbet izni (Nİ) gösterilir. Notlar ve iletişim bilgileri eklenmez. Kayıt yoksa boş şablon indirilir.</div>
                 <div class="portal-eylem">
                   <button type="button" class="btn btn-success" id="portal-dosya-indir">Excel indir</button>
                   <button type="button" class="btn btn-secondary" id="portal-dosya-paylas" hidden>Dosyayı paylaş</button>
@@ -6349,7 +6355,7 @@
             <div id="portal-sorunlar" class="portal-dikkat" role="status" hidden></div>
             <section class="portal-arsiv">
               <strong>${donem} · Mazeret ve yıllık izin yönetimi</strong>
-              <div class="portal-bilgi">Yeni mazeretler ve yıllık izinler nöbet takvimine otomatik işlenir. Bu işlem resmî izin onayı yerine geçmez. Defter kapandıktan sonra da kayıtları düzenleyebilir veya iptal edebilirsiniz.</div>
+              <div class="portal-bilgi">Mazeret, yıllık izin ve nöbet izni günleri nöbet takvimine otomatik işlenir. Bu işlem resmî izin onayı yerine geçmez. Defter kapandıktan sonra da kayıtları düzenleyebilir veya iptal edebilirsiniz.</div>
               <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Kabul edilen mazeret ve geçmişte ara">
               <div id="portal-arsiv-mesaj" role="status"></div>
               <div id="portal-duzelt" hidden>
@@ -6360,7 +6366,7 @@
                   <button type="button" class="btn btn-secondary" id="portal-duzelt-vazgec">Vazgeç</button>
                 </div>
               </div>
-              <details><summary id="portal-aktif-baslik">Kabul edilen mazeretler ve yıllık izinler</summary><div id="portal-aktif"></div></details>
+              <details><summary id="portal-aktif-baslik">Kabul edilen mazeretler ve izinler</summary><div id="portal-aktif"></div></details>
               <details><summary>Bildirim geçmişi · Türkiye saati</summary><div id="portal-gecmis-liste"></div></details>
             </section>
             <strong>${donem} · Bekleyen bildirimler</strong>
@@ -6368,7 +6374,7 @@
               <input id="portal-ara" type="search" autocomplete="off" placeholder="Ad, sicil veya referans" aria-label="Ad, sicil veya referans ara">
               <select id="portal-tur" aria-label="Bildirim türü">
                 <option value="">Tüm türler</option><option value="mazeret">Mazeret</option>
-                <option value="yillik">Yıllık izin</option><option value="rapor">Rapor</option>
+                <option value="yillik">Yıllık izin</option><option value="nobetizni">Nöbet izni</option><option value="rapor">Rapor</option>
               </select>
               <button type="button" id="portal-yenile" class="btn btn-secondary"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Yenile</button>
               <button type="button" id="portal-temizle" class="btn btn-secondary" hidden>Temizle</button>
@@ -6530,7 +6536,7 @@
         const personeller = personelListesi.map(p => p === personel ? guncel : p);
         const eskiRef = bildirim.oncekiOnay?.referans;
         const izler = portalIzleri.filter(iz => iz.pid !== personel.id || iz.ref !== eskiRef);
-        if (bildirim.tur === 'mazeret' || bildirim.tur === 'yillik') {
+        if (Object.hasOwn(PORTAL_TURLERI, bildirim.tur)) {
           const yeniGunler = gunler.filter(gun => !personel[alan]?.some(g => Number(g) === gun)
             || portalIzleri.some(iz => iz.pid === personel.id && iz.ref === eskiRef &&
               (iz.tur || 'mazeret') === bildirim.tur && iz.gunler.includes(gun)));

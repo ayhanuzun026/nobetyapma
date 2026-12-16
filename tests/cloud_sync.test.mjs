@@ -476,6 +476,51 @@ test('otomatik yıllık izin düzeltme ve iptalinde yalnız portal günleri değ
   assert.deepEqual(son.personelListesi[0].egitimler, [7,9]);
 });
 
+test('nöbet izni yalnız uygun günlere işlenir, düzeltme ve iptal elle eklenen günlere dokunmaz', async () => {
+  const {pc, server} = await portalBrowser();
+  pc.run(`
+    const kisi = personelListesi[0];
+    kisi.mazeretler = [1]; kisi.yillikIzinler = [2]; kisi.nobetIzinleri = [3]; kisi.sabitler = [4];
+    manuelAtamalar = [{personelId:kisi.id,gun:5}];
+    const izin = {ad:kisi.ad,yil:2026,ay:9,tur:'nobetizni',gunler:[1,2,3,4,5,6,7,8],
+      durum:'onaylandi',referans:'NI1000',otomatik:true};
+    const iz = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],hareketler:[],kayitlar:[izin]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.nobetIzinleri')), [3,6,8]);
+  assert.deepEqual(clone(pc.run('portalIzleri')), [{pid:'person-1',ref:'NI1000',tur:'nobetizni',gunler:[6,8]}]);
+  for (const isaret of ['Mazeret', 'Yıllık izin', 'Sabit nöbet', 'Manuel atama', 'Eğitim']) {
+    assert.ok(pc.run('iz.uyari').includes(isaret));
+  }
+  pc.run(`
+    const yeni = {...izin,gunler:[3,8,11],referans:'NI2000'};
+    iz.kayitlar = [yeni];
+    iz.hareketler.push({ad:kisi.ad,eylem:'duzelt',onceki:izin,sonraki:yeni});
+    portalEsitle()
+  `);
+  await pc.run('bekleyenBulutKaydiniGonder()');
+  const data = server.docs.get(MONTH);
+  assert.deepEqual(data.personelListesi[0].nobetIzinleri, [3,8,11]);
+  assert.deepEqual(data.portalIzleri, [{pid:'person-1',ref:'NI2000',tur:'nobetizni',gunler:[8,11]}]);
+  const tekrar = browser(server);
+  await tekrar.run('yukle({yil:2026, ay:9})');
+  tekrar.run(`
+    portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],kayitlar:[],hareketler:[
+      {ad:personelListesi[0].ad,eylem:'sil',onceki:{tur:'nobetizni',referans:'NI2000',durum:'onaylandi'}}
+    ]};
+    portalEsitle()
+  `);
+  await tekrar.run('bekleyenBulutKaydiniGonder()');
+  const son = server.docs.get(MONTH);
+  assert.deepEqual(son.portalIzleri, []);
+  const kisi = son.personelListesi[0];
+  assert.deepEqual(kisi.nobetIzinleri, [3]);
+  assert.deepEqual(kisi.mazeretler, [1]);
+  assert.deepEqual(kisi.yillikIzinler, [2]);
+  assert.deepEqual(kisi.sabitler, [4]);
+  assert.deepEqual(kisi.egitimler, [7,9]);
+});
+
 test('otomatik mazeret yıllık izne dönüşürken aynı gün çakışma oluşturmaz, elle girilenler korunur', async () => {
   const {pc} = await portalBrowser();
   pc.run(`
@@ -615,6 +660,8 @@ test('kapanış özeti yalnız bu ayın geçerli günlerini sayar, bekleyen değ
       gunler:[8,9],durum:'onaylandi'};
     portalKapanisMetni(2027,2,[
       bildirim, {...bildirim,gunler:[9,10]},
+      {...bildirim,tur:'nobetizni',gunler:[4,7]}, {...bildirim,tur:'nobetizni',gunler:[4]},
+      {...bildirim,tur:'nobetizni',gunler:[3],durum:'bekliyor'},
       {...bildirim,ay:3,gunler:[2]}, {...bildirim,durum:'reddedildi',gunler:[3]},
       {...bildirim,durum:'bekliyor',gunler:[5],oncekiOnay:{tur:'mazeret',gunler:[1,6]}}
     ])
@@ -622,6 +669,7 @@ test('kapanış özeti yalnız bu ayın geçerli günlerini sayar, bekleyen değ
   assert.match(metin, /Geçerli kaydı olan personel · 1\b/);
   assert.match(metin, /Mazeret · 2 kişi-gün/);
   assert.match(metin, /Yıllık izin · 3 kişi-gün/);
+  assert.match(metin, /Nöbet izni · 2 kişi-gün/);
   assert.doesNotMatch(metin, /İsim|gizli-sicil|Hassas/);
 });
 

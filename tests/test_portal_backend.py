@@ -107,7 +107,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(sonuc["aylar"], aylar)
         self.assertIsInstance(sonuc["sunucuZamani"], int)
         self.assertNotIn("gizli", str(sonuc))
-        self.assertEqual(sonuc["turlar"], ["mazeret", "yillik"])
+        self.assertEqual(sonuc["turlar"], ["mazeret", "yillik", "nobetizni"])
         self.assertEqual([x["durum"] for x in sonuc["bildirimler"]],
                          ["bekliyor", "onaylandi", "reddedildi"])
         alanlar = {"yil", "ay", "gunler", "durum", "tur", "referans"}
@@ -726,6 +726,61 @@ class PortalTest(unittest.TestCase):
                              {"tur", "gunler", "referans", "durum", "otomatik"})
             self.assertNotIn("özel not", str(hareket))
 
+    def test_nobet_izni_gun_not_duzeltmesi_izin_turu_ve_cakisma_korumasi(self):
+        belgeler, tx = self._islem()
+        satir = {"yil": 2026, "ay": 12, "gunler": [3], "tur": "mazeret"}
+        ilk = self._gonder(satir)
+        izin = dict(satir, tur="nobetizni", gunler=[4, 5])
+        yeni = self._gonder(dict(izin, duzeltme=ilk))
+        self.assertEqual(yeni["tur"], "nobetizni")
+        self.assertEqual(yeni["durum"], "onaylandi")
+        self.assertTrue(yeni["otomatik"])
+        self.assertEqual(tx.create.call_args.args[1]["onceki"]["tur"], "mazeret")
+        duzeltme = {**izin, "gunler": [5, 6], "not": "düzeltme", "duzeltme": yeni}
+        guncel = self._gonder(duzeltme)
+        self.assertEqual(self._gonder(duzeltme), dict(guncel, tekrar=True))
+        kayit = next(v for k, v in belgeler.items() if k.startswith("mazeret_bildirimleri/"))
+        self.assertEqual(kayit["not"], "düzeltme")
+        self.assertNotIn("not", guncel)
+        self.assertEqual(kayit["gunler"], [5, 6])
+        yillik = self._gonder(dict(satir, tur="yillik", gunler=[8]))
+        tx.set.reset_mock()
+        tx.delete.reset_mock()
+        for kaynak, tur in ((guncel, "mazeret"), (guncel, "yillik"), (yillik, "nobetizni")):
+            hata = self._gonder(dict(satir, gunler=[9], tur=tur, duzeltme=kaynak), 409)
+            self.assertIn("yöneticinize", hata["error"])
+        self._gonder(dict(izin, gunler=[5, 6], duzeltme=guncel, sil=True), 400)
+        for tur in ("mazeret", "yillik", "nobetizni"):
+            self.assertIn("05.12.2026", self._gonder(dict(satir, gunler=[5, 7], tur=tur), 409)["error"])
+        self.assertIn("08.12.2026", self._gonder(dict(izin, gunler=[8], duzeltme=guncel), 409)["error"])
+        tx.set.assert_not_called()
+        tx.delete.assert_not_called()
+
+    def test_nobet_izni_yonetici_kapali_donemde_gun_degistirme_ve_silme(self):
+        belgeler, tx = self._islem()
+        izin = {"yil": 2026, "ay": 12, "gunler": [2], "tur": "nobetizni", "not": "ilk not"}
+        ilk = self._gonder(izin)
+        del belgeler["mazeret_donemleri/2026-12"]
+        path = next(k for k in belgeler if k.startswith("mazeret_bildirimleri/"))
+        tasima = dict(izin, duzeltme=ilk, gunler=[3])
+        self.assertEqual(self._gonder(tasima, 409)["kod"], "DONEM_KAPALI")
+        tasima.update(yoneticiId=path.split("/")[1])
+        self._gonder(tasima, 401)
+        with patch.object(main, "_admin_mi", return_value=True):
+            self._gonder(dict(tasima, tur="yillik"), 400, bearer="admin")
+            yeni = self._gonder(tasima, bearer="admin")
+            self.assertTrue(yeni["otomatik"])
+            self.assertNotIn(path, belgeler)
+            hedef = next(k for k in belgeler if k.startswith("mazeret_bildirimleri/"))
+            self.assertEqual(belgeler[hedef]["not"], "ilk not")
+            sil = dict(tasima, duzeltme=yeni, yoneticiId=hedef.split("/")[1], sil=True)
+            self.assertTrue(self._gonder(sil, bearer="admin")["silindi"])
+            self.assertNotIn(hedef, belgeler)
+        hareket = tx.create.call_args.args[1]
+        self.assertEqual(hareket["kaynak"], "yonetici")
+        self.assertEqual(hareket["onceki"]["tur"], "nobetizni")
+        self.assertIsNone(hareket["sonraki"])
+
     def test_yillik_izin_otomatik_yalniz_yonetici_kapali_ayda_duzeltebilir_ve_iptal_edebilir(self):
         belgeler, tx = self._islem()
         veri = {"yil": 2026, "ay": 12, "gunler": [2], "tur": "yillik", "not": "özel not"}
@@ -759,7 +814,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(hareketler[2]["onceki"]["tur"], "yillik")
         self.assertNotIn("özel not", str(hareketler))
 
-    def test_eski_yillik_izin_onayini_iceren_talep_mazerete_donusturulemez_ve_silinemez(self):
+    def test_eski_izin_onayini_iceren_talebin_turu_degistirilemez_ve_silinemez(self):
         belgeler, tx = self._islem()
         veri = {"yil": 2026, "ay": 12, "gunler": [3], "tur": "mazeret"}
         ilk = self._gonder(veri)
@@ -775,6 +830,10 @@ class PortalTest(unittest.TestCase):
         for durum in ("bekliyor", "reddedildi"):
             belgeler[path]["durum"] = durum
             kaynak = dict(ilk, durum=durum)
+            for onceki, hedef in (("nobetizni", "yillik"), ("yillik", "nobetizni")):
+                belgeler[path]["oncekiOnay"]["tur"] = onceki
+                self._gonder(dict(veri, tur=hedef, duzeltme=kaynak), 409)
+                self._gonder(dict(veri, duzeltme=kaynak, sil=True), 409)
             for gunler in ([2], [3], [4]):
                 hata = self._gonder(dict(veri, gunler=gunler, duzeltme=kaynak), 409)
                 self.assertIn("yıllık izin", hata["error"])
@@ -871,7 +930,7 @@ class PortalTest(unittest.TestCase):
         aylar = self.aylar
         satirlar = [
             {"yil": yil, "ay": ay, "gunler": [5, 3], "tur": tur, "not": "ilk not"}
-            for (yil, ay), tur in zip(reversed(aylar), ("mazeret", "yillik", "mazeret"))
+            for (yil, ay), tur in zip(reversed(aylar), ("mazeret", "yillik", "nobetizni"))
         ]
         ilk = self._gonder({"bildirimler": satirlar})
         self.assertEqual(tx.set.call_count, 5)
@@ -905,6 +964,7 @@ class PortalTest(unittest.TestCase):
         ilk = {"yil": yil, "ay": ay, "gunler": [1, 2], "tur": "yillik"}
         for paket in [None, {}, [], [ilk] * 94, [ilk, None],
                       [ilk, {**ilk, "gunler": [2, 3], "tur": "mazeret"}],
+                      [ilk, {**ilk, "gunler": [2, 3], "tur": "nobetizni"}],
                       [ilk, {**ilk, "yil": -1, "gunler": [5]}],
                       [ilk, {**ilk, "gunler": [3], "tur": "yanlis"}],
                       [ilk, {**ilk, "gunler": [4], "not": "a" * 501}],

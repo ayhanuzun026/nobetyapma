@@ -16,11 +16,17 @@ Personel girişte veya ilk kurulumda **Bu cihazda beni 30 gün hatırla** seçen
 
 **Bitir** mevcut ekranı kapatır ve cihaz tercihini korur. **Çıkış yap** o tarayıcının otomatik girişini kaldırır. Şifre yenilendiğinde önceki cihaz kayıtları geçersiz olur. Yerel denemelerde sayfayı Firebase Hosting emülatöründen açın. Portal ve işlevleri aynı site üzerinden çağrılmalıdır.
 
+## Mazeret ve izin günleri
+
+Personel takvimde günleri seçip **Mazeret**, **Yıllık izin** veya **Nöbet izni** bildirir. Aynı gün için yalnız bir tür seçilebilir. Açık defterde personel günleri ve notunu düzeltebilir. Yıllık izin ve nöbet iznini yalnız yönetici iptal edebilir.
+
+Çizelgede ilgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
+
 ## Mesai tercihleri
 
 Personel mazeret girmeden de açık ay için **Nöbet izinlerimi kullanmak istiyorum** veya **Fazla mesai almak istiyorum** seçeneklerinden birini kaydedebilir. **Tercihim yok** ile kaydını kaldırabilir. Defter kapandıktan sonra seçim yalnız görüntülenir.
 
-Yönetici **4. Kısıtlar → Portal Bildirimleri** bölümünde defter ayını seçip **Nöbet izni ve fazla mesai tercihleri** listesini açabilir. Talep, nöbet dağılımını, izin günlerini veya saat hesabını otomatik değiştirmez. Mazeret ve yıllık izin paylaşım dosyası bu tercihleri içermez.
+Yönetici **4. Kısıtlar → Portal Bildirimleri** bölümünde defter ayını seçip **Nöbet izni ve fazla mesai tercihleri** listesini açabilir. Bu aylık tercih nöbet dağılımını, izin günlerini veya saat hesabını otomatik değiştirmez. Excel’e yalnız takvimden bildirilen nöbet izni günleri girer.
 
 ## E-posta gönderimi
 
@@ -46,6 +52,6 @@ Yeni bir sır sürümü tanımlandığında `kadro_dogrula` işlevi yeniden yay�
 
 **Portal Bildirimleri** içinde **Defter ayı** alanını kontrol edin. Bu ay açık çizelge ayından farklı olabilir. Kapanış saati geçince veya **Defteri kapat** işleminden sonra **Excel indir** ile dosyayı alın. Dosya o andaki geçerli portal bildirimlerinden üretilir. Yönetici bir kaydı değiştirirse güncel çıktı için tekrar indirin.
 
-- Excel'de ad soyad, günler, MZ ve Yİ işaretleri ve toplamlar bulunur. Notlar ve iletişim bilgileri eklenmez.
+- Excel'de ad soyad, günler, mazeret (MZ), yıllık izin (Yİ), nöbet izni (Nİ) ve toplamlar bulunur. Notlar ve iletişim bilgileri eklenmez.
 - Desteklenen cihazlarda **Dosyayı paylaş** ile WhatsApp seçilebilir. Diğer cihazlarda WhatsApp’tan **Belge** olarak ekleyin. Alıcıları kontrol edin.
 - **WhatsApp özeti hazırla** yalnız toplamları ve personel bağlantısını içeren ayrı bir metin hazırlar.

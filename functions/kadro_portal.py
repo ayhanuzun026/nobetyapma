@@ -37,7 +37,8 @@ TOKEN_TTL_DK = 30
 MAX_NOT_UZUNLUK = 500
 MAX_GUN_SAYISI = 31
 REFERANS_ALFABE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-GECERLI_TURLER = ("mazeret", "yillik")
+IZIN_TURLERI = {"yillik": "yıllık izin", "nobetizni": "nöbet izni"}
+GECERLI_TURLER = ("mazeret", *IZIN_TURLERI)
 BILDIRIM_DURUMLARI = ("bekliyor", "onaylandi", "reddedildi")
 MAX_BILDIRIM_SAYISI = 93
 BILDIRIM_TTL_GUN = 400       # Firestore TTL alanı
@@ -600,8 +601,8 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
         if (not duzeltme or len(bildirimler) != 1 or duzeltme["tur"] not in GECERLI_TURLER
                 or duzeltme["tur"] != bildirimler[0]["tur"]):
             raise BildirimEngeli(400, "Mevcut bildirimin türüyle eşleşen tek bir kayıt gerekli.")
-        if not yonetici and duzeltme["tur"] == "yillik":
-            raise BildirimEngeli(400, "Yıllık izni yalnızca yönetici iptal edebilir.")
+        if not yonetici and duzeltme["tur"] in IZIN_TURLERI:
+            raise BildirimEngeli(400, "İzin kaydını yalnızca yönetici iptal edebilir.")
         if sil and duzeltme["gunler"] != bildirimler[0]["gunler"]:
             raise BildirimEngeli(400, "Silinecek günler mevcut bildirimle eşleşmelidir.")
     if duzeltme is not None and len(bildirimler) != 1:
@@ -714,9 +715,11 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             # günlerini de çakışma kontrolüne dahil et.
             if mevcut and "oncekiOnay" in mevcut:
                 yeni["oncekiOnay"] = mevcut["oncekiOnay"]
-            if not yonetici and b["tur"] == "mazeret" and yeni.get("oncekiOnay", {}).get("tur") == "yillik":
+            onceki_tur = yeni.get("oncekiOnay", {}).get("tur")
+            if not yonetici and onceki_tur in IZIN_TURLERI and (sil or b["tur"] != onceki_tur):
                 raise BildirimEngeli(
-                    409, "Onaylı yıllık izin mazerete çevrilemez. İptal için yöneticinize başvurun."
+                    409, f"Onaylı {IZIN_TURLERI[onceki_tur]} kaydının türünü değiştirmek veya "
+                         "kaydı iptal etmek için yöneticinize başvurun."
                 )
             # Hem yeni günler hem de onaydan sonra kaldırılacak eski günler
             # yalnız bu kayda ait olmalı. Eski çakışmaları da gözden kaçırma.
@@ -734,7 +737,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 sonuc.append({"yil": yil, "ay": ay, "tur": b["tur"], "gunler": b["gunler"],
                               "referans": mevcut["referans"], "silindi": True})
                 continue
-            # Her iki tür de takvimde hemen geçerli. Önceki sürüm hareketlerde kalır.
+            # Yeni bildirim takvimde hemen geçerli. Önceki sürüm hareketlerde kalır.
             yeni.pop("oncekiOnay", None)
             if mevcut and yeni["referans"] == mevcut["referans"]:
                 eski_kod = mevcut["referans"]

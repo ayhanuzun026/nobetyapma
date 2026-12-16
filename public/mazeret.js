@@ -4,14 +4,14 @@ const el = id => document.getElementById(id);
 const AY_ADLARI = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
   'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 const GUN_ADLARI = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
-const TUR_ADLARI = { mazeret: 'Mazeret', yillik: 'Yıllık izin' };
-const TUR_KODLARI = { mazeret: 'MZ', yillik: 'Yİ' };
+const TUR_ADLARI = { mazeret: 'Mazeret', yillik: 'Yıllık izin', nobetizni: 'Nöbet izni' };
+const TUR_KODLARI = { mazeret: 'MZ', yillik: 'Yİ', nobetizni: 'Nİ' };
 const DURUMLAR = {
   secili: 'Seçili', listede: 'Listede', bekliyor: 'Onay bekliyor',
   onaylandi: 'Kabul edildi', reddedildi: 'Reddedildi', kayitli: 'Kayıtlı'
 };
 const IZIN_BILGISI = 'Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın.';
-const IZIN_IPTALI = 'Yıllık izin bildirimini iptal etmek veya mazerete çevirmek için yöneticinize başvurun.';
+const IZIN_IPTALI = 'İzninizi iptal etmek veya türünü değiştirmek için yöneticinize başvurun.';
 const ADIMLAR = ['kimlik', 'gun', 'kontrol', 'basari'];
 // Cihaz çerezi için yerel emülatörde de Hosting yönlendirmeleri kullanılır.
 
@@ -83,14 +83,20 @@ function ayniBildirim(a, b) {
   return a.yil === b.yil && a.ay === b.ay && a.tur === b.tur && a.gunler.join() === b.gunler.join();
 }
 
-function yillikIzinGecerli(k) {
-  return k?.oncekiOnay?.tur === 'yillik' || (k?.tur === 'yillik' && k.durum === 'onaylandi');
+function izinMi(tur) {
+  return tur === 'yillik' || tur === 'nobetizni';
+}
+
+function gecerliIzinTuru(k) {
+  const tur = k?.durum === 'onaylandi' ? k.tur : k?.oncekiOnay?.tur;
+  return izinMi(tur) ? tur : null;
 }
 
 function onayBilgisi(tur, eski) {
-  if (tur === 'yillik') {
-    return 'Yıllık izin bildiriminiz nöbet planı için otomatik kabul edilir. ' + IZIN_BILGISI +
-      (yillikIzinGecerli(eski) ? ' ' + IZIN_IPTALI : '');
+  if (izinMi(tur)) {
+    return TUR_ADLARI[tur] + ' bildiriminiz nöbet planı için otomatik kabul edilir. ' +
+      (tur === 'nobetizni' ? 'Aylık mesai tercihiniz değişmez. ' : '') +
+      IZIN_BILGISI + (gecerliIzinTuru(eski) ? ' ' + IZIN_IPTALI : '');
   }
   return eski ? 'Mazeret düzeltmeniz otomatik kabul edilir.' : 'Mazeretiniz otomatik kabul edilir.';
 }
@@ -670,8 +676,9 @@ function aySec(a) {
   tarihiGoster();
   notAlani.value = a.not;
   notSayaci();
+  const izin = gecerliIzinTuru(oturum.duzeltme);
   turler.forEach(r => {
-    r.disabled = r.value === 'mazeret' && yillikIzinGecerli(oturum.duzeltme);
+    r.disabled = !!izin && r.value !== izin;
     r.checked = r.value === a.tur;
   });
   aralikGoster(false);
@@ -717,7 +724,7 @@ function aktifAyda(k) {
 }
 
 function silinebilir(k) {
-  return k.tur === 'mazeret' && k.oncekiOnay?.tur !== 'yillik';
+  return k.tur === 'mazeret' && !gecerliIzinTuru(k);
 }
 
 async function mazeretSil(k, buton) {
@@ -770,7 +777,7 @@ function gonderilenleriCiz() {
     kod.textContent = `Referans ${k.referans}`;
     satir.append(bildirimMetni(k), durum, kod);
     if (acikMi(k) && !oturum.duzenlenen && oturum.izinli.includes(k.tur) &&
-        (!yillikIzinGecerli(k) || oturum.izinli.includes('yillik'))) {
+        oturum.izinli.includes(gecerliIzinTuru(k) || k.tur)) {
       const islemler = document.createElement('div');
       islemler.className = 'kayit-islemleri';
       const duzelt = document.createElement('button');
@@ -981,8 +988,9 @@ function duzenle(kayit, gonderilmis = false) {
   if (kayit) {
     // Eski bir mazeret talebinin altında hâlâ geçerli bir izin olabilir.
     // Formda iznin günlerini göster, istek için asıl kaydı koru.
-    const form = gonderilmis && kayit.tur === 'mazeret' && yillikIzinGecerli(kayit)
-      ? {...kayit, tur: 'yillik', gunler: kayit.oncekiOnay.gunler} : kayit;
+    const izin = gonderilmis && gecerliIzinTuru(kayit);
+    const form = izin && kayit.tur !== izin
+      ? {...kayit, tur: izin, gunler: kayit.oncekiOnay.gunler} : kayit;
     el('duzenleme').textContent = gonderilmis
       ? `${bildirimMetni(form)} için düzeltme yapıyorsunuz. Düzeltme ayrı gönderilir.`
       : `Düzenleniyor · ${bildirimMetni(kayit)}`;
@@ -1028,16 +1036,16 @@ function incele() {
   if (aktif.gunler.size) kayitlar.push(taslagiOku());
   if (!kayitlar.length) return;
   if (kayitlar.some(k => !acikMi(k))) return donemleriYenile();
-  if (kayitlar.some(k => k.tur === 'mazeret' && yillikIzinGecerli(eski ||
-      oturum.gonderilen.find(g => g.durum === 'reddedildi' && ayniBildirim(g, k))))) {
-    return uyari(IZIN_IPTALI);
+  for (const k of kayitlar) {
+    const izin = gecerliIzinTuru(eski || oturum.gonderilen.find(g => g.durum === 'reddedildi' && ayniBildirim(g, k)));
+    if (izin && k.tur !== izin) return uyari(IZIN_IPTALI);
   }
   if (eski) {
     const yeni = kayitlar[0];
     if (el('not-sil').checked) yeni.not = '';
     else if (!yeni.not) delete yeni.not;
     if (yeni.tur === eski.tur && yeni.gunler.join() === eski.gunler.join() && yeni.not === undefined) {
-      return uyari(yillikIzinGecerli(eski) ? 'Düzeltme göndermek için gün veya notu değiştirin.'
+      return uyari(gecerliIzinTuru(eski) ? 'Düzeltme göndermek için gün veya notu değiştirin.'
         : 'Düzeltme göndermek için gün, tür veya notu değiştirin.');
     }
     const {tur, gunler, referans, durum} = eski;
@@ -1082,7 +1090,7 @@ function bildirGonder() {
 
 function makbuzDurumu(y) {
   if (y.durum === 'onaylandi') {
-    if (y.tur === 'yillik') return y.otomatik ? 'Nöbet planı için otomatik kabul edildi.' : 'Nöbet planı için kabul edildi.';
+    if (izinMi(y.tur)) return y.otomatik ? 'Nöbet planı için otomatik kabul edildi.' : 'Nöbet planı için kabul edildi.';
     return y.otomatik ? 'Otomatik kabul edildi.' : 'Onaylandı.';
   }
   const durum = y.durum === 'bekliyor' ? 'Yönetici onayı bekliyor.' : 'Reddedildi.';
@@ -1133,7 +1141,7 @@ function makbuzGoster(sonuc) {
   el('kopya-durum').textContent = '';
   el('onay-bilgisi').textContent = (tekrar ? 'Daha önce iletilen kayıtların referansı ve notu değişmedi. ' : '') +
     (tek ? makbuzDurumu(sonuc) : 'Her kaydın durumunu takvimden takip edebilirsiniz.') +
-    (yanitlar.some(y => y.tur === 'yillik' && y.durum === 'onaylandi') ? ' ' + IZIN_BILGISI : '');
+    (yanitlar.some(y => izinMi(y.tur) && y.durum === 'onaylandi') ? ' ' + IZIN_BILGISI : '');
   if (duzeltme) {
     aktif = oturum.oncekiAy;
     duzenlemeFormu(null);

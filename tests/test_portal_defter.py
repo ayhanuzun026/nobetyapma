@@ -96,6 +96,9 @@ class DefterApiTest(unittest.TestCase):
             dict(KAYIT, gunler=[2, 4], oncekiOnay={"tur": "yillik", "gunler": [8]}),
             dict(KAYIT, durum="bekliyor", gunler=[10], oncekiOnay={"tur": "yillik", "gunler": [3]}),
             dict(KAYIT, durum="reddedildi", gunler=[11], oncekiOnay={"tur": "mazeret", "gunler": [5]}),
+            dict(KAYIT, tur="nobetizni", gunler=[6, 7], otomatik=True),
+            dict(KAYIT, durum="bekliyor", gunler=[12], oncekiOnay={"tur": "nobetizni", "gunler": [8]}),
+            dict(KAYIT, durum="reddedildi", tur="nobetizni", gunler=[9]),
             dict(KAYIT, kadroDocId="diger", ad="Onaysiz", durum="bekliyor"),
             dict(KAYIT, kadroDocId="diger", ad="Reddedilen", durum="reddedildi"),
         )]
@@ -110,7 +113,7 @@ class DefterApiTest(unittest.TestCase):
                 self.assertEqual(yanit.headers["X-Content-Type-Options"], "nosniff")
                 ws = load_workbook(BytesIO(yanit.data)).active
                 self.assertEqual([c.value for c in ws[6][:32]],
-                                 ["Ada Örnek", "MZ", "MZ", "Yİ", "MZ", "MZ"] + [None] * 26)
+                                 ["Ada Örnek", "MZ", "MZ", "Yİ", "MZ", "MZ", "Nİ", "Nİ", "Nİ"] + [None] * 23)
                 self.assertEqual(ws["A7"].value, "MZ toplamı")
                 with ZipFile(BytesIO(yanit.data)) as z:
                     icerik = b"".join(z.read(k) for k in z.namelist())
@@ -123,13 +126,13 @@ class DefterApiTest(unittest.TestCase):
         sonuc = defter._satirlar([_belge(KAYIT), _belge(dict(KAYIT, kadroDocId="ikinci", gunler=[3]))],
                                  **DONEM)
         self.assertCountEqual(sonuc, [
-            {"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": []},
-            {"ad": "Ada Örnek", "mazeret": [3], "yillik": []},
+            {"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": [], "nobetizni": []},
+            {"ad": "Ada Örnek", "mazeret": [3], "yillik": [], "nobetizni": []},
         ])
 
     def test_hatali_kayitta_ve_kesintide_kismi_dosya_veya_ozel_veri_donmez(self):
         for veri in (dict(KAYIT, gunler=[32]), dict(KAYIT, ay=11), dict(KAYIT, ad=" "),
-                     dict(KAYIT, kadroDocId=""), dict(KAYIT, tur="yillik")):
+                     dict(KAYIT, kadroDocId=""), dict(KAYIT, tur="yillik"), dict(KAYIT, tur="nobetizni")):
             with self.subTest(veri=veri):
                 self.sorgu.return_value = [_belge(KAYIT), _belge(veri)]
                 yanit = _istek()
@@ -173,6 +176,7 @@ class DefterEmulatorTest(unittest.TestCase):
         ayar.set(dict(KAPALI, bitis=SIMDI + timedelta(hours=1)))
         for ad, kayit in (
             ("aktif", KAYIT),
+            ("nobet-izni", dict(KAYIT, tur="nobetizni", gunler=[5])),
             ("degisiklik", dict(KAYIT, durum="bekliyor", gunler=[7],
                                  oncekiOnay={"tur": "yillik", "gunler": [4]})),
             ("baska-ay", dict(KAYIT, ay=11, gunler=[8])),
@@ -184,13 +188,13 @@ class DefterEmulatorTest(unittest.TestCase):
         self.assertEqual(_istek().status_code, 409)
         ayar.set(KAPALI)
         self.assertEqual(defter.kapanis_satirlari(**DONEM),
-                         [{"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": [4]}])
+                         [{"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": [4], "nobetizni": [5]}])
         ayar.delete()
         alan.collection("mazeret_bildirimleri").document("aktif").delete()
         yanit = _istek()
         self.assertEqual(yanit.status_code, 200)
         ws = load_workbook(BytesIO(yanit.data)).active
-        self.assertEqual([c.value for c in ws[6][:32]], ["Ada Örnek", None, None, None, "Yİ"] + [None] * 27)
+        self.assertEqual([c.value for c in ws[6][:32]], ["Ada Örnek", None, None, None, "Yİ", "Nİ"] + [None] * 26)
 
 
 if __name__ == "__main__":

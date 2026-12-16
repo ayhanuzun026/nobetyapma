@@ -19,7 +19,9 @@ def _satirlar(belgeler, yil, ay):
         ad = (veri.get("ad") or "").strip()
         if not kisi or not ad:
             raise ValueError("Kadro bilgisi eksik.")
-        satir = kisiler.setdefault(kisi, {"ad": ad, "mazeret": set(), "yillik": set()})
+        if kisi not in kisiler:
+            kisiler[kisi] = {"ad": ad, **{tur: set() for tur in kp.GECERLI_TURLER}}
+        satir = kisiler[kisi]
         satir[etkin["tur"]].update(kp.gunleri_dogrula(etkin.get("gunler"), yil, ay))
     for satir in kisiler.values():
         for tur in kp.GECERLI_TURLER:

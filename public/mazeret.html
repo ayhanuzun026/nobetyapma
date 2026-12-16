@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261216-4">
-  <script defer src="mazeret.js?v=20261216-4"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261216-5">
+  <script defer src="mazeret.js?v=20261216-5"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -31,7 +31,7 @@
   <main id="panel" data-adim="kimlik">
     <div class="tanitim">
       <h1>Mazeret ve izin bildirimi</h1>
-      <p>Mazeret ve yıllık izin bildirimleriniz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin süreci ayrıca yürür.</p>
+      <p>Mazeret, yıllık izin ve nöbet izni bildirimleriniz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin süreci ayrıca yürür.</p>
       <img src="mazeret-takvim.svg" alt="" width="400" height="316">
     </div>
 
@@ -164,7 +164,7 @@
             </div>
             <div id="gun-izgara" role="group" aria-labelledby="ay-adi"></div>
             <div class="takvim-anahtar" aria-label="Takvim işaretleri" id="takvim-anahtar" hidden>
-              <span><b>MZ</b> Mazeret</span><span><b>Yİ</b> Yıllık izin</span>
+              <span><b>MZ</b> Mazeret</span><span><b>Yİ</b> Yıllık izin</span><span><b>Nİ</b> Nöbet izni</span>
             </div>
             <div class="takvim-anahtar" id="durum-anahtar"></div>
             <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
@@ -185,6 +185,7 @@
               <legend>Bildirim türü</legend>
               <label><input type="radio" name="tur" value="mazeret" checked>Mazeret</label>
               <label><input type="radio" name="tur" value="yillik">Yıllık izin</label>
+              <label><input type="radio" name="tur" value="nobetizni">Nöbet izni</label>
             </fieldset>
             <p class="ipucu" id="tur-bilgisi" aria-live="polite"></p>
             <div class="alan">
@@ -274,10 +275,11 @@
     <h3>Birden fazla bildirim</h3>
     <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun.</p>
     <p>Listeniz yalnızca bu oturumda saklanır. Günde en fazla 3 kez gönderim yapabilirsiniz.</p>
-    <h3>Yıllık izin</h3>
-    <p>Yıllık izin bildiriminiz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın. Yıllık izin bildirimini iptal etmek veya mazerete çevirmek için yöneticinize başvurun.</p>
+    <h3>Yıllık izin ve nöbet izni</h3>
+    <p>İzin günlerini takvimden seçip “Yıllık izin” veya “Nöbet izni”ni işaretleyin. Tarihli nöbet izni, aylık mesai tercihinizden ayrı kaydedilir.</p>
+    <p>İzin bildiriminiz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın. İzninizi iptal etmek veya türünü değiştirmek için yöneticinize başvurun.</p>
     <h3>Gönderdikten sonra</h3>
-    <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunarak tarihleri değiştirebilir veya mazeretinizi yıllık izne çevirebilirsiniz. Her düzeltme ayrı gönderilir ve otomatik olarak önceki kaydın yerini alır.</p>
+    <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunarak tarihleri veya notunuzu değiştirebilir, mazeretinizi yıllık izne veya nöbet iznine çevirebilirsiniz. Her düzeltme ayrı gönderilir ve otomatik olarak önceki kaydın yerini alır.</p>
     <p>Defter açıkken kendi mazeretinizi “Sil” ile kaldırabilirsiniz. Bu işlem kayıttaki tüm günleri siler. Yalnızca bazı günleri çıkarmak için “Düzelt”i kullanın.</p>
     <p>Yönetici kararlarını ve sonradan değişen başvuru tarihlerini görmek için tekrar giriş yapın.</p>
     <form method="dialog"><button class="ana">Kapat</button></form>

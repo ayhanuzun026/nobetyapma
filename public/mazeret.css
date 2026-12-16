@@ -156,6 +156,8 @@ select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1
 .takvim-anahtar {display:flex; flex-wrap:wrap; gap:5px 9px; font-size:.79rem; color:var(--soluk); margin-top:10px}
 .takvim-anahtar:empty {display:none}
 .takvim-anahtar b {color:var(--metin)}
+#takvim-anahtar span {white-space:nowrap}
+#tur-secici label:has(input:disabled) {cursor:default; color:var(--soluk); background:var(--acik)}
 span[data-durum] {font-size:.77rem; font-weight:600; padding:3px 8px; border-radius:6px; white-space:nowrap}
 #takvim-kayitlar {font-size:.875rem; margin-top:12px; border-block:1px solid var(--cizgi)}
 #takvim-kayitlar summary {cursor:pointer; color:var(--vurgu); font-weight:600; padding:12px 0}
