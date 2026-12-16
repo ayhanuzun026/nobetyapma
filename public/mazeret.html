@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261216-5">
-  <script defer src="mazeret.js?v=20261216-5"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261216-6">
+  <script defer src="mazeret.js?v=20261216-6"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -19,6 +19,8 @@
     <symbol id="kalkan" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="kopya" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2h1"/></symbol>
     <symbol id="onay" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="saat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="zarf" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></symbol>
   </svg>
 
   <header>
@@ -84,7 +86,7 @@
         <div class="alan" data-islemler="aktivasyon" hidden>
           <label for="inp-eposta">Kurtarma e-postası <span>(isteğe bağlı)</span></label>
           <div class="girdi"><input id="inp-eposta" type="email" autocomplete="email" maxlength="254"></div>
-          <p class="ipucu">Şifrenizi e-postayla yenilemek için adresinize göndereceğimiz kodu girişten sonra doğrulayın.</p>
+          <p class="ipucu">Bu alanı boş bırakabilirsiniz. Adres eklerseniz girişten sonra sayfanın sonundaki “Kurtarma e-postası” bölümüne doğrulama kodunu girin.</p>
         </div>
         <p class="bilgi" data-islemler="sifirla" hidden>Yönetici koduyla şifrenizi yenilerseniz kayıtlı e-posta bağlantınız kaldırılır. Girişten sonra yeniden ekleyebilirsiniz.</p>
         <div class="hatirla" data-islemler="giris aktivasyon">
@@ -104,25 +106,6 @@
       <section id="kart-gun" hidden>
         <h2 tabindex="-1">Mazeret defteri</h2>
         <p id="selam-metni"></p>
-        <details id="eposta-panel">
-          <summary>Kurtarma e-postası <span id="eposta-durum"></span></summary>
-          <p id="eposta-sonuc" role="status"></p>
-          <form id="eposta-form" autocomplete="off" novalidate>
-            <label for="hesap-eposta">E-posta adresiniz</label>
-            <div class="girdi"><input id="hesap-eposta" type="email" autocomplete="email" maxlength="254" required></div>
-            <label for="hesap-sifre">Mevcut şifreniz</label>
-            <div class="girdi"><input id="hesap-sifre" type="password" autocomplete="current-password" required></div>
-            <button class="ikincil" type="submit"><span>Doğrulama kodu gönder</span></button>
-          </form>
-          <form id="eposta-dogrula" autocomplete="off" novalidate hidden>
-            <label for="eposta-kod">E-posta doğrulama kodu</label>
-            <div class="girdi"><input id="eposta-kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></div>
-            <p class="ipucu">E-postanızdaki 8 rakamlı kodu 15 dakika içinde girin.</p>
-            <button class="ikincil" type="submit"><span>E-postayı doğrula</span></button>
-            <button id="btn-eposta-tekrar" type="button">Yeni kod iste veya adresi değiştir</button>
-          </form>
-          <button id="btn-eposta-koda-don" type="button" hidden>Doğrulama kodunu gir</button>
-        </details>
         <p id="donem-uyari" class="bilgi" hidden></p>
         <div class="donemler">
           <div class="aylar" id="ay-secici" role="group" aria-label="Açık aylar"></div>
@@ -135,21 +118,6 @@
           <div id="defter-tarihler"></div>
           <div id="defter-yonlendirme" hidden>Lütfen doğrudan yöneticinize başvurun.</div>
         </div>
-        <form id="mesai-form">
-          <fieldset id="mesai-tercih">
-            <legend id="mesai-baslik">Aylık mesai tercihi</legend>
-            <p class="ipucu">İsteğe bağlıdır. Gün seçmeden ayrıca kaydedin. Yönetici talebinizi görür, nöbet çizelgesi otomatik değişmez.</p>
-            <div class="mesai-secenekler">
-              <label><input type="radio" name="tercih" value="izin">Nöbet izinlerimi kullanmak istiyorum</label>
-              <label><input type="radio" name="tercih" value="mesai">Fazla mesai almak istiyorum</label>
-              <label><input type="radio" name="tercih" value="" checked>Tercihim yok</label>
-            </div>
-          </fieldset>
-          <div class="satir">
-            <p class="ipucu" id="mesai-sonuc" role="status"></p>
-            <button type="submit" class="ikincil" id="btn-mesai" disabled><span>Tercihimi kaydet</span></button>
-          </div>
-        </form>
         <p id="duzenleme" class="bilgi" hidden></p>
         <div class="bolumler">
           <div>
@@ -163,8 +131,10 @@
               <button id="btn-ekle" class="ikincil">Ekle</button>
             </div>
             <div id="gun-izgara" role="group" aria-labelledby="ay-adi"></div>
-            <div class="takvim-anahtar" aria-label="Takvim işaretleri" id="takvim-anahtar" hidden>
-              <span><b>MZ</b> Mazeret</span><span><b>Yİ</b> Yıllık izin</span><span><b>Nİ</b> Nöbet izni</span>
+            <div class="takvim-anahtar" aria-label="Takvim işaretleri" id="takvim-anahtar">
+              <span data-tur="mazeret"><b>MZ</b> Mazeret</span>
+              <span data-tur="yillik"><b>Yİ</b> Yıllık izin</span>
+              <span data-tur="nobetizni"><b>Nİ</b> Nöbet izni</span>
             </div>
             <div class="takvim-anahtar" id="durum-anahtar"></div>
             <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
@@ -183,9 +153,9 @@
             <div id="yeni-bildirim">
             <fieldset id="tur-secici">
               <legend>Bildirim türü</legend>
-              <label><input type="radio" name="tur" value="mazeret" checked>Mazeret</label>
-              <label><input type="radio" name="tur" value="yillik">Yıllık izin</label>
-              <label><input type="radio" name="tur" value="nobetizni">Nöbet izni</label>
+              <label data-tur="mazeret"><input type="radio" name="tur" value="mazeret" checked><span>Mazeret<small>Nöbet tutamayacağınız günler</small></span><b aria-hidden="true">MZ</b></label>
+              <label data-tur="yillik"><input type="radio" name="tur" value="yillik"><span>Yıllık izin<small>Yıllık izinde olacağınız günler</small></span><b aria-hidden="true">Yİ</b></label>
+              <label data-tur="nobetizni"><input type="radio" name="tur" value="nobetizni"><span>Nöbet izni<small>Nöbet izni kullanacağınız günler</small></span><b aria-hidden="true">Nİ</b></label>
             </fieldset>
             <p class="ipucu" id="tur-bilgisi" aria-live="polite"></p>
             <div class="alan">
@@ -220,6 +190,41 @@
           <p id="liste-ipucu" class="ipucu"></p>
           <button class="ana" id="btn-incele" disabled><span>Bildirimi incele</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         </div>
+        <h3 class="ek-baslik">İsteğe bağlı işlemler</h3>
+        <form id="mesai-form">
+          <fieldset id="mesai-tercih">
+            <legend><svg aria-hidden="true"><use href="#saat"/></svg><span id="mesai-baslik">Aylık mesai tercihi</span></legend>
+            <p class="ipucu">Aylık tercihiniz yalnızca yöneticinize iletilir. Takvime gün eklemez. <span>Belirli bir gün için yukarıdaki “Nöbet izni” seçeneğini kullanın.</span></p>
+            <div class="mesai-secenekler">
+              <label><input type="radio" name="tercih" value="izin">Nöbet izinlerimi kullanmak istiyorum</label>
+              <label><input type="radio" name="tercih" value="mesai">Fazla mesai almak istiyorum</label>
+              <label><input type="radio" name="tercih" value="" checked>Tercihim yok</label>
+            </div>
+          </fieldset>
+          <div class="satir">
+            <p class="ipucu" id="mesai-sonuc" role="status"></p>
+            <button type="submit" class="ikincil" id="btn-mesai" disabled><span>Tercihimi kaydet</span></button>
+          </div>
+        </form>
+        <details id="eposta-panel">
+          <summary><svg aria-hidden="true"><use href="#zarf"/></svg><span>Kurtarma e-postası<small>Şifrenizi unutursanız kod almak için</small></span><span id="eposta-durum"></span></summary>
+          <p id="eposta-sonuc" role="status"></p>
+          <form id="eposta-form" autocomplete="off" novalidate>
+            <label for="hesap-eposta">E-posta adresiniz</label>
+            <div class="girdi"><input id="hesap-eposta" type="email" autocomplete="email" maxlength="254" required></div>
+            <label for="hesap-sifre">Mevcut şifreniz</label>
+            <div class="girdi"><input id="hesap-sifre" type="password" autocomplete="current-password" required></div>
+            <button class="ikincil" type="submit"><span>Doğrulama kodu gönder</span></button>
+          </form>
+          <form id="eposta-dogrula" autocomplete="off" novalidate hidden>
+            <label for="eposta-kod">E-posta doğrulama kodu</label>
+            <div class="girdi"><input id="eposta-kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></div>
+            <p class="ipucu">E-postanızdaki 8 rakamlı kodu 15 dakika içinde girin.</p>
+            <button class="ikincil" type="submit"><span>E-postayı doğrula</span></button>
+            <button id="btn-eposta-tekrar" type="button">Yeni kod iste veya adresi değiştir</button>
+          </form>
+          <button id="btn-eposta-koda-don" type="button" hidden>Doğrulama kodunu gir</button>
+        </details>
       </section>
 
       <section id="kart-kontrol" hidden>
@@ -265,11 +270,13 @@
     <h3>Şifremi nasıl yenilerim?</h3>
     <p>“Şifremi unuttum”a dokunun. Doğruladığınız e-posta adresinize kod isteyin. E-postaya erişiminiz yoksa yöneticinizden kurtarma kodu alın ve “Kodum var”ı seçin. Şifrenizi yeniledikten sonra tekrar giriş yapın.</p>
     <h3>E-posta eklemek zorunlu mu?</h3>
-    <p>Hayır. İsterseniz mazeret defterinde “Kurtarma e-postası” bölümünden adresinizi ekleyebilirsiniz. Şifrenizi e-postayla yenileyebilmek için adresinize gelen doğrulama kodunu girin.</p>
+    <p>Hayır. İsterseniz mazeret defterinin en altındaki “Kurtarma e-postası” bölümünden adresinizi ekleyebilirsiniz. Şifrenizi e-postayla yenileyebilmek için adresinize gelen doğrulama kodunu girin.</p>
+    <h3>Takvimdeki renkler ne anlama gelir?</h3>
+    <p>Sarı MZ mazereti, yeşil Yİ yıllık izni, turuncu Nİ nöbet iznini gösterir. Mavi çerçeveli günler seçilidir. Kesik çerçeveli günler gönderilecekler listesindedir. Onay işareti olan günler kabul edilmiştir.</p>
     <h3>Cihazımın hatırlanması ne anlama gelir?</h3>
     <p>Bu seçeneği yalnız kendinizin kullandığı cihazlarda işaretleyin. Aynı tarayıcıda bağlantıyı açtığınızda 30 gün boyunca otomatik giriş yapabilirsiniz. “Bitir” ekranı kapatır. “Çıkış yap” bu cihazdaki otomatik girişi de kaldırır.</p>
     <h3>Mesai tercihimi nasıl bildiririm?</h3>
-    <p>İlgili ayı açıp nöbet izni veya fazla mesai seçin. “Tercihimi kaydet”e dokunun. Tercihinizi kaldırmak için defter açıkken “Tercihim yok”u seçip kaydedin. Bu talep mazeretlerinizden ayrı olarak yöneticiye iletilir.</p>
+    <p>İlgili ayı açıp sayfanın altındaki “İsteğe bağlı işlemler” bölümüne gidin. Nöbet izni veya fazla mesai seçip “Tercihimi kaydet”e dokunun. Tercihinizi kaldırmak için defter açıkken “Tercihim yok”u seçip kaydedin. Bu talep mazeretlerinizden ayrı olarak yöneticiye iletilir.</p>
     <h3>Hangi ay için bildirim yapabilirim?</h3>
     <p>Yönetici her nöbet ayı için açılış ve kapanış saatini belirler. Türkiye saatiyle açılışta giriş başlar, kapanış saatinde sona erer. Tarih belirlenmemişse defter kapalıdır. Başvuru süresi dolduysa lütfen doğrudan yöneticinize başvurun.</p>
     <h3>Birden fazla bildirim</h3>

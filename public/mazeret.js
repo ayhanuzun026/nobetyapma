@@ -125,6 +125,9 @@ function tarihiGoster() {
   const a = donem(aktif);
   const durum = donemDurumu(a);
   const acik = acikMi(a);
+  el('selam-metni').textContent = `Merhaba ${oturum.ad}. ` + (acik
+    ? 'Günleri ve bildirim türünü seçin. Göndermeden önce seçiminizi kontrol edin.'
+    : 'Bu ayın geçmiş bildirimlerini takvimde görebilirsiniz.');
   tercihGoster(a);
   el('defter-yonlendirme').hidden = durum !== 'Sona erdi' && durum !== 'Kapalı';
   el('defter').dataset.acik = String(acik);
@@ -188,7 +191,7 @@ async function tercihKaydet(event) {
   try {
     await gonder('mesai_tercihi', {token: oturum.token, yil, ay, tercih}, el('btn-mesai'), 'Kaydediliyor…', sonuc => {
       if (sonuc.yil !== yil || sonuc.ay !== ay || sonuc.tercih !== tercih) {
-        return uyari('Tercihiniz doğrulanamadı. Kontrol etmek için tekrar giriş yapın.');
+        return uyari('Tercihiniz doğrulanamadı. Kontrol etmek için tekrar giriş yapın.', null, el('btn-mesai'));
       }
       a.tercih = a.secim = tercih;
       a.mesaiMesaji = tercih ? 'Tercihiniz kaydedildi.' : 'Tercihiniz kaldırıldı.';
@@ -252,15 +255,21 @@ function siraliGunler() {
   return [...aktif.gunler].sort((a, b) => a - b);
 }
 
-function uyari(mesaj = '', alan) {
-  el('uyari').textContent = mesaj;
-  el('uyari').hidden = !mesaj;
+function uyari(mesaj = '', alan, kaynak = alan) {
+  const kutu = el('uyari');
+  // Sayfanın sonundaki işlemler için hata mesajı ilgili alanın yanında kalsın.
+  const panel = kaynak?.closest('#mesai-form, #eposta-panel');
+  const hedef = panel === epostaPanel && epostaPanel.open ? el('eposta-sonuc')
+    : panel === el('mesai-form') ? el('mesai-tercih') : el('adimlar');
+  if (kutu.previousElementSibling !== hedef) hedef.after(kutu);
+  kutu.textContent = mesaj;
+  kutu.hidden = !mesaj;
   if (alan) {
     alan.setAttribute('aria-invalid', 'true');
     alan.setAttribute('aria-describedby', alan === telefon ? 'telefon-ipucu uyari' : 'uyari');
     alan.focus();
   }
-  if (mesaj) el('uyari').scrollIntoView({block: 'nearest'});
+  if (mesaj) kutu.scrollIntoView({block: 'nearest'});
 }
 
 function kartGoster(adim) {
@@ -426,7 +435,7 @@ async function gonder(hedef, veri, buton, bekleme, basarili) {
       ? 'Gönderim doğrulanamadı. Bağlantınızı kontrol edin. Aynı gün ve türle tekrar denerseniz ikinci bir kayıt açılmaz.'
       : ['aktivasyon','sifirla'].includes(veri.islem)
       ? 'İşlem doğrulanamadı. Önce yeni şifrenizle giriş yapmayı deneyin.'
-      : 'Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
+      : 'Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.', null, buton);
     return;
   } finally {
     clearTimeout(zamanlayici);
@@ -456,7 +465,7 @@ async function gonder(hedef, veri, buton, bekleme, basarili) {
     return uyari(sonuc?.error || 'Oturumunuz sona erdi. Tekrar giriş yapın.');
   }
   if (!yanit.ok || sonuc?.ok !== true) {
-    return uyari(sonuc?.error || 'İşlem doğrulanamadı. Lütfen tekrar deneyin.');
+    return uyari(sonuc?.error || 'İşlem doğrulanamadı. Lütfen tekrar deneyin.', null, buton);
   }
   if (veri.islem === 'sifirla') cihazIsareti(false);
   basarili(sonuc);
@@ -580,7 +589,7 @@ function epostaIslemi(event) {
   }
   return gonder('kadro_dogrula', veri, form.querySelector('[type=submit]'), 'Bekleyin…', sonuc => {
     if (sonuc.epostaDurumu !== (yeni ? 'bekliyor' : 'dogrulandi')) {
-      return uyari('E-posta durumu alınamadı. Kontrol etmek için tekrar giriş yapın.');
+      return uyari('E-posta durumu alınamadı. Kontrol etmek için tekrar giriş yapın.', null, form);
     }
     epostaGoster(sonuc.epostaDurumu, sonuc.epostaGonderildi);
   });
@@ -656,7 +665,6 @@ function oturumuAc(veri) {
   oturum.aylar = [...oturum.donemler.values()].sort((a, b) => a.yil - b.yil || a.ay - b.ay);
   el('donem-uyari').hidden = !kod || !!istenen;
   el('donem-uyari').textContent = 'Bağlantıdaki ay geçersiz. Lütfen seçili ayı kontrol edin.';
-  el('selam-metni').textContent = `${oturum.ad}, defter kapalıyken de geçmiş bildirimlerinizi görebilirsiniz.`;
   duzenlemeFormu(null);
   donemleriYenile();
   listeyiCiz();
@@ -770,6 +778,7 @@ function gonderilenleriCiz() {
   el('takvim-satirlari').replaceChildren();
   for (const k of kayitlar) {
     const satir = document.createElement('div');
+    satir.dataset.tur = k.tur;
     const durum = document.createElement('span');
     durum.dataset.durum = k.durum;
     durum.textContent = DURUMLAR[k.durum];
@@ -830,20 +839,24 @@ function takvimIsaretleriniGuncelle() {
     if (durum) durumlar.add(durum);
     b.disabled = !acik || !!ekli && !secili;
     b.dataset.durum = durum || '';
+    if (tur) b.dataset.tur = tur;
+    else delete b.dataset.tur;
     b.setAttribute('aria-pressed', String(secili));
     b.setAttribute('aria-label', aciklama.join(', '));
     b.title = aciklama.join(' · ');
     b.lastElementChild.textContent = tur ? TUR_KODLARI[tur] +
       (!secili && !ekli && gecmis.length > 1 ? '+' : '') : '';
   }
-  el('takvim-anahtar').hidden = !durumlar.size;
+  for (const e of el('takvim-anahtar').children) {
+    e.hidden = !oturum.izinli.includes(e.dataset.tur) && !kayitlar.some(k => k.tur === e.dataset.tur);
+  }
   el('listede-ipucu').hidden = !liste.length;
   el('durum-anahtar').replaceChildren();
   for (const durum of Object.keys(DURUMLAR)) {
     if (!durumlar.has(durum)) continue;
     const etiket = document.createElement('span');
     etiket.dataset.durum = durum;
-    etiket.textContent = DURUMLAR[durum];
+    etiket.textContent = durum === 'listede' ? 'Listede, henüz gönderilmedi' : DURUMLAR[durum];
     el('durum-anahtar').append(etiket);
   }
   el('takvim-cakisma').hidden = !cakisan.length;
@@ -936,6 +949,7 @@ function taslagiTemizle() {
 
 function kartEkle(kap, kayit, notGoster = true) {
   const kart = document.createElement('article');
+  kart.dataset.tur = kayit.tur;
   const baslik = document.createElement('strong');
   baslik.textContent = bildirimMetni(kayit);
   kart.append(baslik);
@@ -1069,6 +1083,7 @@ function incele() {
     el('ozet-kisi').textContent = oturum.ad;
     el('ozet-ay').textContent = ayAdi(k);
     el('ozet-tur').textContent = TUR_ADLARI[k.tur];
+    el('ozet-tur').dataset.tur = k.tur;
     el('ozet-sayi').textContent = `${k.gunler.length} gün`;
     el('ozet-gun').textContent = gunOzeti(k.gunler);
     el('not-satiri').hidden = !k.not && !eski;
@@ -1179,7 +1194,12 @@ el('btn-eposta-tekrar').onclick = () => {
   el('hesap-eposta').focus();
 };
 el('btn-eposta-koda-don').onclick = () => epostaGoster('bekliyor');
-epostaPanel.ontoggle = () => { if (!epostaPanel.open) epostaAlanlariniTemizle(); };
+epostaPanel.ontoggle = () => {
+  if (!epostaPanel.open) {
+    epostaAlanlariniTemizle();
+    if (epostaPanel.contains(el('uyari'))) uyari();
+  }
+};
 for (const alan of document.querySelectorAll('#kart-kimlik input, #eposta-panel input')) {
   alan.oninput = () => {
     if (alan === telefon) {

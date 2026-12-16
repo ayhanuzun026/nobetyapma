@@ -86,6 +86,97 @@ async function gorunum(p, isim, genislik, secici = 'main') {
   }
 }
 
+portalTest('Defterde önce takvim ve bildirim, sonra mesai tercihi ve kurtarma e-postası yer alır', async t => {
+  const {p, istekler} = await sayfa(t);
+  assert.equal(await p.locator('#kart-kimlik #inp-eposta:not([required])').count(), 1);
+  await giris(p);
+  const sira = ['gun-izgara', 'tur-secici', 'liste-alani', 'btn-incele', 'mesai-form', 'eposta-panel'];
+  assert.deepEqual(await p.locator('#kart-gun').evaluate((kart, ids) =>
+    [...kart.querySelectorAll(ids.map(id => '#' + id).join(','))].map(e => e.id), sira), sira);
+  assert.ok(await p.isVisible('#liste-alani #btn-incele'));
+  assert.ok(await p.isVisible('#mesai-form [name=tercih][value=mesai]'));
+  assert.ok(await p.isVisible('details#eposta-panel:not([open]) summary'));
+  await p.click('#gun-izgara [data-gun="12"]');
+  await p.click('#btn-listeye-ekle');
+  await p.click('#eposta-panel summary');
+  assert.ok(await p.isVisible('#eposta-panel #hesap-eposta'));
+  await p.click('#eposta-form button');
+  assert.ok(await p.isVisible('#eposta-panel #uyari'));
+  assert.equal(await p.getAttribute('#hesap-eposta','aria-describedby'), 'uyari');
+  await p.fill('#hesap-eposta', 'ornek@example.org');
+  assert.ok(await p.isHidden('#uyari'));
+  for (const w of [320, 390, 1280]) {
+    await gorunum(p, 'defter-sirasi', w);
+    const konum = await p.evaluate(ids => ids.map(id => {
+      const e = document.getElementById(id);
+      const {x,right,top,bottom} = e.getBoundingClientRect();
+      return {id,x,right,top,bottom,tasma:e.scrollWidth-e.clientWidth};
+    }), sira);
+    for (const alan of konum) {
+      assert.ok(alan.x >= 0 && alan.right <= w + 1 && alan.tasma <= 1, w + ' px · ' + alan.id);
+    }
+    const [takvim,tur,liste,incele,mesai,eposta] = konum;
+    if (w < 720) assert.ok(takvim.bottom <= tur.top);
+    assert.ok(Math.max(takvim.bottom, tur.bottom) <= liste.top);
+    assert.ok(incele.bottom <= mesai.top && mesai.bottom <= eposta.top);
+  }
+  await p.click('#btn-incele');
+  assert.ok(await p.isVisible('#kart-kontrol'));
+  assert.equal(await p.textContent('#ozet-gun'), '12');
+  assert.equal(istekler.length, 1);
+});
+
+portalTest('MZ, Yİ ve Nİ takvimde, tür seçiminde ve açıklamada ayrı renklerle gösterilir', async t => {
+  const turler = [
+    {tur:'mazeret', kod:'MZ', ad:'Mazeret'},
+    {tur:'yillik', kod:'Yİ', ad:'Yıllık izin'},
+    {tur:'nobetizni', kod:'Nİ', ad:'Nöbet izni'}
+  ];
+  const bildirimler = turler.map(({tur},i) => ({
+    yil:2027, ay:12, tur, gunler:[6+i], referans:'RENK0'+i, durum:'onaylandi', otomatik:true
+  }));
+  const {p,istekler} = await sayfa(t, '/mazeret.html', [], {...oturum,bildirimler});
+  await giris(p);
+  const gun = n => p.locator('#gun-izgara .gun[data-gun="' + n + '"]');
+  const renk = e => {
+    const s = getComputedStyle(e);
+    return [s.backgroundColor, s.color, s.borderColor, s.boxShadow, s.accentColor].join('|');
+  };
+  for (const [i,{tur,kod,ad}] of turler.entries()) {
+    assert.equal(await gun(6+i).getAttribute('data-tur'), tur);
+    assert.equal(await gun(6+i).locator('small').innerText(), kod);
+    const secenek = p.locator('#tur-secici label[data-tur="' + tur + '"]');
+    const aciklama = p.locator('#takvim-anahtar span[data-tur="' + tur + '"]');
+    assert.equal(await secenek.locator('input').getAttribute('value'), tur);
+    assert.ok((await secenek.innerText()).includes(ad));
+    assert.ok((await aciklama.innerText()).includes(kod));
+    assert.ok((await aciklama.innerText()).includes(ad));
+  }
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({colorScheme});
+    for (const secici of ['#gun-izgara .gun[data-durum=onaylandi]', '#tur-secici label[data-tur]', '#takvim-anahtar span[data-tur]']) {
+      const renkler = await Promise.all((await p.locator(secici).all()).map(e => e.evaluate(renk)));
+      assert.equal(new Set(renkler).size, 3, colorScheme + ' · ' + secici);
+    }
+  }
+  const secili = gun(12), renkler = new Set();
+  await secili.click();
+  for (const {tur,kod,ad} of turler) {
+    await p.check('#tur-secici [value="' + tur + '"]');
+    assert.equal(await secili.getAttribute('data-tur'), tur);
+    assert.equal(await secili.locator('small').innerText(), kod);
+    assert.ok((await secili.getAttribute('aria-label')).includes(ad));
+    renkler.add(await secili.evaluate(renk));
+  }
+  assert.equal(renkler.size, 3);
+  await p.click('#btn-listeye-ekle');
+  assert.equal(await secili.getAttribute('data-tur'), 'nobetizni');
+  assert.equal(await secili.getAttribute('data-durum'), 'listede');
+  await p.click('#bildirim-listesi button:has-text("Kaldır")');
+  assert.ok(!(await secili.getAttribute('data-tur')));
+  assert.equal(istekler.length, 1);
+});
+
 portalTest('Telefon ekranında takvimden seçilen gün tek dokunuşla listeye eklenir', async t => {
   const {p, istekler} = await sayfa(t, '/mazeret.html?donem=2028-01');
   await p.setViewportSize({width: 360, height: 720});
@@ -421,6 +512,7 @@ portalTest('Eksik mesai verisi, farklı yanıt ve kapanan defter önceki tercihi
   await p.click('#btn-mesai');
   await p.waitForSelector('#uyari');
   assert.match(await p.textContent('#uyari'),/doğrulanamadı/);
+  assert.ok(await p.isVisible('#mesai-form #uyari'));
   assert.ok(await p.isEnabled('#btn-mesai'));
   await p.click('#btn-mesai');
   await p.waitForSelector('#defter-yonlendirme');
