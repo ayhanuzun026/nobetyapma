@@ -16,6 +16,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "functions"))
 
 import kadro_portal as kp
+import portal_hesap as ph
 
 
 PROJECT = "demo-nobetyap"
@@ -70,7 +71,8 @@ class PortalEmulatorTest(unittest.TestCase):
         self.addCleanup(self._temizle)
 
     def _temizle(self):
-        for ad in ("kadro", "mazeret_hiz", "mazeret_bildirimleri", "mazeret_donemleri", "mazeret_hareketleri"):
+        for ad in ("kadro", "mazeret_hiz", "mazeret_bildirimleri", "mazeret_donemleri", "mazeret_hareketleri",
+                   ph.HESAPLAR, ph.HAREKETLER, ph.CIHAZLAR):
             for belge in self.db.collection(ad).stream():
                 belge.reference.delete()
 
@@ -81,7 +83,11 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertEqual(kp.hiz_sayac("telefon", "saat"), 2)
 
     def _paket(self):
-        self.db.collection("kadro").document("test").set({"ad": "P1", "aktif": True})
+        kadro = {"ad": "P1", "aktif": True}
+        self.db.collection("kadro").document("test").set(kadro)
+        self.db.collection(ph.HESAPLAR).document("test").set({
+            "sifre": True, "surum": "f" * 32, "bag": kp.kadro_bagi(kadro), "bildirimId": "test",
+        })
         simdi = datetime(2026, 12, 15, 10, tzinfo=kp.TR_TZ)
         satirlar = [
             {"yil": 2027, "ay": 1, "gunler": [3], "tur": "mazeret"},
@@ -96,9 +102,35 @@ class PortalEmulatorTest(unittest.TestCase):
             })
         return ("test", kp.bildirimleri_dogrula(satirlar), "ip", simdi)
 
+    def _yaz(self, *args, **kwargs):
+        return kp.bildirimleri_yaz(*args, **kwargs, oturum_surumu="f" * 32)
+
+    def test_aktivasyon_kodu_eszamanli_iki_istekten_birini_kabul_eder(self):
+        telefon = "5550000000"
+        pid = kp.tel_hash(telefon)
+        self.db.collection("kadro").document(pid).set({
+            "ad": "Test", "tcSon6Hash": kp.tc_son6_hash(telefon, "001234"), "aktif": True,
+        })
+        kod = ph.islem_yap({"islem": "kodOlustur", "id": pid}, "", "admin")
+        veri = {"islem": "aktivasyon", "telefon": telefon, "tcSon6": "001234",
+                "kod": kod["kod"], "yeniSifre": "Güçlü test şifresi"}
+
+        def etkinlestir():
+            try:
+                ph.islem_yap(veri, "ip")
+                return 200
+            except kp.BildirimEngeli as hata:
+                return hata.durum
+
+        self.assertCountEqual(_iki_istek(etkinlestir), [200, 403])
+        hesap = ph.islem_yap({"islem": "hesaplar"}, "", "admin")["hesaplar"][0]
+        self.assertTrue(hesap["kuruldu"])
+        self.assertIsNotNone(hesap["sonKodZamani"])
+        self.assertEqual(len(list(self.db.collection(ph.HAREKETLER).stream())), 2)
+
     def test_eszamanli_bildirimler_ayni_referansi_alir(self):
         args = self._paket()
-        ilk, ikinci = _iki_istek(lambda: kp.bildirimleri_yaz(*args))
+        ilk, ikinci = _iki_istek(lambda: self._yaz(*args))
         self.assertCountEqual([[satir["tekrar"] for satir in sonuc] for sonuc in (ilk, ikinci)],
                               [[False] * 3, [True] * 3])
         self.assertEqual([x["referans"] for x in ilk], [x["referans"] for x in ikinci])
@@ -107,23 +139,49 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertEqual(len(belgeler), 3)
         self.assertCountEqual([b.get("referans") for b in belgeler], [x["referans"] for x in ilk])
         for belge in belgeler:
-            mazeret = belge.get("tur") == "mazeret"
-            self.assertEqual(belge.get("durum"), "onaylandi" if mazeret else "bekliyor")
-            self.assertEqual(belge.to_dict().get("otomatik"), True if mazeret else None)
+            self.assertEqual(belge.get("durum"), "onaylandi")
+            self.assertTrue(belge.get("otomatik"))
         self.assertEqual(len(list(self.db.collection("mazeret_hareketleri").stream())), 3)
         self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
         self.assertEqual(kp.hiz_sayac("ip:ip", "2026121510"), 1)
 
+    def test_hatirlanan_cihazlar_bagimsiz_cikis_ve_sifre_iptali(self):
+        tel, tc, sifre = "5550000000", "001234", "Uzun test parolası"
+        pid = kp.tel_hash(tel)
+        self.db.collection("kadro").document(pid).set({
+            "ad": "Test", "tcSon6Hash": kp.tc_son6_hash(tel, tc), "aktif": True,
+        })
+        yonetici = {"islem": "kodOlustur", "id": pid}
+        kod = ph.islem_yap(yonetici, "", "admin")["kod"]
+        a, b = "a" * 64, "b" * 64
+        ph.islem_yap({"islem": "aktivasyon", "telefon": tel, "tcSon6": tc, "kod": kod,
+                      "yeniSifre": sifre, "hatirla": True}, "ip", yeni_cerez=a)
+        ph.islem_yap({"islem": "giris", "telefon": tel, "sifre": sifre, "hatirla": True}, "ip", yeni_cerez=b)
+        cihazlar = self.db.collection(ph.CIHAZLAR)
+        self.assertEqual(len(list(cihazlar.stream())), 2)
+        ph.islem_yap({"islem": "cikis"}, "ip", cerez=a)
+        self.assertEqual(len(list(cihazlar.stream())), 1)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            ph.islem_yap({"islem": "hatirla"}, "ip", cerez=a)
+        self.assertEqual(hata.exception.durum, 401)
+        self.assertTrue(ph.islem_yap({"islem": "hatirla"}, "ip", cerez=b)["hatirlandi"])
+        kod = ph.islem_yap(yonetici, "", "admin")["kod"]
+        ph.islem_yap({"islem": "sifirla", "telefon": tel, "kod": kod, "yeniSifre": sifre + "2"}, "ip")
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            ph.islem_yap({"islem": "hatirla"}, "ip", cerez=b)
+        self.assertEqual(hata.exception.durum, 401)
+        self.assertEqual(list(cihazlar.stream()), [])
+
     def test_paket_kotasi_doldugunda_tekrar_serbest_yeni_kayit_atomik(self):
         args = self._paket()
-        onceki = kp.bildirimleri_yaz(*args)
+        onceki = self._yaz(*args)
         with patch.object(kp, "BILDIR_IP_LIMIT", 1):
-            tekrar = kp.bildirimleri_yaz(*args)
+            tekrar = self._yaz(*args)
             self.assertTrue(all(b["tekrar"] for b in tekrar))
             self.assertEqual([b["referans"] for b in tekrar], [b["referans"] for b in onceki])
             args[1][0]["gunler"] = [19]
             with self.assertRaises(kp.BildirimEngeli) as hatali:
-                kp.bildirimleri_yaz(*args)
+                self._yaz(*args)
             self.assertEqual(hatali.exception.durum, 429)
         self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
         self.assertEqual(kp.hiz_sayac("ip:ip", "2026121510"), 1)
@@ -131,13 +189,13 @@ class PortalEmulatorTest(unittest.TestCase):
 
     def test_reddedilen_yenilenir_onaylanan_korunur(self):
         args = self._paket()
-        onceki = kp.bildirimleri_yaz(*args)
+        onceki = self._yaz(*args)
         belgeler = {b.get("ay"): b.reference for b in self.db.collection("mazeret_bildirimleri").stream()}
         belgeler[12].update({"durum": "reddedildi", "islemYapan": "yonetici", "islemZamani": args[3]})
         belgeler[1].update({"durum": "onaylandi"})
-        sonuc = kp.bildirimleri_yaz(*args)
+        sonuc = self._yaz(*args)
         self.assertEqual([b["tekrar"] for b in sonuc], [True, False, True])
-        self.assertEqual([b["durum"] for b in sonuc], ["onaylandi", "onaylandi", "bekliyor"])
+        self.assertEqual([b["durum"] for b in sonuc], ["onaylandi"] * 3)
         self.assertEqual(sonuc[0]["referans"], onceki[0]["referans"])
         self.assertEqual(belgeler[1].get().get("durum"), "onaylandi")
         kayit = belgeler[12].get().to_dict()
@@ -149,7 +207,7 @@ class PortalEmulatorTest(unittest.TestCase):
 
     def test_kadro_takviminde_kendi_gecmisi_de_gorunur(self):
         args = self._paket()
-        kp.bildirimleri_yaz(*args)
+        self._yaz(*args)
         bildirimler = self.db.collection("mazeret_bildirimleri")
         for belge in bildirimler.stream():
             if belge.get("ay") == 12:
@@ -177,43 +235,71 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertEqual(donemler[0]["baslangic"], int(args[3].timestamp() * 1000))
         self.db.collection("mazeret_donemleri").document("2027-02").delete()
         with self.assertRaises(kp.BildirimEngeli) as hata:
-            kp.bildirimleri_yaz(*args)
+            self._yaz(*args)
         self.assertEqual(hata.exception.durum, 409)
         self.assertEqual(kp.hiz_sayac("test", "20261215"), 0)
         self.assertEqual(kp.takvim_bildirimleri("test"), [])
 
     def test_es_zamanli_duzeltme_tek_kayit_tasir_ve_kapanista_yazmaz(self):
         args = self._paket()
-        kp.bildirimleri_yaz(*args)
+        self._yaz(*args)
         koleksiyon = self.db.collection("mazeret_bildirimleri")
         eski = next(doc for doc in koleksiyon.stream() if doc.get("ay") == 12)
         eski.reference.update({"durum": "onaylandi"})
         kaynak = kp.duzeltme_dogrula(eski.reference.get().to_dict(), 2026, 12)
         yeni = {"yil": 2026, "ay": 12, "gunler": [6], "tur": "yillik"}
-        ilk, ikinci = _iki_istek(lambda: kp.bildirimleri_yaz("test", [yeni], "ip", args[3], kaynak)[0])
+        ilk, ikinci = _iki_istek(lambda: self._yaz("test", [yeni], "ip", args[3], kaynak)[0])
         self.assertCountEqual([ilk["tekrar"], ikinci["tekrar"]], [True, False])
         self.assertEqual(ilk["referans"], ikinci["referans"])
         self.assertFalse(eski.reference.get().exists)
         self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
         self.assertEqual(kp.hiz_sayac("duzeltme:test", "202612151000"), 1)
         self.assertEqual(len(list(koleksiyon.stream())), 3)
-        bekleyen = kp.takvim_bildirimleri("test")[0]
-        self.assertEqual(bekleyen["durum"], "bekliyor")
-        self.assertEqual(bekleyen["oncekiOnay"], {
-            "tur": "mazeret", "gunler": [3, 5], "referans": kaynak["referans"], "otomatik": True,
+        izin = kp.takvim_bildirimleri("test")[0]
+        self.assertEqual(izin, {
+            **yeni, "durum": "onaylandi", "otomatik": True, "referans": ilk["referans"],
         })
-        self.assertNotIn("not", bekleyen)
-        for gun in (5, 6):
-            with self.assertRaises(kp.BildirimEngeli) as hata:
-                kp.bildirimleri_yaz("test", [dict(yeni, gunler=[gun, 7])], "ip", args[3])
-            self.assertEqual(hata.exception.durum, 409)
-            self.assertIn(f"{gun:02d}.12.2026", str(hata.exception))
+        hareketler = [b.to_dict() for b in self.db.collection("mazeret_hareketleri").stream()
+                      if b.get("eylem") == "duzelt"]
+        self.assertEqual(len(hareketler), 1)
+        self.assertEqual(hareketler[0]["onceki"], {**kaynak, "otomatik": True})
+        self.assertEqual(hareketler[0]["sonraki"]["referans"], ilk["referans"])
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz("test", [dict(yeni, gunler=[6, 7])], "ip", args[3])
+        self.assertEqual(hata.exception.durum, 409)
+        self.assertIn("06.12.2026", str(hata.exception))
         self.assertEqual(kp.hiz_sayac("test", "20261215"), 1)
         with self.assertRaises(kp.BildirimEngeli) as hata:
-            kp.bildirimleri_yaz("test", [dict(yeni, gunler=[7])], "ip",
-                                args[3] + timedelta(hours=1), kp.duzeltme_dogrula(bekleyen, 2026, 12))
+            self._yaz("test", [dict(yeni, gunler=[7])], "ip",
+                                args[3] + timedelta(hours=1), kp.duzeltme_dogrula(izin, 2026, 12))
         self.assertEqual(hata.exception.durum, 409)
-        self.assertEqual(kp.takvim_bildirimleri("test")[0], bekleyen)
+        self.assertEqual(kp.takvim_bildirimleri("test")[0], izin)
+        # Eski mazeret günleri yeni bildirimler için tekrar açık.
+        self.assertTrue(self._yaz("test", [dict(yeni, gunler=[3, 5])], "ip", args[3])[0]["otomatik"])
+
+    def test_yillik_izin_yonetici_iptali_kapali_ayda_gecmisi_korur(self):
+        pid, satirlar, ip, simdi = self._paket()
+        izin = satirlar[2]
+        ilk = self._yaz(pid, [izin], ip, simdi)[0]
+        kaynak = kp.duzeltme_dogrula(ilk, 2027, 2)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz(pid, [izin], ip, simdi, kaynak, sil=True)
+        self.assertEqual(hata.exception.durum, 400)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz(pid, [dict(izin, tur="mazeret")], ip, simdi, kaynak)
+        self.assertEqual(hata.exception.durum, 409)
+        self.assertIn("yıllık izin", str(hata.exception))
+        belge = next(iter(self.db.collection("mazeret_bildirimleri").stream()))
+        kapanis = simdi + timedelta(hours=1)
+        sonuc = self._yaz(None, [izin], "", kapanis, kaynak, yonetici_id=belge.id, sil=True)[0]
+        self.assertTrue(sonuc["silindi"])
+        self.assertFalse(belge.reference.get().exists)
+        self.assertEqual(kp.takvim_bildirimleri(pid), [])
+        tarihce = list(self.db.collection("mazeret_hareketleri").stream())
+        self.assertEqual(len(tarihce), 2)
+        iptal = next(b for b in tarihce if b.get("eylem") == "sil")
+        self.assertEqual(iptal.get("kaynak"), "yonetici")
+        self.assertEqual(iptal.get("onceki"), {**kaynak, "otomatik": True})
 
     def test_es_zamanli_kismen_cakisan_gunlerden_yalniz_biri_yazilir(self):
         _, _, ip, simdi = self._paket()
@@ -222,7 +308,7 @@ class PortalEmulatorTest(unittest.TestCase):
         def kaydet():
             veri = {"yil": 2026, "ay": 12, "gunler": next(gunler), "tur": "mazeret"}
             try:
-                kp.bildirimleri_yaz("test", [veri], ip, simdi)
+                self._yaz("test", [veri], ip, simdi)
                 return 200
             except kp.BildirimEngeli as hata:
                 return hata.durum
@@ -236,24 +322,24 @@ class PortalEmulatorTest(unittest.TestCase):
         mazeret = satirlar[1]
         kayitlar = self.db.collection("mazeret_bildirimleri")
         hareketler = self.db.collection("mazeret_hareketleri")
-        ilk = kp.bildirimleri_yaz(pid, [mazeret], ip, simdi)[0]
+        ilk = self._yaz(pid, [mazeret], ip, simdi)[0]
         self.assertTrue(ilk["otomatik"])
-        sil = kp.bildirimleri_yaz(pid, [mazeret], ip, simdi,
+        sil = self._yaz(pid, [mazeret], ip, simdi,
                                  kp.duzeltme_dogrula(ilk, 2026, 12), sil=True)[0]
         self.assertEqual(sil["referans"], ilk["referans"])
         self.assertTrue(sil["silindi"])
         self.assertEqual(kp.takvim_bildirimleri(pid), [])
-        ikinci = kp.bildirimleri_yaz(pid, [mazeret], ip, simdi)[0]
+        ikinci = self._yaz(pid, [mazeret], ip, simdi)[0]
         eski = next(iter(kayitlar.stream()))
         veriler = [dict(mazeret, gunler=[19])]
         kapanis = simdi + timedelta(hours=1)
-        yeni = kp.bildirimleri_yaz(None, veriler, "", kapanis,
+        yeni = self._yaz(None, veriler, "", kapanis,
                                   kp.duzeltme_dogrula(ikinci, 2026, 12), yonetici_id=eski.id)[0]
         self.assertFalse(eski.reference.get().exists)
         belge = next(iter(kayitlar.stream()))
         self.assertEqual(belge.get("gunler"), [19])
         self.assertTrue(belge.get("otomatik"))
-        kp.bildirimleri_yaz(None, veriler, "", kapanis,
+        self._yaz(None, veriler, "", kapanis,
                            kp.duzeltme_dogrula(yeni, 2026, 12), yonetici_id=belge.id, sil=True)
         self.assertEqual(kp.takvim_bildirimleri(pid), [])
         tarihce = list(hareketler.stream())

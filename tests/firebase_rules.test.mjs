@@ -53,6 +53,32 @@ test('debug session yalniz allowlist admin tarafindan okunabilir', async () => {
   await assertFails(setDoc(doc(user, 'debug_frontend_logs/log-1'), { logs: ['x'] }));
 });
 
+test('hesap ve kod geçmişini yönetici dahil hiçbir istemci doğrudan okuyamaz veya değiştiremez', async () => {
+  for (const context of [testEnv.unauthenticatedContext(), testEnv.authenticatedContext(adminUid)]) {
+    const db = context.firestore();
+    for (const ad of ['portal_hesaplari', 'portal_hesap_hareketleri', 'portal_cihazlari']) {
+      const kayit = doc(db, ad, 'test');
+      await assertFails(getDoc(kayit));
+      await assertFails(getDocs(collection(db, ad)));
+      await assertFails(setDoc(kayit, {aktif: true}));
+    }
+  }
+});
+
+test('mesai tercihini yalnız yönetici okuyabilir, doğrudan güncelleme kapalıdır', async () => {
+  const yol = 'mesai_tercihleri/kisi_2027-01';
+  const admin = testEnv.authenticatedContext(adminUid).firestore();
+  await assertSucceeds(getDoc(doc(admin, yol)));
+  await assertSucceeds(getDocs(collection(admin, 'mesai_tercihleri')));
+  await assertFails(setDoc(doc(admin, yol), {tercih: 'izin'}));
+  for (const context of [testEnv.unauthenticatedContext(), testEnv.authenticatedContext('user-1')]) {
+    const ref = doc(context.firestore(), yol);
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref, {tercih: 'mesai'}));
+    await assertFails(deleteDoc(ref));
+  }
+});
+
 test('storage istemci okuma ve yazmaya tamamen kapalidir', async () => {
   const anonymousStorage = testEnv.unauthenticatedContext().storage();
   const authenticatedStorage = testEnv.authenticatedContext('alice').storage();

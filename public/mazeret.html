@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261215-4">
-  <script defer src="mazeret.js?v=20261215-4"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261216-2">
+  <script defer src="mazeret.js?v=20261216-2"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -25,13 +25,13 @@
     <div class="marka"><span><svg aria-hidden="true"><use href="#takvim"/></svg></span>Nöbet Robotu</div>
     <span class="portal">Personel portalı</span>
     <button id="btn-yardim" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#yardim"/></svg>Yardım</button>
-    <button id="btn-cikis" hidden>Çıkış</button>
+    <button id="btn-cikis" hidden>Çıkış yap</button>
   </header>
 
   <main id="panel" data-adim="kimlik">
     <div class="tanitim">
       <h1>Mazeret ve izin bildirimi</h1>
-      <p>Mazeretler otomatik kabul edilir. Yıllık izin için yönetici onayı gerekir.</p>
+      <p>Mazeret ve yıllık izin bildirimleriniz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin süreci ayrıca yürür.</p>
       <img src="mazeret-takvim.svg" alt="" width="400" height="316">
     </div>
 
@@ -44,34 +44,92 @@
       <noscript>Bildirim göndermek için tarayıcınızda JavaScript'i etkinleştirin.</noscript>
       <div id="uyari" role="alert" hidden></div>
 
-      <form id="kart-kimlik" autocomplete="off" novalidate>
+      <form id="kart-kimlik" data-islem="giris" autocomplete="off" novalidate>
         <h2 tabindex="-1">Giriş yapın</h2>
-        <p>Kullanıcı adınız kurumunuza kayıtlı cep telefonu numaranızdır.</p>
+        <p id="kimlik-aciklama">Kurumunuza kayıtlı cep telefonunuz ve kişisel şifrenizle giriş yapın.</p>
+        <p id="kimlik-sonuc" class="bilgi" role="status" hidden></p>
+        <button type="button" class="ikincil" id="btn-hatirla" hidden><span>Kayıtlı hesabımla devam et</span></button>
         <div class="alan">
-          <label for="inp-telefon">Kullanıcı adı <span>(cep telefonu)</span></label>
+          <label for="inp-telefon">Cep telefonu</label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#tel"/></svg>
-            <input id="inp-telefon" type="tel" autocomplete="tel" maxlength="24" placeholder="05XX XXX XX XX" aria-describedby="telefon-ipucu" required>
+            <input id="inp-telefon" type="tel" autocomplete="username" maxlength="24" placeholder="05XX XXX XX XX" aria-describedby="telefon-ipucu" required>
           </div>
           <p id="telefon-ipucu" class="ipucu">05XX, 5XX veya +90 5XX ile başlayabilirsiniz.</p>
         </div>
-        <div class="alan">
-          <label for="inp-tc">Şifre <span>(T.C. kimlik numaranızın son 6 hanesi)</span></label>
+        <div class="alan" data-islemler="aktivasyon" hidden>
+          <label for="inp-tc">T.C. kimlik numaranızın son 6 hanesi</label>
+          <div class="girdi">
+            <input id="inp-tc" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" required>
+          </div>
+        </div>
+        <div class="alan" data-islemler="aktivasyon sifirla" hidden>
+          <label id="kod-etiket" for="inp-kod">Aktivasyon kodu</label>
+          <div class="girdi">
+            <input id="inp-kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="8 rakam" required>
+          </div>
+          <p class="ipucu">Kod tek kullanımlıktır ve 15 dakika geçerlidir.</p>
+        </div>
+        <div class="alan" data-islemler="giris aktivasyon sifirla">
+          <label id="sifre-etiket" for="inp-sifre">Şifre</label>
           <div class="girdi">
             <svg aria-hidden="true"><use href="#kilit"/></svg>
-            <input id="inp-tc" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" required>
-            <button type="button" class="goster" id="btn-goster" aria-label="Rakamları göster" aria-pressed="false">
+            <input id="inp-sifre" type="password" autocomplete="current-password" required>
+            <button type="button" class="goster" id="btn-goster" aria-label="Şifreyi göster" aria-pressed="false">
               <svg aria-hidden="true"><use href="#goz"/><path d="M3 3l18 18"/></svg>
             </button>
           </div>
         </div>
-        <button id="btn-giris" class="ana" type="submit"><span>Devam et</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
-        <p class="guven"><svg aria-hidden="true"><use href="#kalkan"/></svg>Bu bilgiler yalnızca kimlik doğrulamada kullanılır.</p>
+        <div data-islemler="aktivasyon sifirla" hidden>
+          <p class="ipucu">10 ile 128 karakter arasında, size özel bir şifre seçin.</p>
+          <div class="alan">
+            <label for="inp-sifre-tekrar">Yeni şifreyi tekrarlayın</label>
+            <div class="girdi"><input id="inp-sifre-tekrar" type="password" autocomplete="new-password" required></div>
+          </div>
+        </div>
+        <div class="alan" data-islemler="aktivasyon" hidden>
+          <label for="inp-eposta">Kurtarma e-postası <span>(isteğe bağlı)</span></label>
+          <div class="girdi"><input id="inp-eposta" type="email" autocomplete="email" maxlength="254"></div>
+          <p class="ipucu">Şifrenizi e-postayla yenilemek için adresinize göndereceğimiz kodu girişten sonra doğrulayın.</p>
+        </div>
+        <p class="bilgi" data-islemler="sifirla" hidden>Yönetici koduyla şifrenizi yenilerseniz kayıtlı e-posta bağlantınız kaldırılır. Girişten sonra yeniden ekleyebilirsiniz.</p>
+        <div class="hatirla" data-islemler="giris aktivasyon">
+          <label><input id="inp-hatirla" type="checkbox" autocomplete="off" aria-describedby="hatirla-ipucu"> Bu cihazda beni 30 gün hatırla</label>
+          <p id="hatirla-ipucu" class="ipucu">Yalnız kişisel cihazınızda seçin. “Çıkış yap” otomatik girişi kaldırır.</p>
+        </div>
+        <button id="btn-giris" class="ana" type="submit"><span>Giriş yap</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
+        <div class="hesap-secimleri">
+          <button type="button" id="btn-aktivasyon" data-islemler="giris">İlk giriş · Hesabımı etkinleştir</button>
+          <button type="button" id="btn-unuttum" data-islemler="giris">Şifremi unuttum</button>
+          <button type="button" id="btn-kodum-var" data-islemler="unuttum" hidden>Kodum var · Şifremi yenile</button>
+          <button type="button" id="btn-kod-iste" data-islemler="sifirla" hidden>Yeni kod iste</button>
+          <button type="button" id="btn-girise-don" data-islemler="aktivasyon unuttum sifirla" hidden>Girişe dön</button>
+        </div>
+        <p class="guven"><svg aria-hidden="true"><use href="#kalkan"/></svg>Şifrenizi ve kodlarınızı kimseyle paylaşmayın.</p>
       </form>
 
       <section id="kart-gun" hidden>
         <h2 tabindex="-1">Mazeret defteri</h2>
         <p id="selam-metni"></p>
+        <details id="eposta-panel">
+          <summary>Kurtarma e-postası <span id="eposta-durum"></span></summary>
+          <p id="eposta-sonuc" role="status"></p>
+          <form id="eposta-form" autocomplete="off" novalidate>
+            <label for="hesap-eposta">E-posta adresiniz</label>
+            <div class="girdi"><input id="hesap-eposta" type="email" autocomplete="email" maxlength="254" required></div>
+            <label for="hesap-sifre">Mevcut şifreniz</label>
+            <div class="girdi"><input id="hesap-sifre" type="password" autocomplete="current-password" required></div>
+            <button class="ikincil" type="submit"><span>Doğrulama kodu gönder</span></button>
+          </form>
+          <form id="eposta-dogrula" autocomplete="off" novalidate hidden>
+            <label for="eposta-kod">E-posta doğrulama kodu</label>
+            <div class="girdi"><input id="eposta-kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></div>
+            <p class="ipucu">E-postanızdaki 8 rakamlı kodu 15 dakika içinde girin.</p>
+            <button class="ikincil" type="submit"><span>E-postayı doğrula</span></button>
+            <button id="btn-eposta-tekrar" type="button">Yeni kod iste veya adresi değiştir</button>
+          </form>
+          <button id="btn-eposta-koda-don" type="button" hidden>Doğrulama kodunu gir</button>
+        </details>
         <p id="donem-uyari" class="bilgi" hidden></p>
         <div class="donemler">
           <div class="aylar" id="ay-secici" role="group" aria-label="Açık aylar"></div>
@@ -84,6 +142,21 @@
           <div id="defter-tarihler"></div>
           <div id="defter-yonlendirme" hidden>Lütfen doğrudan yöneticinize başvurun.</div>
         </div>
+        <form id="mesai-form">
+          <fieldset id="mesai-tercih">
+            <legend id="mesai-baslik">Aylık mesai tercihi</legend>
+            <p class="ipucu">İsteğe bağlıdır. Gün seçmeden ayrıca kaydedin. Yönetici talebinizi görür, nöbet çizelgesi otomatik değişmez.</p>
+            <div class="mesai-secenekler">
+              <label><input type="radio" name="tercih" value="izin">Nöbet izinlerimi kullanmak istiyorum</label>
+              <label><input type="radio" name="tercih" value="mesai">Fazla mesai almak istiyorum</label>
+              <label><input type="radio" name="tercih" value="" checked>Tercihim yok</label>
+            </div>
+          </fieldset>
+          <div class="satir">
+            <p class="ipucu" id="mesai-sonuc" role="status"></p>
+            <button type="submit" class="ikincil" id="btn-mesai" disabled><span>Tercihimi kaydet</span></button>
+          </div>
+        </form>
         <p id="duzenleme" class="bilgi" hidden></p>
         <div class="bolumler">
           <div>
@@ -185,23 +258,34 @@
         </div>
         <p id="onay-bilgisi"></p>
         <button id="btn-yeni" class="ana">Takvime dön</button>
-        <button id="btn-bitir" class="alt">Çıkış yap</button>
+        <button id="btn-bitir" class="alt">Bitir</button>
+        <p id="bitir-ipucu" class="ipucu" hidden>“Bitir” bu cihazda otomatik girişi korur. Kaldırmak için “Çıkış yap”ı seçin.</p>
       </section>
     </div>
   </main>
 
   <dialog id="yardim-penceresi" aria-labelledby="yardim-baslik">
     <h2 id="yardim-baslik">Bildirim yardımı</h2>
-    <h3>Giriş yapamıyorum</h3>
-    <p>Kullanıcı adı olarak kayıtlı cep telefonunuzu başında 0 ile veya 0 olmadan yazın. +90 ile de başlayabilirsiniz. Şifre için T.C. kimlik numaranızın son 6 hanesini, varsa baştaki sıfırlarla birlikte girin. Sorun sürerse çizelge sorumlusuna başvurun.</p>
+    <h3>İlk kez giriş yapıyorum</h3>
+    <p>Yöneticinizden aktivasyon kodu isteyin. “Hesabımı etkinleştir”e dokunun. Kayıtlı cep telefonunuzu, T.C. kimlik numaranızın son 6 hanesini ve kodunuzu girin. Kişisel şifrenizi oluşturun. Sonraki girişlerde cep telefonunuzu ve bu şifreyi kullanın.</p>
+    <h3>Şifremi nasıl yenilerim?</h3>
+    <p>“Şifremi unuttum”a dokunun. Doğruladığınız e-posta adresinize kod isteyin. E-postaya erişiminiz yoksa yöneticinizden kurtarma kodu alın ve “Kodum var”ı seçin. Şifrenizi yeniledikten sonra tekrar giriş yapın.</p>
+    <h3>E-posta eklemek zorunlu mu?</h3>
+    <p>Hayır. İsterseniz mazeret defterinde “Kurtarma e-postası” bölümünden adresinizi ekleyebilirsiniz. Şifrenizi e-postayla yenileyebilmek için adresinize gelen doğrulama kodunu girin.</p>
+    <h3>Cihazımın hatırlanması ne anlama gelir?</h3>
+    <p>Bu seçeneği yalnız kendinizin kullandığı cihazlarda işaretleyin. Aynı tarayıcıda bağlantıyı açtığınızda 30 gün boyunca otomatik giriş yapabilirsiniz. “Bitir” ekranı kapatır. “Çıkış yap” bu cihazdaki otomatik girişi de kaldırır.</p>
+    <h3>Mesai tercihimi nasıl bildiririm?</h3>
+    <p>İlgili ayı açıp nöbet izni veya fazla mesai seçin. “Tercihimi kaydet”e dokunun. Tercihinizi kaldırmak için defter açıkken “Tercihim yok”u seçip kaydedin. Bu talep mazeretlerinizden ayrı olarak yöneticiye iletilir.</p>
     <h3>Hangi ay için bildirim yapabilirim?</h3>
     <p>Yönetici her nöbet ayı için açılış ve kapanış saatini belirler. Türkiye saatiyle açılışta giriş başlar, kapanış saatinde sona erer. Tarih belirlenmemişse defter kapalıdır. Başvuru süresi dolduysa lütfen doğrudan yöneticinize başvurun.</p>
     <h3>Birden fazla bildirim</h3>
-    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun. Mazeretler otomatik kabul edilir. Yıllık izinler yönetici onayına gider.</p>
+    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun.</p>
     <p>Listeniz yalnızca bu oturumda saklanır. Günde en fazla 3 kez gönderim yapabilirsiniz.</p>
+    <h3>Yıllık izin</h3>
+    <p>Yıllık izin bildiriminiz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın. Yıllık izin bildirimini iptal etmek veya mazerete çevirmek için yöneticinize başvurun.</p>
     <h3>Gönderdikten sonra</h3>
-    <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunun. Her düzeltme ayrı gönderilir. Mazeret düzeltmeleri otomatik kabul edilir. Yıllık izin talepleri ve onaylı yıllık izni mazerete çevirme istekleri yönetici onayı gerektirir. Yönetici değişikliği onaylayana kadar önceki onay geçerlidir.</p>
-    <p>Defter açıkken kendi mazeretinizi “Sil” ile kaldırabilirsiniz. Bu işlem kayıttaki tüm günleri siler. Yalnızca bazı günleri çıkarmak için “Düzelt”i kullanın. Yıllık izinler ve onaylı yıllık izne bağlı değişiklikler buradan silinemez.</p>
+    <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunarak tarihleri değiştirebilir veya mazeretinizi yıllık izne çevirebilirsiniz. Her düzeltme ayrı gönderilir ve otomatik olarak önceki kaydın yerini alır.</p>
+    <p>Defter açıkken kendi mazeretinizi “Sil” ile kaldırabilirsiniz. Bu işlem kayıttaki tüm günleri siler. Yalnızca bazı günleri çıkarmak için “Düzelt”i kullanın.</p>
     <p>Yönetici kararlarını ve sonradan değişen başvuru tarihlerini görmek için tekrar giriş yapın.</p>
     <form method="dialog"><button class="ana">Kapat</button></form>
   </dialog>

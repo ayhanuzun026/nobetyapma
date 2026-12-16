@@ -28,6 +28,18 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "portal_cihazlari",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mesai_tercihleri",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "debug_sessions",
       "fieldPath": "expireAt",
       "ttl": true,

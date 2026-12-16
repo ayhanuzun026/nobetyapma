@@ -1,8 +1,8 @@
 """
 Mazeret Portalı — personelin kendi mazeret/izin bildirimini girmesi.
 
-Portal KİMLİK DOĞRULAMASIZ çalışır (personelin Google hesabı yoktur). Bunun
-yerine "telefon + TC son 6 hane" çifti kadro kaydıyla eşleştirilir:
+Personel girişini portal_hesap doğrular. TC son 6 yalnızca ilk hesap
+kurulumunda yönetici koduyla birlikte kullanılır.
 
     kadro/{telHash}  ->  { ad, sicil, birim, aktif, tcSon6Hash }
 
@@ -289,39 +289,36 @@ def referans_uret() -> str:
     return "".join(secrets.choice(REFERANS_ALFABE) for _ in range(6))
 
 
-def token_uret(kadro_doc_id: str, simdi: datetime | None = None) -> str:
-    """TC son 6'yı form boyunca taşımamak için kısa ömürlü HMAC token."""
-    simdi = simdi or datetime.now(TR_TZ)
-    son = int(simdi.timestamp()) + TOKEN_TTL_DK * 60
-    imza = hmac.new(
-        tuz(), f"{kadro_doc_id}|{son}".encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    return f"{kadro_doc_id}.{son}.{imza}"
+def kadro_bagi(kadro):
+    """Telefon başka bir personele geçerse önceki hesapla bağını kes."""
+    sicil = str(kadro.get("sicil") or "").strip().casefold()
+    anahtar = [kadro.get("tcSon6Hash"), sicil, "" if sicil else normal_ad(kadro.get("ad"))]
+    return hmac.digest(tuz(), b"kadro|" + json.dumps(anahtar).encode(), "sha256").hex()
 
 
-def token_dogrula(token, simdi: datetime | None = None) -> str | None:
-    """Geçerliyse kadro doc id'sini döndürür, değilse None."""
-    if not isinstance(token, str):
+def oturum_gecerli(kadro, hesap, surum):
+    return bool(kadro and kadro.get("aktif", True) and hesap.get("sifre") and surum
+                and hesap.get("surum") == surum and hesap.get("bag") == kadro_bagi(kadro))
+
+
+def token_uret(kadro_doc_id: str, surum: str, simdi: datetime | None = None) -> str:
+    """Şifre değişiminde sürümü yenilenen kısa ömürlü HMAC oturumu."""
+    son = int((simdi or _simdi()).timestamp()) + TOKEN_TTL_DK * 60
+    metin = f"{kadro_doc_id}.{surum}.{son}"
+    imza = hmac.digest(tuz(), b"oturum|" + metin.encode(), "sha256").hex()
+    return f"{metin}.{imza}"
+
+
+def token_dogrula(token, simdi: datetime | None = None) -> tuple[str, str] | None:
+    """İmzayı doğrula. Sürüm, işlemle aynı Firestore okumasında denetlenir."""
+    if not isinstance(token, str) or not re.fullmatch(
+            r"[0-9a-f]{64}\.[0-9a-f]{32}\.[0-9]{10}\.[0-9a-f]{64}", token):
         return None
-    parcalar = token.split(".")
-    if len(parcalar) != 3:
+    doc_id, surum, son, imza = token.split(".")
+    beklenen = hmac.digest(tuz(), b"oturum|" + token.rsplit(".", 1)[0].encode(), "sha256").hex()
+    if not hmac.compare_digest(beklenen, imza) or int(son) <= (simdi or _simdi()).timestamp():
         return None
-    doc_id, son_ham, imza = parcalar
-    if not re.fullmatch(r"[0-9a-f]{64}", doc_id) or not re.fullmatch(r"[0-9a-f]{64}", imza):
-        return None
-    try:
-        son = int(son_ham)
-    except ValueError:
-        return None
-    simdi = simdi or datetime.now(TR_TZ)
-    if son < int(simdi.timestamp()):
-        return None
-    beklenen = hmac.new(
-        tuz(), f"{doc_id}|{son}".encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    if not hmac.compare_digest(beklenen, imza):
-        return None
-    return doc_id
+    return doc_id, surum
 
 
 def bildirim_imzasi(kadro_doc_id: str, yil: int, ay: int, gunler, tur: str) -> str:
@@ -345,27 +342,6 @@ def _db():
 
 def _simdi() -> datetime:
     return datetime.now(TR_TZ)
-
-
-def kadro_bul(telefon: str, tc6: str) -> dict | None:
-    """Telefon + TC son 6 eşleşiyorsa kadro kaydını döndürür, aksi halde None."""
-    th = tel_hash(telefon)
-    dokuman = _db().collection("kadro").document(th).get()
-    if not dokuman.exists:
-        return None
-    veri = dokuman.to_dict() or {}
-    if not veri.get("aktif", True):
-        return None
-    beklenen = str(veri.get("tcSon6Hash") or "")
-    # compare_digest: eşleşme süresinden bilgi sızdırmaz
-    if not hmac.compare_digest(beklenen, tc_son6_hash(telefon, tc6)):
-        return None
-    return {
-        "id": th,
-        "ad": str(veri.get("ad") or ""),
-        "sicil": str(veri.get("sicil") or ""),
-        "birim": str(veri.get("birim") or ""),
-    }
 
 
 def kadro_getir(kadro_doc_id: str) -> dict | None:
@@ -398,7 +374,7 @@ def _tur_gun_referans(kayit, yil, ay):
     except ValueError:
         return None
     sonuc = {"tur": kayit["tur"], "gunler": gunler, "referans": kayit["referans"]}
-    if kayit["tur"] == "mazeret" and kayit.get("otomatik") is True:
+    if kayit.get("otomatik") is True:
         sonuc["otomatik"] = True
     return sonuc
 
@@ -589,24 +565,48 @@ def _hareket(kadro, kadro_doc_id, belge_id, zaman, yonetici, onceki, sonraki):
     return hareket
 
 
-def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: str,
-                     simdi: datetime | None = None, duzeltme: dict | None = None, *,
-                     yonetici_id: str | None = None, sil: bool = False) -> list[dict]:
-    """Kadro, dönem, önceki sürüm, kayıtlar ve sayaçlar aynı işlemde denetlenir."""
-    from firebase_admin import firestore as fs
+def islemi_calistir(db, islem, *args):
+    """Firestore okuma sırasında iptal ederse yeni bir işlemle tekrar dene."""
     from google.api_core.exceptions import Aborted
 
-    db = _db()
+    for deneme in range(3):
+        try:
+            return islem(db.transaction(), *args)
+        except Aborted as exc:
+            # SDK yazma aşamasındaki çakışmaları kendi tekrarlar. Okumada
+            # iptal edilen işlemi ise bütün kontrolleriyle yeniden başlat.
+            if deneme < 2:
+                time.sleep((100 + secrets.randbelow(350)) * (deneme + 1) / 1000)
+                continue
+            hata = exc
+        except ValueError as exc:
+            if not isinstance(exc.__cause__, Aborted):
+                raise
+            hata = exc
+        raise BildirimEngeli(503, "İşlem yoğunluğu nedeniyle kayıt yapılamadı. Lütfen tekrar deneyin.") from hata
+
+
+def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: str,
+                     simdi: datetime | None = None, duzeltme: dict | None = None, *,
+                     yonetici_id: str | None = None, sil: bool = False,
+                     oturum_surumu: str | None = None) -> list[dict]:
+    """Kadro, dönem, önceki sürüm, kayıtlar ve sayaçlar aynı işlemde denetlenir."""
+    from firebase_admin import firestore as fs
+
     yonetici = yonetici_id is not None
     if yonetici:
         yonetici_id_dogrula(yonetici_id)
-    if (sil or yonetici) and (
-            not duzeltme or len(bildirimler) != 1 or duzeltme["tur"] != "mazeret"
-            or bildirimler[0]["tur"] != "mazeret"
-            or sil and duzeltme["gunler"] != bildirimler[0]["gunler"]):
-        raise ValueError("Yalnızca mevcut bir mazeret düzenlenebilir veya silinebilir.")
+    if sil or yonetici:
+        if (not duzeltme or len(bildirimler) != 1 or duzeltme["tur"] not in GECERLI_TURLER
+                or duzeltme["tur"] != bildirimler[0]["tur"]):
+            raise BildirimEngeli(400, "Mevcut bildirimin türüyle eşleşen tek bir kayıt gerekli.")
+        if not yonetici and duzeltme["tur"] == "yillik":
+            raise BildirimEngeli(400, "Yıllık izni yalnızca yönetici iptal edebilir.")
+        if sil and duzeltme["gunler"] != bildirimler[0]["gunler"]:
+            raise BildirimEngeli(400, "Silinecek günler mevcut bildirimle eşleşmelidir.")
     if duzeltme is not None and len(bildirimler) != 1:
         raise ValueError("Her düzeltmeyi ayrı gönderin.")
+    db = _db()
     koleksiyon = db.collection("mazeret_bildirimleri")
     donemler = {} if yonetici else {
         belge_id: db.collection("mazeret_donemleri").document(belge_id)
@@ -636,6 +636,14 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             kadro_doc_id = kadro.get("kadroDocId")
             if not isinstance(kadro_doc_id, str) or not kadro_doc_id:
                 raise _cakisma()
+        else:
+            kadro_ref = db.collection("kadro").document(kadro_doc_id)
+            hesap_ref = db.collection("portal_hesaplari").document(kadro_doc_id)
+            kimlik = {doc.reference.path: doc.to_dict() or {} for doc in tx.get_all([kadro_ref, hesap_ref])}
+            kadro, hesap = kimlik[kadro_ref.path], kimlik[hesap_ref.path]
+            if not oturum_gecerli(kadro, hesap, oturum_surumu):
+                raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
+            kadro_doc_id = hesap["bildirimId"]
         belgeler = [kayit_ref(kadro_doc_id, b, b) for b in bildirimler]
         eski_ref = None
         if duzeltme:
@@ -645,19 +653,12 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             imza = _duzeltme_imzasi(kadro_doc_id, bildirimler[0], duzeltme)
         sayaclar = [] if yonetici else _bildirim_sayaclari(db, kadro_doc_id, ip_h, zaman, duzeltme)
         refler = [*donemler.values(), *belgeler, *(s[0] for s in sayaclar)]
-        if not yonetici:
-            kadro_ref = db.collection("kadro").document(kadro_doc_id)
-            refler.append(kadro_ref)
         tasima = eski_ref is not None and eski_ref.path != belgeler[0].path
         if tasima and not yonetici:
             refler.append(eski_ref)
         okunan = {doc.reference.path: doc for doc in tx.get_all(refler)}
         if yonetici:
             okunan[asil.reference.path] = asil
-        else:
-            kadro = okunan[kadro_ref.path].to_dict()
-            if not kadro or not kadro.get("aktif", True):
-                raise BildirimEngeli(403, "Kaydınız bulunamadı. Yöneticiye başvurun.")
         dolu = {}
         for doc in tx.get(_takvim_sorgusu(db, kadro_doc_id)):
             ozet = _bildirim_ozeti(doc.to_dict(), kadro_doc_id)
@@ -693,7 +694,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             yeni = {
                 **b, "kadroDocId": kadro_doc_id,
                 "ad": kadro.get("ad") or "", "sicil": kadro.get("sicil") or "",
-                "birim": kadro.get("birim") or "", "durum": "bekliyor",
+                "birim": kadro.get("birim") or "", "durum": "onaylandi", "otomatik": True,
                 "referans": referans_uret(), "olusturma": zaman, "ipHash": ip_h,
                 "expireAt": zaman + timedelta(days=BILDIRIM_TTL_GUN),
             }
@@ -702,17 +703,21 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 mevcut = _kaydi_dogrula(eski, kadro_doc_id, yil, ay, duzeltme)
                 if any(mevcut[k] != duzeltme[k] for k in ("durum", "referans")):
                     raise _cakisma()
+                if yonetici and mevcut["durum"] != "onaylandi":
+                    raise _cakisma()
                 if "not" not in b:
                     yeni["not"] = eski.get("not") or ""
                 yeni["duzeltmeImzasi"] = imza
                 if mevcut["durum"] == "onaylandi":
                     yeni["oncekiOnay"] = _tur_gun_referans(mevcut, yil, ay)
-            # Reddedilen bir düzeltme yeniden gönderildiğinde de son onayı sakla.
+            # Eski akışta bekleyen veya reddedilen bir düzeltmenin geçerli
+            # günlerini de çakışma kontrolüne dahil et.
             if mevcut and "oncekiOnay" in mevcut:
                 yeni["oncekiOnay"] = mevcut["oncekiOnay"]
-            onceki_yillik = yeni.get("oncekiOnay", {}).get("tur") == "yillik"
-            if sil and onceki_yillik:
-                raise BildirimEngeli(409, "Önceki onaylı yıllık izniniz korunuyor. Bu mazeret silinemez.")
+            if not yonetici and b["tur"] == "mazeret" and yeni.get("oncekiOnay", {}).get("tur") == "yillik":
+                raise BildirimEngeli(
+                    409, "Onaylı yıllık izin mazerete çevrilemez. İptal için yöneticinize başvurun."
+                )
             # Hem yeni günler hem de onaydan sonra kaldırılacak eski günler
             # yalnız bu kayda ait olmalı. Eski çakışmaları da gözden kaçırma.
             kaynak = eski_ref.path if duzeltme else ref.path
@@ -729,9 +734,8 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 sonuc.append({"yil": yil, "ay": ay, "tur": b["tur"], "gunler": b["gunler"],
                               "referans": mevcut["referans"], "silindi": True})
                 continue
-            if b["tur"] == "mazeret" and not onceki_yillik:
-                yeni.update(durum="onaylandi", otomatik=True)
-                yeni.pop("oncekiOnay", None)
+            # Her iki tür de takvimde hemen geçerli. Önceki sürüm hareketlerde kalır.
+            yeni.pop("oncekiOnay", None)
             if mevcut and yeni["referans"] == mevcut["referans"]:
                 eski_kod = mevcut["referans"]
                 yeni["referans"] = eski_kod[:-1] + secrets.choice(REFERANS_ALFABE.replace(eski_kod[-1], ""))
@@ -753,12 +757,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 tx.create(db.collection("mazeret_hareketleri").document(), hareket)
         return sonuc
 
-    try:
-        return kaydet(db.transaction(), kadro_doc_id)
-    except ValueError as exc:
-        if not isinstance(exc.__cause__, Aborted):
-            raise
-        raise BildirimEngeli(503, "İşlem yoğunluğu nedeniyle kayıt yapılamadı. Lütfen tekrar deneyin.") from exc
+    return islemi_calistir(db, kaydet, kadro_doc_id)
 
 
 def kadro_yaz(kayitlar: list[dict], *, tam_liste: bool = False) -> dict:
@@ -831,7 +830,7 @@ def kadro_yaz(kayitlar: list[dict], *, tam_liste: bool = False) -> dict:
 
         @fs.transactional
         def _esitle(tx):
-            # Eski belgelerde aktif alanı yoksa kadro_bul da bunları aktif sayar.
+            # Eski belgelerde aktif alanı bulunmayabilir.
             pasifler = [
                 belge.reference
                 for belge in kadro.select(["aktif"]).stream(transaction=tx)

@@ -67,6 +67,8 @@ node_modules/
 .secret.local
 kadro.json
 kadro-*.json
+# Personel isimli çalışma şablonları
+/yerel-ciktilar/
 
 # dataconnect generated files
 .dataconnect

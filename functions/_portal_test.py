@@ -100,10 +100,12 @@ def test_token():
     print("token")
     doc_id = kp.tel_hash("5551234567")
     simdi = datetime(2026, 11, 11, 9, 0, tzinfo=kp.TR_TZ)
-    tok = kp.token_uret(doc_id, simdi)
-    kontrol("gecerli token dogrulanir", kp.token_dogrula(tok, simdi) == doc_id)
+    surum = "f" * 32
+    tok = kp.token_uret(doc_id, surum, simdi)
+    kontrol("gecerli token dogrulanir", kp.token_dogrula(tok, simdi) == (doc_id, surum))
+    kontrol("eski format reddedilir", kp.token_dogrula(tok.replace("." + surum, ""), simdi) is None)
     kontrol("30 dk icinde gecerli",
-            kp.token_dogrula(tok, simdi + timedelta(minutes=29)) == doc_id)
+            kp.token_dogrula(tok, simdi + timedelta(minutes=29)) == (doc_id, surum))
     kontrol("30 dk sonra gecersiz",
             kp.token_dogrula(tok, simdi + timedelta(minutes=31)) is None)
     kontrol("bozuk imza reddedilir", kp.token_dogrula(tok[:-1] + ("0" if tok[-1] != "0" else "1"), simdi) is None)

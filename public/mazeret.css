@@ -60,7 +60,26 @@ label,legend {font-size:.92rem; font-weight:600; display:block}
 .girdi input {padding:0; height:52px; border:none; background:none; width:100%; min-width:0; color:var(--metin); font-size:1.055rem}
 .girdi input:focus,textarea:focus {outline:0}
 ::placeholder {color:var(--soluk); opacity:.72}
-#inp-tc {letter-spacing:.22em}
+#inp-tc,#inp-kod,#eposta-kod {letter-spacing:.18em}
+#inp-kod::placeholder {letter-spacing:normal}
+.hesap-secimleri {display:flex; flex-wrap:wrap; gap:0 12px; justify-content:space-between; margin-top:12px}
+.hesap-secimleri button {min-height:44px; margin-inline:auto}
+.hatirla {margin-top:16px}
+.hatirla label {display:flex; align-items:center; gap:9px; cursor:pointer; min-height:40px}
+.hatirla input {width:19px; height:19px; flex:none; margin:0; accent-color:var(--mavi)}
+.hatirla .ipucu {margin:0}
+#btn-hatirla {width:100%; margin-top:12px}
+#kart-kimlik:not([data-islem=giris]) .alan {margin-top:14px}
+#eposta-panel {margin:14px 0; padding:0 14px; border:1px solid var(--cizgi); border-radius:12px}
+#eposta-panel summary {cursor:pointer; color:var(--vurgu); font-weight:600; padding:12px 0; font-size:.9rem}
+#eposta-panel[open] {padding-bottom:12px}
+#eposta-panel form {max-width:420px}
+#eposta-panel label,#eposta-panel .ikincil {margin-top:12px}
+#eposta-panel .ikincil {background:var(--hafif)}
+#eposta-panel button {display:flex; min-height:44px}
+#eposta-durum {font-size:.83rem; color:var(--soluk); padding-left:6px}
+#eposta-panel[data-durum=dogrulandi] #eposta-durum {color:var(--yesil)}
+#eposta-sonuc {margin:0; font-size:.9rem}
 .goster {color:var(--soluk); min-width:44px; margin-right:-10px; min-height:44px}
 .goster[aria-pressed=false] path {display:none}
 .ana,.alt {width:100%; font-size:1rem}
@@ -100,6 +119,18 @@ main[data-adim=gun] {display:block}
 #defter[data-acik=true] {background:var(--nane); color:var(--yesil)}
 #defter[data-acik=true] strong {color:inherit}
 #defter-tarihler {margin-top:3px; display:flex; flex-wrap:wrap; gap:0 15px; font-variant-numeric:tabular-nums}
+#mesai-form {padding:14px; margin-top:14px; border:1px solid var(--cizgi); border-radius:12px}
+#mesai-form .ipucu {margin-top:4px}
+.mesai-secenekler {display:flex; flex-wrap:wrap; gap:0 8px}
+.mesai-secenekler label {flex:1 1 200px; gap:8px; padding:7px 10px; font-size:.86rem}
+.mesai-secenekler label:last-child {flex:0 1 144px}
+#mesai-tercih:disabled label {cursor:default}
+#mesai-form .satir {margin-top:10px; flex-wrap:wrap}
+#mesai-sonuc {margin:0; flex:1 1 180px}
+#btn-mesai {background:var(--hafif); border-color:var(--vurgu)}
+@media (max-width:560px) {
+  .mesai-secenekler label,.mesai-secenekler label:last-child,#btn-mesai {flex:1 1 100%}
+}
 .takvim-baslik {margin:0 0 9px}
 #btn-aralik svg {width:18px}
 #aralik {display:flex; gap:8px; align-items:flex-end; padding:0 0 10px}

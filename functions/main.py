@@ -1428,20 +1428,21 @@ ADMIN_UIDLER = frozenset({
 })
 
 
-def _admin_mi(req) -> bool:
+def _admin_mi(req) -> str | None:
     """Firebase ID token'ı doğrular ve UID'yi admin allowlist'te arar."""
     header = req.headers.get("Authorization", "") or ""
     if not header.startswith("Bearer "):
-        return False
+        return None
     token = header[len("Bearer "):].strip()
     if not token:
-        return False
+        return None
     try:
         kimlik = fb_auth.verify_id_token(token)
     except Exception as exc:
         logger.warning("Yönetici kimliği doğrulanamadı (%s)", type(exc).__name__)
-        return False
-    return str(kimlik.get("uid") or "") in ADMIN_UIDLER
+        return None
+    uid = str(kimlik.get("uid") or "")
+    return uid if uid in ADMIN_UIDLER else None
 
 
 def _istemci_ip(req) -> str:
@@ -1476,14 +1477,10 @@ def _portal_ayarlari_kontrol(req):
         )
 
 
-@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256,
+                     secrets=["KADRO_TUZ", "PORTAL_SMTP"])
 def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
-    """
-    Telefon + TC son 6 ile kimlik doğrular; kısa ömürlü bir token döndürür.
-
-    Yanıt HER ZAMAN aynı yapıda: bilgiler eşleşmese de "eşleşmedi" dışında bir
-    ayrıntı verilmez (kadro listesini taramaya kapı açmamak için).
-    """
+    """Personel hesabı ve yetkili yönetici kod işlemleri."""
     if req.method == 'OPTIONS':
         return _cors_preflight()
     ayar_hatasi = _portal_ayarlari_kontrol(req)
@@ -1491,41 +1488,55 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         return ayar_hatasi
 
     import kadro_portal as kp
+    import portal_hesap
+    import secrets
 
     data = req.get_json(silent=True)
     if not isinstance(data, dict):
-        return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
-    ip_h = kp.ip_hash(_istemci_ip(req))
-    saatlik = datetime.now(kp.TR_TZ).strftime("%Y%m%d%H")
-
+        return _portal_yaniti({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
+    islem = data.get("islem")
+    giris = islem in ("giris", "aktivasyon")
+    cihaz_istegi = islem in ("hatirla", "cikis")
+    if cihaz_istegi and (req.mimetype != "application/json" or req.headers.get("X-Portal-Istek") != "1"):
+        return _portal_yaniti({"error": "Geçersiz portal isteği."}, status=403)
+    if (cihaz_istegi or giris) and req.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+        return _portal_yaniti({"error": "İşlemi personel portalından yapın."}, status=403)
+    if giris and not isinstance(data.get("hatirla", False), bool):
+        return _portal_yaniti({"error": "Geçersiz cihaz tercihi."}, status=400)
+    # Firebase Hosting yalnızca __session çerezini işlevlere iletir.
+    cerez = req.cookies.get("__session") if giris or cihaz_istegi else None
+    yeni_cerez = secrets.token_hex(32) if giris and data.get("hatirla") else None
+    ayarlar = dict(path="/", secure=True, httponly=True, samesite="Strict")
+    uid = None
+    if islem in ("hesaplar", "kodOlustur"):
+        uid = _admin_mi(req)
+        if not uid:
+            return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, status=401)
     try:
-        telefon = kp.telefon_normalize(data.get("telefon"))
-        tc6 = kp.tc_son6_dogrula(data.get("tcSon6"))
-    except ValueError as ve:
-        # Biçim hatası doğrulama denemesi sayılmaz (yazım yanlışı kilitlenmesin)
-        return _json_response({"error": str(ve)}, status=400)
+        sonuc = portal_hesap.islem_yap(data, kp.ip_hash(_istemci_ip(req)), uid,
+                                      cerez=cerez, yeni_cerez=yeni_cerez)
+    except kp.BildirimEngeli as hata:
+        yanit = _portal_yaniti({"ok": False, "error": str(hata)}, status=hata.durum)
+        if islem == "hatirla" and hata.durum == 401:
+            yanit.delete_cookie("__session", **ayarlar)
+        return yanit
+    except Exception as exc:
+        logger.warning("Portal hesap işlemi tamamlanamadı (%s)", type(exc).__name__)
+        return _portal_yaniti({"error": "İşlem tamamlanamadı. Lütfen tekrar deneyin."}, status=503)
 
-    if kp.hiz_sayac(telefon, saatlik) >= kp.DOGRULA_HATA_LIMIT:
-        return _json_response({
-            "error": "Çok fazla hatalı deneme. Lütfen 1 saat sonra tekrar deneyin."
-        }, status=429)
-    if ip_h and kp.hiz_sayac("ip:" + ip_h, saatlik) >= kp.DOGRULA_IP_HATA_LIMIT:
-        return _json_response({
-            "error": "Çok fazla deneme yapıldı. Lütfen 1 saat sonra tekrar deneyin."
-        }, status=429)
-
-    kadro = kp.kadro_bul(telefon, tc6)
-    if not kadro:
-        kp.hiz_artir_esik_altinda(telefon, saatlik, kp.DOGRULA_HATA_LIMIT)
-        if ip_h:
-            kp.hiz_artir_esik_altinda("ip:" + ip_h, saatlik, kp.DOGRULA_IP_HATA_LIMIT)
-        # Tek tip yanıt — telefon kayıtlı mı, TC yanlış mı ayırt edilmez
-        return _json_response({
-            "ok": False,
-            "error": "Telefon numarası ve TC son 6 hane eşleşmedi. "
-                     "Bilgilerinizi kontrol edin veya yöneticiye başvurun."
-        }, status=403)
-
+    if islem == "cikis":
+        yanit = _portal_yaniti(sonuc)
+        yanit.delete_cookie("__session", **ayarlar)
+        return yanit
+    if not giris and islem != "hatirla":
+        return _portal_yaniti(sonuc)
+    bildirim_id = sonuc.pop("bildirimId")
+    try:
+        from portal_tercih import listele
+        sonuc["tercihler"] = listele(bildirim_id)
+    except Exception as exc:
+        logger.warning("Mesai tercihleri okunamadı (%s)", type(exc).__name__)
+        sonuc.update(tercihler=[], tercihlerEksik=True)
     takvim_eksik = False
     try:
         aylar = kp.bildirim_donemleri()
@@ -1534,28 +1545,30 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         aylar = []
         takvim_eksik = True
     try:
-        bildirimler = kp.takvim_bildirimleri(kadro["id"])
+        bildirimler = kp.takvim_bildirimleri(bildirim_id)
     except Exception as exc:
         # Takvim kesintisi girişi engellemesin. Belge yollarını günlüğe yazma.
         logger.warning("Portal takvimi okunamadı (%s)", type(exc).__name__)
         bildirimler = []
         takvim_eksik = True
-    return _portal_yaniti({
-        "ok": True,
-        "token": kp.token_uret(kadro["id"]),
-        "ad": kadro["ad"],
-        "birim": kadro["birim"],
-        "sunucuZamani": int(time.time() * 1000),
+    yanit = _portal_yaniti({
+        **sonuc,
+        "sunucuZamani": int(kp._simdi().timestamp() * 1000),
         "aylar": aylar,
         "bildirimler": bildirimler,
         "takvimEksik": takvim_eksik,
         "turlar": list(kp.GECERLI_TURLER),
     }, status=200)
+    if yeni_cerez:
+        yanit.set_cookie("__session", yeni_cerez, max_age=int(portal_hesap.CIHAZ_SURESI.total_seconds()), **ayarlar)
+    elif giris and cerez:
+        yanit.delete_cookie("__session", **ayarlar)
+    return yanit
 
 
 @https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
 def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
-    """Personel bildirimlerini ve yetkili yöneticinin mazeret değişikliklerini kaydeder."""
+    """Personel bildirimlerini ve yetkili yöneticinin mazeret ve izin değişikliklerini kaydeder."""
     if req.method == 'OPTIONS':
         return _cors_preflight()
     ayar_hatasi = _portal_ayarlari_kontrol(req)
@@ -1573,12 +1586,10 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
             return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, status=401)
         kadro_doc_id, ip_h = None, ""
     else:
-        kadro_doc_id = kp.token_dogrula(data.get("token"))
-        if not kadro_doc_id:
-            return _portal_yaniti({
-                "error": "Oturumun süresi doldu. Lütfen telefon ve TC bilgilerinizle "
-                         "tekrar giriş yapın."
-            }, status=401)
+        oturum = kp.token_dogrula(data.get("token"))
+        if not oturum:
+            return _portal_yaniti({"error": "Oturumun süresi doldu. Lütfen tekrar giriş yapın."}, status=401)
+        kadro_doc_id, surum = oturum
         ip_h = kp.ip_hash(_istemci_ip(req))
 
     toplu = "bildirimler" in data
@@ -1600,17 +1611,13 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
                 satir.pop("not")
         if yonetici:
             kp.yonetici_id_dogrula(data["yoneticiId"])
-        if sil or yonetici:
-            if not duzeltme or duzeltme["tur"] != "mazeret" or satirlar[0]["tur"] != "mazeret":
-                raise ValueError("Bu işlem yalnızca mevcut bir mazeret için yapılabilir.")
-            if sil and duzeltme["gunler"] != satirlar[0]["gunler"]:
-                raise ValueError("Silinecek günler mevcut mazeretle eşleşmelidir.")
     except ValueError as ve:
         return _portal_yaniti({"error": str(ve)}, status=400)
 
     try:
         sonuc = kp.bildirimleri_yaz(kadro_doc_id, satirlar, ip_h, duzeltme=duzeltme,
-                                    yonetici_id=data.get("yoneticiId"), sil=sil)
+                                    yonetici_id=data.get("yoneticiId"), sil=sil,
+                                    oturum_surumu=None if yonetici else surum)
     except kp.BildirimEngeli as engel:
         hata = {"error": str(engel)}
         if engel.kod:
@@ -1675,4 +1682,68 @@ def kadro_yukle(req: https_fn.Request) -> https_fn.Response:
     logger.info("Kadro yüklendi: %d kayıt, %d atlandı",
                 sonuc["yazilan"], len(sonuc["atlanan"]))
     return _json_response({"ok": True, **sonuc}, status=200)
+
+
+@https_fn.on_request(min_instances=0, max_instances=5, timeout_sec=60, memory=512)
+def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
+    """Yönetici için kapanan ayın başvurularından temiz bir Excel dosyası üretir."""
+    if req.method == "OPTIONS":
+        return _cors_preflight()
+    if req.method != "POST":
+        return _portal_yaniti({"error": "Yalnızca POST istekleri kabul edilir."}, 405)
+    if not _admin_mi(req):
+        return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, 401)
+    import kadro_portal as kp
+    from portal_defter import kapanis_satirlari
+    from portal_excel import defter_excel
+    from http_helpers import CORS_HEADERS
+
+    veri = req.get_json(silent=True)
+    if not isinstance(veri, dict) or set(veri) != {"yil", "ay"}:
+        return _portal_yaniti({"error": "Defter yılını ve ayını seçin."}, 400)
+    try:
+        yil, ay = kp.yil_ay_dogrula(veri["yil"], veri["ay"])
+        if not 2000 <= yil <= 2200:
+            raise ValueError()
+    except (ValueError, OverflowError):
+        return _portal_yaniti({"error": "Geçerli bir defter ayı seçin."}, 400)
+    try:
+        satirlar = kapanis_satirlari(yil, ay)
+        dosya = defter_excel(yil, ay, satirlar)
+    except kp.BildirimEngeli as exc:
+        return _portal_yaniti({"error": str(exc)}, exc.durum)
+    except ValueError:
+        return _portal_yaniti({"error": "Defterde eksik veya çakışan kayıt var. Bildirimleri kontrol edin."}, 409)
+    except Exception as exc:
+        logger.error("Defter Excel dosyası hazırlanamadı (%s)", type(exc).__name__)
+        return _portal_yaniti({"error": "Excel dosyası hazırlanamadı. Tekrar deneyin."}, 503)
+    return https_fn.Response(dosya, headers={
+        **CORS_HEADERS, "Cache-Control": "private, no-store",
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": f'attachment; filename="Mazeret_{yil}_{ay:02d}.xlsx"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@https_fn.on_request(min_instances=0, max_instances=10, timeout_sec=30, memory=256, secrets=["KADRO_TUZ"])
+def mesai_tercihi(req: https_fn.Request) -> https_fn.Response:
+    """Aktif personelin açık bir ay için tercihini kaydeder veya kaldırır."""
+    if req.method == "OPTIONS":
+        return _cors_preflight()
+    hata = _portal_ayarlari_kontrol(req)
+    if hata:
+        return hata
+    import kadro_portal as kp
+    import portal_tercih
+
+    veri = req.get_json(silent=True)
+    if not isinstance(veri, dict) or set(veri) != {"token", "yil", "ay", "tercih"}:
+        return _portal_yaniti({"error": "Tercih bilgileri geçersiz."}, 400)
+    try:
+        return _portal_yaniti(portal_tercih.kaydet(**veri))
+    except kp.BildirimEngeli as exc:
+        return _portal_yaniti({"error": str(exc), "kod": exc.kod, "donem": exc.donem}, exc.durum)
+    except Exception as exc:
+        logger.warning("Mesai tercihi kaydedilemedi (%s)", type(exc).__name__)
+        return _portal_yaniti({"error": "Tercih kaydedilemedi. Tekrar deneyin."}, 503)
 

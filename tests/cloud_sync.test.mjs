@@ -427,6 +427,76 @@ test('otomatik mazeretler mevcut çizelge işaretlerini korur ve yalnız portal 
   assert.deepEqual(server.docs.get(MONTH).portalIzleri, []);
 });
 
+test('otomatik yıllık izin düzeltme ve iptalinde yalnız portal günleri değişir, izler ayla birlikte saklanır', async () => {
+  const {pc, server} = await portalBrowser();
+  pc.run(`
+    const kisi = personelListesi[0];
+    kisi.mazeretler = [1]; kisi.yillikIzinler = [3]; kisi.sabitler = [4];
+    manuelAtamalar = [{personelId:kisi.id,gun:5}];
+    const izin = {yil:2026,ay:9,ad:kisi.ad,tur:'yillik',gunler:[1,2,3,4,5,7,8],
+      durum:'onaylandi',referans:'YI1000',otomatik:true,kadroDocId:'ozel-anahtar',not:'ozel-not'};
+    const iz = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],hareketler:[],kayitlar:[izin]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.yillikIzinler')), [2,3,8]);
+  assert.match(pc.run('iz.uyari'), /Manuel atama/);
+  assert.match(pc.run('iz.uyari'), /Mazeret/);
+  assert.match(pc.run('iz.uyari'), /Eğitim/);
+  assert.deepEqual(clone(pc.run('portalIzleri')), [{pid:'person-1',ref:'YI1000',tur:'yillik',gunler:[2,8]}]);
+  pc.run(`
+    const yeni = {...izin,gunler:[3,8,11],referans:'YI2000'};
+    iz.kayitlar = [yeni];
+    portalEsitle();
+    iz.hareketler.push({...izin,eylem:'duzelt',onceki:izin,sonraki:yeni});
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.yillikIzinler')), [3,8,11]);
+  await pc.run('bekleyenBulutKaydiniGonder()');
+  const data = server.docs.get(MONTH);
+  assert.deepEqual(data.portalIzleri, [{pid:'person-1',ref:'YI2000',tur:'yillik',gunler:[8,11]}]);
+  assert.doesNotMatch(JSON.stringify(data), /ozel-anahtar|ozel-not/);
+  const tekrar = browser(server);
+  await tekrar.run('yukle({yil:2026,ay:9})');
+  tekrar.run(`
+    const iz = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],hareketler:[],kayitlar:[]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(tekrar.run('personelListesi[0].yillikIzinler')), [3,8,11]);
+  tekrar.run(`
+    iz.hareketler.push({ad:'Test personel',eylem:'sil',kaynak:'yonetici',
+      onceki:{tur:'yillik',referans:'YI2000',durum:'onaylandi'}});
+    portalEsitle()
+  `);
+  await tekrar.run('bekleyenBulutKaydiniGonder()');
+  const son = server.docs.get(MONTH);
+  assert.deepEqual(son.portalIzleri, []);
+  assert.deepEqual(son.personelListesi[0].yillikIzinler, [3]);
+  assert.deepEqual(son.personelListesi[0].mazeretler, [1]);
+  assert.deepEqual(son.personelListesi[0].sabitler, [4]);
+  assert.deepEqual(son.personelListesi[0].egitimler, [7,9]);
+});
+
+test('otomatik mazeret yıllık izne dönüşürken aynı gün çakışma oluşturmaz, elle girilenler korunur', async () => {
+  const {pc} = await portalBrowser();
+  pc.run(`
+    const kisi = personelListesi[0];
+    kisi.mazeretler = [1,2];
+    portalIzleri = [{pid:kisi.id,ref:'MZ1000',gunler:[2]}];
+    const eski = {ad:kisi.ad,yil:2026,ay:9,tur:'mazeret',gunler:[1,2],durum:'onaylandi',otomatik:true,referans:'MZ1000'};
+    const izin = {...eski,tur:'yillik',referans:'YI2000'};
+    const iz = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],kayitlar:[eski],
+      hareketler:[{ad:kisi.ad,eylem:'duzelt',onceki:eski,sonraki:izin}]};
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1,2]);
+  pc.run('iz.kayitlar=[izin]; portalEsitle()');
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')), [1]);
+  assert.deepEqual(clone(pc.run('kisi.yillikIzinler')), [2]);
+  assert.deepEqual(clone(pc.run('portalIzleri')), [{pid:'person-1',ref:'YI2000',tur:'yillik',gunler:[2]}]);
+  assert.match(pc.run('iz.uyari'), /1\. gün/);
+  assert.doesNotMatch(pc.run('iz.uyari'), /2\. gün/);
+});
+
 test('izin kararı beklerken önceki otomatik mazeret geçerli, reddedilince korunur, kabulde kaldırılır', async () => {
   const {pc} = await portalBrowser();
   pc.run(`
@@ -537,6 +607,39 @@ async function ledger(testMode = false) {
   };
   return { pc, field, records, writes, setDates };
 }
+
+test('kapanış özeti yalnız bu ayın geçerli günlerini sayar, bekleyen değişiklikte önceki onayı esas alır', async () => {
+  const {pc} = await ledger();
+  const metin = pc.run(`
+    const bildirim = {yil:2027,ay:2,kadroDocId:'gizli-sicil',ad:'İsim',not:'Hassas not',tur:'yillik',
+      gunler:[8,9],durum:'onaylandi'};
+    portalKapanisMetni(2027,2,[
+      bildirim, {...bildirim,gunler:[9,10]},
+      {...bildirim,ay:3,gunler:[2]}, {...bildirim,durum:'reddedildi',gunler:[3]},
+      {...bildirim,durum:'bekliyor',gunler:[5],oncekiOnay:{tur:'mazeret',gunler:[1,6]}}
+    ])
+  `);
+  assert.match(metin, /Geçerli kaydı olan personel · 1\b/);
+  assert.match(metin, /Mazeret · 2 kişi-gün/);
+  assert.match(metin, /Yıllık izin · 3 kişi-gün/);
+  assert.doesNotMatch(metin, /İsim|gizli-sicil|Hassas/);
+});
+
+test('başka oturumda yeniden açılan defterin WhatsApp önizlemesi engellenir', async () => {
+  const {pc, field, records} = await ledger();
+  const simdi = Date.now();
+  records.set('2027-02', {yil:2027,ay:2,baslangic:{toMillis:()=>simdi-100000},bitis:{toMillis:()=>simdi+100000}});
+  pc.run(`
+    const oncekiKoleksiyon = db.collection;
+    db.collection = ad => ad === 'mazeret_bildirimleri' ?
+      {where(){return this},get:async()=>({docs:[]})} : oncekiKoleksiyon(ad);
+  `);
+  await field('ozet-hazirla').onclick();
+  assert.match(field('ozet-mesaj').textContent, /doğrulanamadı/);
+  assert.ok(field('ozet-onizleme').hidden);
+  assert.ok(!field('whatsapp').href);
+  assert.equal(field('ozet-metin').textContent, '');
+});
 
 test('manager can save and close a ledger, cancel discarded drafts and never change the roster period', async () => {
   const { pc, field, records, writes, setDates } = await ledger();
@@ -674,8 +777,17 @@ test('a correction previews and removes only old matching marks in the atomic ap
   assert.deepEqual(p.mazeretler, [12]);
   assert.deepEqual(p.egitimler, [7, 9]);
   assert.deepEqual(p.yillikIzinler, [8, 10]);
-  assert.deepEqual(server.docs.get(MONTH).portalIzleri, []);
+  assert.deepEqual(server.docs.get(MONTH).portalIzleri, [{pid:'person-1',ref:'R-1',tur:'yillik',gunler:[8,10]}]);
   assert.equal(server.docs.get(requestPath).durum, 'onaylandi');
+});
+
+test('eski bir yıllık izin talebi onaylanırken elle girilmiş mazeret korunur', async () => {
+  const {pc, server} = await correctionBrowser();
+  pc.run("portalIzleri = [{pid:'person-1',ref:'OLD-1',gunler:[8]}]");
+  await pc.run('portalBildirimUygula(0, {})');
+  const p = server.docs.get(MONTH).personelListesi[0];
+  assert.deepEqual(p.mazeretler, [6,12]);
+  assert.deepEqual(p.yillikIzinler, [8,10]);
 });
 
 test('yıllık izinden mazerete geçişin kaynağı aynı işlemde saklanır ve sonradan silinebilir', async () => {

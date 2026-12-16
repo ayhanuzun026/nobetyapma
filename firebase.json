@@ -67,6 +67,14 @@
     ],
     "rewrites": [
       {
+        "source": "/mesai_tercihi",
+        "function": "mesai_tercihi"
+      },
+      {
+        "source": "/mazeret_excel",
+        "function": "mazeret_excel"
+      },
+      {
         "source": "/nobet_dagit",
         "function": "nobet_dagit"
       },

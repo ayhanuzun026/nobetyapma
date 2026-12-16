@@ -1,0 +1,197 @@
+"""Kapanış raporunun yetkisini, dönem sınırını ve Excel içeriğini doğrular."""
+
+import os
+import re
+import socket
+import sys
+import unittest
+from datetime import datetime, timedelta
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+from zipfile import ZipFile
+
+from flask import Flask, request
+from openpyxl import load_workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "functions"))
+
+import kadro_portal as kp
+import main
+import portal_defter as defter
+
+
+DONEM = {"yil": 2026, "ay": 10}
+SIMDI = datetime(2026, 9, 21, 17, tzinfo=kp.TR_TZ)
+KAPALI = {**DONEM, "baslangic": SIMDI - timedelta(days=1), "bitis": SIMDI}
+KAYIT = {**DONEM, "kadroDocId": "kadroGizli", "ad": "Ada Örnek", "tur": "mazeret",
+         "gunler": [1, 2], "durum": "onaylandi", "not": "GizliNot", "sicil": "SCL007",
+         "telefon": "5550000000", "referans": "MZT123", "birim": "GizliBirim"}
+
+
+def _istek(veri=DONEM, *, token="yonetici", yontem="POST"):
+    baslik = {"Authorization": f"Bearer {token}"} if token else {}
+    with Flask(__name__).test_request_context("/", method=yontem, json=veri, headers=baslik):
+        return main.mazeret_excel.__wrapped__(request)
+
+
+def _belge(veri):
+    return SimpleNamespace(exists=veri is not None, to_dict=lambda: veri)
+
+
+class DefterApiTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(kp, "_simdi", return_value=SIMDI))
+        self.dogrula = self.enterContext(patch.object(
+            main.fb_auth, "verify_id_token", return_value={"uid": next(iter(main.ADMIN_UIDLER))}))
+        self.client = self.enterContext(patch.object(defter.firestore, "client"))
+        self.enterContext(patch.object(defter.firestore, "transactional", lambda fn: fn))
+        self.db = self.client.return_value
+        self.ayar = self.db.collection.return_value.document.return_value.get
+        self.ayar.return_value = _belge(KAPALI)
+        self.sorgu = self.db.transaction.return_value.get
+        self.sorgu.return_value = [_belge(KAYIT)]
+
+    def test_yonetici_dogrulanmadan_veri_okunmaz(self):
+        self.assertEqual(_istek(token=None, yontem="OPTIONS").status_code, 204)
+        self.assertEqual(_istek(yontem="GET").status_code, 405)
+        self.assertEqual(_istek(token=None).status_code, 401)
+        self.dogrula.assert_not_called()
+        self.dogrula.return_value = {"uid": "personel"}
+        self.assertEqual(_istek(token="personel").status_code, 401)
+        self.dogrula.assert_called_once_with("personel")
+        self.dogrula.side_effect = ValueError("GizliToken")
+        with self.assertLogs(main.logger, level="WARNING") as kayitlar:
+            yanit = _istek(token="gecersiz")
+        self.assertNotIn("GizliToken", "".join(kayitlar.output))
+        self.assertEqual(yanit.status_code, 401)
+        self.assertNotIn(b"GizliToken", yanit.data)
+        self.client.assert_not_called()
+
+    def test_istemci_kisi_veya_gun_listesi_gonderemez(self):
+        for veri in ([], {}, dict(DONEM, ay=True), dict(DONEM, ay=13), dict(DONEM, yil=1999),
+                     dict(DONEM, yil=2201), dict(DONEM, satirlar=[KAYIT]), dict(DONEM, gunler=[1])):
+            with self.subTest(veri=veri):
+                self.assertEqual(_istek(veri).status_code, 400)
+        self.client.assert_not_called()
+
+    def test_acik_planli_veya_hatali_donemde_bildirimler_okunmaz(self):
+        gelecek = SIMDI + timedelta(days=1)
+        for ayar in (dict(KAPALI, bitis=gelecek),
+                     dict(KAPALI, baslangic=gelecek, bitis=gelecek + timedelta(days=1)),
+                     dict(KAPALI, baslangic=SIMDI), dict(KAPALI, ay=11), DONEM):
+            with self.subTest(ayar=ayar):
+                self.ayar.return_value = _belge(ayar)
+                yanit = _istek()
+                self.assertEqual(yanit.status_code, 409)
+                self.assertIn("no-store", yanit.headers["Cache-Control"])
+                self.assertNotIn("Content-Disposition", yanit.headers)
+        self.sorgu.assert_not_called()
+
+    def test_kapanis_aninda_ve_erken_kapatmada_yalniz_etkin_gunler_indirilir(self):
+        self.sorgu.return_value = [_belge(b) for b in (
+            KAYIT,
+            dict(KAYIT, gunler=[2, 4], oncekiOnay={"tur": "yillik", "gunler": [8]}),
+            dict(KAYIT, durum="bekliyor", gunler=[10], oncekiOnay={"tur": "yillik", "gunler": [3]}),
+            dict(KAYIT, durum="reddedildi", gunler=[11], oncekiOnay={"tur": "mazeret", "gunler": [5]}),
+            dict(KAYIT, kadroDocId="diger", ad="Onaysiz", durum="bekliyor"),
+            dict(KAYIT, kadroDocId="diger", ad="Reddedilen", durum="reddedildi"),
+        )]
+        for ayar in (KAPALI, None):
+            with self.subTest(ayar=ayar):
+                self.ayar.return_value = _belge(ayar)
+                yanit = _istek()
+                self.assertEqual(yanit.status_code, 200)
+                self.assertEqual(yanit.mimetype, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.assertEqual(yanit.headers["Content-Disposition"], 'attachment; filename="Mazeret_2026_10.xlsx"')
+                self.assertEqual(yanit.headers["Cache-Control"], "private, no-store")
+                self.assertEqual(yanit.headers["X-Content-Type-Options"], "nosniff")
+                ws = load_workbook(BytesIO(yanit.data)).active
+                self.assertEqual([c.value for c in ws[6][:32]],
+                                 ["Ada Örnek", "MZ", "MZ", "Yİ", "MZ", "MZ"] + [None] * 26)
+                self.assertEqual(ws["A7"].value, "MZ toplamı")
+                with ZipFile(BytesIO(yanit.data)) as z:
+                    icerik = b"".join(z.read(k) for k in z.namelist())
+                for alan in ("kadroDocId", "not", "sicil", "telefon", "referans", "birim"):
+                    self.assertNotIn(KAYIT[alan].encode(), icerik)
+        self.db.transaction.assert_called_with(read_only=True)
+        self.ayar.assert_called_with(transaction=self.db.transaction.return_value)
+
+    def test_ayni_adli_farkli_kisiler_birlesmez(self):
+        sonuc = defter._satirlar([_belge(KAYIT), _belge(dict(KAYIT, kadroDocId="ikinci", gunler=[3]))],
+                                 **DONEM)
+        self.assertCountEqual(sonuc, [
+            {"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": []},
+            {"ad": "Ada Örnek", "mazeret": [3], "yillik": []},
+        ])
+
+    def test_hatali_kayitta_ve_kesintide_kismi_dosya_veya_ozel_veri_donmez(self):
+        for veri in (dict(KAYIT, gunler=[32]), dict(KAYIT, ay=11), dict(KAYIT, ad=" "),
+                     dict(KAYIT, kadroDocId=""), dict(KAYIT, tur="yillik")):
+            with self.subTest(veri=veri):
+                self.sorgu.return_value = [_belge(KAYIT), _belge(veri)]
+                yanit = _istek()
+                self.assertEqual(yanit.status_code, 409)
+                self.assertNotIn("Content-Disposition", yanit.headers)
+                self.assertNotIn("Ada", yanit.get_json()["error"])
+        self.sorgu.side_effect = RuntimeError("GizliNot")
+        with self.assertLogs(main.logger, level="ERROR") as kayitlar:
+            yanit = _istek()
+        self.assertNotIn("GizliNot", "".join(kayitlar.output))
+        self.assertEqual(yanit.status_code, 503)
+        self.assertNotIn(b"GizliNot", yanit.data)
+
+
+class DefterEmulatorTest(unittest.TestCase):
+    def test_kapanis_sorgusu_yalniz_secilen_ayin_guncel_belgelerini_okur(self):
+        host = re.fullmatch(r"(localhost|127\.0\.0\.1):([0-9]{1,5})",
+                            os.environ.get("FIRESTORE_EMULATOR_HOST", ""))
+        proje = "demo-nobetyap"
+        if not host or not 1 <= int(host[2]) <= 65535 or any(
+                os.environ.get(k, proje) != proje for k in ("GCLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT")):
+            self.skipTest("Yerel demo-nobetyap Firestore emülatörü gerekli.")
+        try:
+            with socket.create_connection((host[1], int(host[2])), timeout=2):
+                pass
+        except OSError:
+            self.skipTest("Yerel Firestore emülatörü çalışmıyor.")
+        from google.auth.credentials import AnonymousCredentials
+        from google.cloud import firestore
+
+        client = firestore.Client(project=proje, credentials=AnonymousCredentials())
+        self.addCleanup(client.close)
+        alan = client.collection("portal_tests").document(uuid4().hex)
+        db = SimpleNamespace(collection=alan.collection, transaction=client.transaction)
+        self.enterContext(patch.object(defter.firestore, "client", return_value=db))
+        self.enterContext(patch.object(kp, "_simdi", return_value=SIMDI))
+        self.enterContext(patch.object(main.fb_auth, "verify_id_token",
+                                       return_value={"uid": next(iter(main.ADMIN_UIDLER))}))
+        ayar = alan.collection("mazeret_donemleri").document("2026-10")
+        self.addCleanup(ayar.delete)
+        ayar.set(dict(KAPALI, bitis=SIMDI + timedelta(hours=1)))
+        for ad, kayit in (
+            ("aktif", KAYIT),
+            ("degisiklik", dict(KAYIT, durum="bekliyor", gunler=[7],
+                                 oncekiOnay={"tur": "yillik", "gunler": [4]})),
+            ("baska-ay", dict(KAYIT, ay=11, gunler=[8])),
+            ("baska-yil", dict(KAYIT, yil=2025, gunler=[9])),
+        ):
+            ref = alan.collection("mazeret_bildirimleri").document(ad)
+            self.addCleanup(ref.delete)
+            ref.set(kayit)
+        self.assertEqual(_istek().status_code, 409)
+        ayar.set(KAPALI)
+        self.assertEqual(defter.kapanis_satirlari(**DONEM),
+                         [{"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": [4]}])
+        ayar.delete()
+        alan.collection("mazeret_bildirimleri").document("aktif").delete()
+        yanit = _istek()
+        self.assertEqual(yanit.status_code, 200)
+        ws = load_workbook(BytesIO(yanit.data)).active
+        self.assertEqual([c.value for c in ws[6][:32]], ["Ada Örnek", None, None, None, "Yİ"] + [None] * 27)
+
+
+if __name__ == "__main__":
+    unittest.main()

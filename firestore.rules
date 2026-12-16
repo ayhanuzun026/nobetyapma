@@ -58,6 +58,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Tercihleri yalnız sunucu yazar. Yönetici defter ayına göre listeler.
+    match /mesai_tercihleri/{belge} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // Başvuru aralığı hedef aydan önce başlayabilir.
     match /mazeret_donemleri/{donemId} {
       function gecerliDonem() {
