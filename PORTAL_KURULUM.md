@@ -6,9 +6,11 @@ Yönetici hesabıyla **4. Kısıtlar → Portal Bildirimleri → Personel hesapl
 
 1. Personel ilk girişte cep telefonunu ve şifre alanına T.C. kimlik numarasının son 6 hanesini girer. Yönetici kodu gerekmez.
 2. Doğrulamadan sonra 5 dakika içinde kişisel şifresini oluşturur. Bu adım tamamlanınca takvim açılır. Sonraki girişlerde telefon ve kişisel şifre kullanılır. T.C. son 6 hanesiyle kayıtlı şifre değiştirilemez.
-3. E-posta isteğe bağlıdır. İlk girişte veya sonradan eklenen adres, gelen kod girilince kurtarma için kullanılabilir.
+3. E-posta isteğe bağlıdır. Gönderim açıksa ilk girişte veya sonradan adres eklenebilir. Sayfanın sonundaki **Kurtarma e-postası** bölümüne gelen 8 haneli kodu 15 dakika içinde girin. Kod gelmezse adresi ve spam klasörünü kontrol edin. **Yeni kod iste veya adresi değiştir** ile tekrar deneyebilirsiniz.
 4. **Şifremi unuttum** ile doğrulanmış adrese yenileme sayfasının bağlantısı ve ayrı bir kod gönderilir. Personel kodu ve telefonunu girerek yeni şifre oluşturur.
 5. Posta kutusuna erişilemiyorsa kimliği doğrulayıp **Şifreyi sıfırla** ile yönetici kodu üretin. Önceki kod geçersiz olur. Yönetici koduyla şifre yenilendiğinde eski posta bağlantısı kaldırılır. Personel adresini yeniden doğrulayabilir. Her iki yöntem de eski oturumları geçersiz kılar.
+
+Gönderim kapalıysa doğrulama ve şifre yenileme e-postaları gönderilemez. Personel şifresini oluşturabilir, takvimi kullanabilir ve **Şifremi unuttum → Kodum var · Şifremi yenile** yoluyla yönetici kodunu girebilir. Gönderim açıldığında tekrar giriş yapıp yeni doğrulama kodu isteyin. Eski istekler kendiliğinden gönderilmez.
 
 ## Hatırlanan cihazlar
 
@@ -22,6 +24,12 @@ Personel takvimde günleri seçip **Mazeret**, **Yıllık izin** veya **Nöbet i
 
 Çizelgede ilgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
 
+### Reddedilen mazereti silme
+
+Personel ilgili ayda **Gönderdiğim bildirimler → Ret kaydını sil** yolunu kullanabilir. Yönetici, çizelgede ilgili ayı açıp **4. Kısıtlar → Portal Bildirimleri → Reddedilen mazeretler** bölümünde kişi, sicil veya referansla arama yapabilir. **Ret kaydını sil** düğmesine basıp işlemi onaylayın.
+
+Defter kapalıyken de reddedilen mazeret kaldırılabilir. Bir düzeltme reddedilmişse önceki onaylı mazeret veya izin günleri korunur. Silme işlemi yöneticiye açık bildirim geçmişinde görünür. Reddedilen talebin notu geçmişe aktarılmaz.
+
 ## Mesai tercihleri
 
 Personel mazeret girmeden de açık ay için **Nöbet izinlerimi kullanmak istiyorum** veya **Fazla mesai almak istiyorum** seçeneklerinden birini kaydedebilir. **Tercihim yok** ile kaydını kaldırabilir. Defter kapandıktan sonra seçim yalnız görüntülenir.
@@ -34,19 +42,33 @@ Sunucudaki `kadro_dogrula` işlevi mevcut `KADRO_TUZ` ayarına ek olarak `PORTAL
 
 Gönderici hesabı için SMTP erişimi ve sağlayıcının desteklediği bir uygulama parolası gerekir. Port 465 TLS, 587 STARTTLS kullanır. Alıcının e-posta sağlayıcısı göndericininkinden farklı olabilir.
 
-Proje dizininde aşağıdaki komutun güvenli giriş istemine tek satırlık JSON değerini girin. Parolayı komut satırına, kaynak dosyaya veya sohbet mesajına yazmayın.
+### Gmail ile kurulum
+
+Gönderici hesabında iki adımlı doğrulamayı açıp [Google Uygulama Şifreleri](https://myaccount.google.com/apppasswords) sayfasında portal için bir uygulama şifresi oluşturun. Bu seçeneği sunmayan kurumsal hesaplarda e-posta yöneticinize danışın. Google Cloud CLI ile proje yetkilisi olarak oturum açtıktan sonra proje dizininde çalıştırın.
 
 ```powershell
-firebase functions:secrets:set PORTAL_SMTP --format json --project nobetyap-29acf
+python -B scripts/portal_posta_kur.py
 ```
 
-Örnek değer
+Gönderici adresini ve uygulama şifresini yalnızca aracın kendi istemlerine girin. Uygulama şifresini sohbete, dosyaya veya komut satırına yazmayın. Araç SMTP oturumu açmayı dener. Deneme e-postası göndermez.
+
+### Başka bir SMTP sağlayıcısı
+
+Google Cloud Console'da **Secret Manager → PORTAL_SMTP → Yeni sürüm ekle** ekranında sağlayıcınıza ait bilgileri aşağıdaki biçimde girin.
 
 ```json
 {"host":"smtp.example.org","port":587,"username":"portal@example.org","password":"UYGULAMA_PAROLASI","from":"portal@example.org"}
 ```
 
-Yeni bir sır sürümü tanımlandığında `kadro_dogrula` işlevi yeniden yayımlanmalıdır. İlk geçişte `kadro_dogrula`, `mazeret_bildir`, `mazeret_excel`, `mesai_tercihi`, Firestore kuralları, dizin ayarları ve Hosting sürümünü birlikte güncelleyin. Yönetici ekranındaki yapılandırma bilgisi yalnızca ayarın biçimini denetler. Teslimatı yetkili bir test posta kutusunda kontrol edin.
+### Yeni ayarı etkinleştirme
+
+Yeni bir sır sürümü tanımlandığında `kadro_dogrula` işlevini yeniden yayımlayın.
+
+```powershell
+firebase deploy --only functions:kadro_dogrula --project nobetyap-29acf
+```
+
+İlk geçişte `kadro_dogrula`, `mazeret_bildir`, `mazeret_excel`, `mesai_tercihi`, Firestore kuralları, dizin ayarları ve Hosting sürümünü birlikte güncelleyin. Yönetici ekranındaki yapılandırma bilgisi yalnızca ayarın biçimini denetler. Teslimatı yetkili bir test posta kutusunda kontrol edin.
 
 ## Kapanış ve paylaşım
 
