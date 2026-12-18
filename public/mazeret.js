@@ -43,7 +43,12 @@ const takvimSecim = {
   suppressClickDay: null,
   removePointerId: null,
   removeDay: null,
-  removeMoved: false
+  removeMoved: false,
+  touchPointerId: null,
+  touchDay: null,
+  touchStartX: 0,
+  touchStartY: 0,
+  touchMoved: false
 };
 
 function telefonRakamlar(deger) {
@@ -765,8 +770,15 @@ function takvimPointerDown(e) {
     takvimSecim.removeMoved = false;
     return;
   }
-  if (e.pointerType !== 'mouse') return;
   takvimSecim.suppressClickDay = null;
+  if (e.pointerType !== 'mouse') {
+    takvimSecim.touchPointerId = e.pointerId;
+    takvimSecim.touchDay = Number(b.dataset.gun);
+    takvimSecim.touchStartX = e.clientX;
+    takvimSecim.touchStartY = e.clientY;
+    takvimSecim.touchMoved = false;
+    return;
+  }
   takvimSecim.anchor = Number(b.dataset.gun);
   takvimSecim.value = !aktif.gunler.has(takvimSecim.anchor);
   takvimSecim.pointerId = e.pointerId;
@@ -780,6 +792,12 @@ function takvimPointerMove(e) {
     if (!b || Number(b.dataset.gun) !== takvimSecim.removeDay) takvimSecim.removeMoved = true;
     return;
   }
+  if (takvimSecim.touchPointerId === e.pointerId) {
+    if (Math.hypot(e.clientX - takvimSecim.touchStartX, e.clientY - takvimSecim.touchStartY) > 8) {
+      takvimSecim.touchMoved = true;
+    }
+    return;
+  }
   if (takvimSecim.pointerId !== e.pointerId || e.pointerType !== 'mouse') return;
   const b = takvimHedefiBul(e.clientX, e.clientY);
   if (!b || b.disabled) return;
@@ -791,19 +809,39 @@ function takvimPointerMove(e) {
 }
 
 function takvimPointerUp(e) {
+  const tamamlandi = e.type === 'pointerup';
   if (takvimSecim.removePointerId === e.pointerId) {
     const b = e.target.closest?.('#gun-izgara .gun');
     const gun = b ? Number(b.dataset.gun) : null;
-    const kaldir = !takvimSecim.removeMoved && gun === takvimSecim.removeDay;
+    const kaldir = tamamlandi && !takvimSecim.removeMoved && gun === takvimSecim.removeDay;
     takvimSecim.removePointerId = null;
     takvimSecim.removeDay = null;
     takvimSecim.removeMoved = false;
     if (kaldir) taslakGununuKaldir(gun);
     return;
   }
+  if (takvimSecim.touchPointerId === e.pointerId) {
+    const b = e.target.closest?.('#gun-izgara .gun');
+    const gun = b ? Number(b.dataset.gun) : null;
+    const degistir = tamamlandi && !takvimSecim.touchMoved && gun === takvimSecim.touchDay;
+    takvimSecim.touchPointerId = null;
+    takvimSecim.touchDay = null;
+    takvimSecim.touchMoved = false;
+    if (degistir) {
+      takvimSecim.suppressClickDay = gun;
+      gunuDegistir(gun);
+    }
+    return;
+  }
   if (takvimSecim.pointerId !== e.pointerId) return;
   const kap = el('gun-izgara');
+  const b = e.target.closest?.('#gun-izgara .gun');
+  const gun = b ? Number(b.dataset.gun) : null;
   if (takvimSecim.moved) takvimSecim.suppressClickDay = takvimSecim.anchor;
+  else if (tamamlandi && gun === takvimSecim.anchor) {
+    takvimSecim.suppressClickDay = gun;
+    gunuDegistir(gun);
+  }
   takvimSecim.pointerId = null;
   takvimSecim.moved = false;
   kap.classList.remove('is-surukleme');
@@ -831,6 +869,9 @@ function aySec(a) {
   takvimSecim.removePointerId = null;
   takvimSecim.removeDay = null;
   takvimSecim.removeMoved = false;
+  takvimSecim.touchPointerId = null;
+  takvimSecim.touchDay = null;
+  takvimSecim.touchMoved = false;
   kap.replaceChildren();
   el('inp-bas').replaceChildren();
   el('inp-bit').replaceChildren();
@@ -1433,6 +1474,7 @@ el('gun-izgara').addEventListener('pointerdown', takvimPointerDown);
 el('gun-izgara').addEventListener('pointermove', takvimPointerMove);
 el('gun-izgara').addEventListener('pointerup', takvimPointerUp);
 el('gun-izgara').addEventListener('pointercancel', takvimPointerUp);
+document.addEventListener('pointermove', takvimPointerMove);
 document.addEventListener('pointerup', takvimPointerUp);
 document.addEventListener('pointercancel', takvimPointerUp);
 window.addEventListener('pagehide', oturumuKapat);
