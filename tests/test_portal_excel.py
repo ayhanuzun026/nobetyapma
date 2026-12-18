@@ -110,7 +110,8 @@ class PortalExcelTest(unittest.TestCase):
         self.assertEqual([ws.cell(5, c).value for c in range(1, 7)],
                          ["Ada Örnek", "Mazeret", "1–3", "Kabul edildi", "MZT123", "Geç kalacağım."])
         self.assertEqual(ws.freeze_panes, "A5")
-        self.assertEqual(ws.print_area, "A1:F5")
+        # openpyxl exposes the worksheet-qualified absolute print range.
+        self.assertTrue(str(ws.print_area).endswith("$A$1:$F$5"))
 
 
 if __name__ == "__main__":

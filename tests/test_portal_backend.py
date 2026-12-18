@@ -963,7 +963,10 @@ class PortalTest(unittest.TestCase):
                 self._gonder(sil, 409)
         for tur in ("yillik", "nobetizni"):
             diger = dict(sil, tur=tur, duzeltme=dict(sil["duzeltme"], tur=tur))
-            self._gonder(diger, 400)
+            # İzin türlerinin personel tarafından silinmesi yalnız açık
+            # dönemdeki onaylı kayıtlar için geçerlidir. Dönem kapalıysa
+            # işlem, kayıt türü geçerli olsa da dönem engeliyle reddedilir.
+            self._gonder(diger, 409)
         tx.create.assert_not_called()
         tx.delete.assert_not_called()
         tx.set.assert_not_called()
