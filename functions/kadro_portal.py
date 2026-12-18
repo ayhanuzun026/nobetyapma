@@ -551,7 +551,10 @@ def _korunan_onay(eski, mevcut):
         return None
     ham = eski["oncekiOnay"]
     onay = mevcut.get("oncekiOnay")
-    if (not onay or not isinstance(ham.get("otomatik", False), bool)
+    if (not isinstance(ham, dict) or not isinstance(onay, dict)
+            or not isinstance(ham.get("gunler"), list)
+            or not isinstance(onay.get("gunler"), list)
+            or not isinstance(ham.get("otomatik", False), bool)
             or ham.get("durum", "onaylandi") != "onaylandi"
             or any(ham.get(k, eski[k]) != eski[k] for k in ("kadroDocId", "yil", "ay"))
             or len(ham["gunler"]) != len(onay["gunler"])):
@@ -619,8 +622,6 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
         if (not duzeltme or len(bildirimler) != 1 or duzeltme["tur"] not in GECERLI_TURLER
                 or duzeltme["tur"] != bildirimler[0]["tur"]):
             raise BildirimEngeli(400, "Mevcut bildirimin türüyle eşleşen tek bir kayıt gerekli.")
-        if not yonetici and duzeltme["tur"] in IZIN_TURLERI:
-            raise BildirimEngeli(400, "İzin kaydını yalnızca yönetici iptal edebilir.")
         if sil and duzeltme["gunler"] != bildirimler[0]["gunler"]:
             raise BildirimEngeli(400, "Silinecek günler mevcut bildirimle eşleşmelidir.")
     if duzeltme is not None and len(bildirimler) != 1:
@@ -728,6 +729,11 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                     raise _cakisma()
                 if yonetici and mevcut["durum"] != "onaylandi" and not ret_sil:
                     raise _cakisma()
+                if (sil and not yonetici and duzeltme["tur"] in IZIN_TURLERI
+                        and (mevcut["durum"] != "onaylandi" or mevcut.get("oncekiOnay") is not None)):
+                    raise BildirimEngeli(
+                        409, "Önceki onaylı veya bekleyen izin kaydı personel tarafından silinemez."
+                    )
                 if "not" not in b:
                     yeni["not"] = eski.get("not") or ""
                 yeni["duzeltmeImzasi"] = imza
@@ -735,10 +741,10 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                     yeni["oncekiOnay"] = _tur_gun_referans(mevcut, yil, ay)
             # Eski akışta bekleyen veya reddedilen bir düzeltmenin geçerli
             # günlerini de çakışma kontrolüne dahil et.
-            if mevcut and "oncekiOnay" in mevcut:
+            if mevcut and mevcut.get("oncekiOnay"):
                 yeni["oncekiOnay"] = mevcut["oncekiOnay"]
-            onceki_tur = yeni.get("oncekiOnay", {}).get("tur")
-            if not yonetici and not ret_sil and onceki_tur in IZIN_TURLERI and (sil or b["tur"] != onceki_tur):
+            onceki_tur = (yeni.get("oncekiOnay") or {}).get("tur")
+            if not yonetici and not ret_sil and onceki_tur in IZIN_TURLERI and b["tur"] != onceki_tur:
                 raise BildirimEngeli(
                     409, f"Onaylı {IZIN_TURLERI[onceki_tur]} kaydının türünü değiştirmek veya "
                          "kaydı iptal etmek için yöneticinize başvurun."

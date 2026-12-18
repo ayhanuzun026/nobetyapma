@@ -20,7 +20,7 @@ class PortalExcelTest(unittest.TestCase):
             {"ad": "Işıl Örnek", "mazeret": [], "yillik": [3, 4], "nobetizni": [10, 10, 31]},
         ])
         wb = load_workbook(BytesIO(belge))
-        self.assertEqual(len(wb.worksheets), 1)
+        self.assertEqual([ws.title for ws in wb.worksheets], ["Mazeret defteri", "Personel notları"])
         ws = wb.active
         self.assertEqual(ws["U1"].value, "Ekim 2026")
         self.assertEqual([c.value for c in ws[5]], ["Ad Soyad", *range(1, 32), "MZ", "Yİ", "Nİ", "Tümü"])
@@ -97,6 +97,20 @@ class PortalExcelTest(unittest.TestCase):
             self.assertEqual(ws.cell(i, 1).value, ad)
             self.assertEqual(ws.cell(i, 1).data_type, "s")
             self.assertIsNone(ws.cell(i, 1).hyperlink)
+
+    def test_personel_notlari_ikinci_sayfada_yazdirilir(self):
+        belge = defter_excel(2026, 10, [
+            {"ad": "Ada Örnek", "mazeret": [1], "yillik": [], "nobetizni": []},
+        ], [{"ad": "Ada Örnek", "tur": "mazeret", "gunler": [1, 2, 3],
+             "durum": "onaylandi", "referans": "MZT123", "not": "Geç kalacağım."}])
+        wb = load_workbook(BytesIO(belge))
+        ws = wb["Personel notları"]
+        self.assertEqual([ws.cell(4, c).value for c in range(1, 7)],
+                         ["Personel", "Bildirim türü", "Günler", "Durum", "Referans", "Personel notu"])
+        self.assertEqual([ws.cell(5, c).value for c in range(1, 7)],
+                         ["Ada Örnek", "Mazeret", "1–3", "Kabul edildi", "MZT123", "Geç kalacağım."])
+        self.assertEqual(ws.freeze_panes, "A5")
+        self.assertEqual(ws.print_area, "A1:F5")
 
 
 if __name__ == "__main__":

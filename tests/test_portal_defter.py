@@ -111,14 +111,21 @@ class DefterApiTest(unittest.TestCase):
                 self.assertEqual(yanit.headers["Content-Disposition"], 'attachment; filename="Mazeret_2026_10.xlsx"')
                 self.assertEqual(yanit.headers["Cache-Control"], "private, no-store")
                 self.assertEqual(yanit.headers["X-Content-Type-Options"], "nosniff")
-                ws = load_workbook(BytesIO(yanit.data)).active
+                wb = load_workbook(BytesIO(yanit.data))
+                self.assertEqual([ws.title for ws in wb.worksheets], ["Mazeret defteri", "Personel notları"])
+                ws = wb.active
                 self.assertEqual([c.value for c in ws[6][:32]],
                                  ["Ada Örnek", "MZ", "MZ", "Yİ", "MZ", "MZ", "Nİ", "Nİ", "Nİ"] + [None] * 23)
                 self.assertEqual(ws["A7"].value, "MZ toplamı")
+                not_ws = wb["Personel notları"]
+                self.assertEqual(not_ws["A5"].value, "Ada Örnek")
+                self.assertEqual(not_ws["F5"].value, "GizliNot")
                 with ZipFile(BytesIO(yanit.data)) as z:
                     icerik = b"".join(z.read(k) for k in z.namelist())
-                for alan in ("kadroDocId", "not", "sicil", "telefon", "referans", "birim"):
+                for alan in ("kadroDocId", "sicil", "telefon", "birim"):
                     self.assertNotIn(KAYIT[alan].encode(), icerik)
+                self.assertIn(KAYIT["not"].encode(), icerik)
+                self.assertIn(KAYIT["referans"].encode(), icerik)
         self.db.transaction.assert_called_with(read_only=True)
         self.ayar.assert_called_with(transaction=self.db.transaction.return_value)
 

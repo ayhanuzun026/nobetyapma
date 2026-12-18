@@ -1697,7 +1697,7 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     if not _admin_mi(req):
         return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, 401)
     import kadro_portal as kp
-    from portal_defter import kapanis_satirlari
+    from portal_defter import kapanis_raporu
     from portal_excel import defter_excel
     from http_helpers import CORS_HEADERS
 
@@ -1711,8 +1711,8 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     except (ValueError, OverflowError):
         return _portal_yaniti({"error": "Geçerli bir defter ayı seçin."}, 400)
     try:
-        satirlar = kapanis_satirlari(yil, ay)
-        dosya = defter_excel(yil, ay, satirlar)
+        satirlar, notlar = kapanis_raporu(yil, ay)
+        dosya = defter_excel(yil, ay, satirlar, notlar)
     except kp.BildirimEngeli as exc:
         return _portal_yaniti({"error": str(exc)}, exc.durum)
     except ValueError:

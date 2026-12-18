@@ -1,4 +1,4 @@
-"""Mazeret defterini kişisel notlar ve kimlik alanları olmadan Excel'e aktarır."""
+"""Mazeret defterini ve personel notlarını Excel'e aktarır."""
 
 from calendar import monthrange
 from io import BytesIO
@@ -15,6 +15,8 @@ _AYLAR = ("", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
           "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
 _GUNLER = ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
 _TURLER = {"mazeret": "MZ", "yillik": "Yİ", "nobetizni": "Nİ"}
+_TUR_ADLARI = {"mazeret": "Mazeret", "yillik": "Yıllık izin", "nobetizni": "Nöbet izni"}
+_DURUM_ADLARI = {"onaylandi": "Kabul edildi", "bekliyor": "Onay bekliyor", "reddedildi": "Reddedildi"}
 _KODLAR = {"MZ": ("FFEDB0", "794000"), "Yİ": ("B4EFE2", "075A50"), "Nİ": ("FFBC80", "773107")}
 _LACIVERT = "173550"
 _BEYAZ = "FFFFFF"
@@ -33,8 +35,93 @@ def _isaretler(kisi, gun_sayisi):
     return sonuc
 
 
-def defter_excel(yil: int, ay: int, satirlar: list[dict]) -> bytes:
-    """Ad, mazeret, yillik ve nobetizni alanlarını kullanır. Boş liste şablon üretir."""
+def _gun_ozeti(gunler):
+    gunler = sorted(set(gunler))
+    araliklar = []
+    for i, bas in enumerate(gunler):
+        if i and bas == gunler[i - 1] + 1:
+            continue
+        son = bas
+        while son + 1 in gunler:
+            son += 1
+        araliklar.append(str(bas) if bas == son else f"{bas}–{son}")
+    return ", ".join(araliklar)
+
+
+def _not_sayfasi(wb, yil, ay, notlar):
+    ws = wb.create_sheet("Personel notları")
+    ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 90
+    ws.freeze_panes = "A5"
+    ws.column_dimensions["A"].width = 28
+    ws.column_dimensions["B"].width = 18
+    ws.column_dimensions["C"].width = 22
+    ws.column_dimensions["D"].width = 15
+    ws.column_dimensions["E"].width = 18
+    ws.column_dimensions["F"].width = 72
+    ince = Side(style="thin", color="D6E0E9")
+    kenar = Border(bottom=ince, right=ince)
+    baslik_dolgu = PatternFill("solid", fgColor=_LACIVERT)
+    acik_dolgu = PatternFill("solid", fgColor="F3F7FA")
+    baslik_font = Font(name="Calibri", color=_BEYAZ, bold=True, size=11)
+    govde_font = Font(name="Calibri", color=_LACIVERT, size=10)
+    merkez = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    sol = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+    ws.merge_cells("A1:F1")
+    ws["A1"] = f"{_AYLAR[ay]} {yil} · Personel notları"
+    ws["A1"].fill = baslik_dolgu
+    ws["A1"].font = Font(name="Calibri", color=_BEYAZ, bold=True, size=16)
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 28
+    ws.merge_cells("A2:F2")
+    ws["A2"] = "Personelin bildirim sırasında yöneticiye ilettiği notlar."
+    ws["A2"].font = Font(name="Calibri", color="334155", italic=True, size=10)
+    ws["A2"].alignment = sol
+    headers = ("Personel", "Bildirim türü", "Günler", "Durum", "Referans", "Personel notu")
+    for col, value in enumerate(headers, 1):
+        hucre = ws.cell(4, col, value)
+        hucre.fill, hucre.font, hucre.alignment, hucre.border = baslik_dolgu, baslik_font, merkez, kenar
+    ws.row_dimensions[4].height = 24
+    for row, notu in enumerate(notlar or [], 5):
+        values = (
+            str(notu.get("ad") or ""),
+            _TUR_ADLARI.get(notu.get("tur"), str(notu.get("tur") or "")),
+            _gun_ozeti(notu.get("gunler") or []),
+            _DURUM_ADLARI.get(notu.get("durum"), str(notu.get("durum") or "")),
+            str(notu.get("referans") or ""),
+            str(notu.get("not") or ""),
+        )
+        ws.row_dimensions[row].height = 34
+        for col, value in enumerate(values, 1):
+            hucre = ws.cell(row, col, value)
+            hucre.data_type = "s"
+            hucre.font = govde_font
+            hucre.fill = acik_dolgu if row % 2 else PatternFill("solid", fgColor=_BEYAZ)
+            hucre.alignment = sol if col in (1, 6) else merkez
+            hucre.border = kenar
+    if not notlar:
+        ws.merge_cells("A5:F5")
+        ws["A5"] = "Bu ay için personel notu bulunmuyor."
+        ws["A5"].font = govde_font
+        ws["A5"].alignment = sol
+    son_satir = max(5, 4 + len(notlar or []))
+    if notlar:
+        ws.auto_filter.ref = f"A4:F{son_satir}"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = "1:4"
+    ws.print_area = f"A1:F{son_satir}"
+    ws.page_margins = PageMargins(left=.3, right=.3, top=.4, bottom=.45, header=.15, footer=.2)
+    ws.oddFooter.left.text = f"{_AYLAR[ay]} {yil} · Personel notları"
+    ws.oddFooter.right.text = "&P / &N"
+
+
+def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | None = None) -> bytes:
+    """Ad, izin işaretleri ve isteğe bağlı personel notlarıyla Excel üretir."""
     ilk_gun, gun_sayisi = monthrange(yil, ay)
     donem = f"{_AYLAR[ay]} {yil}"
     wb = Workbook()
@@ -155,6 +242,7 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict]) -> bytes:
     ws.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
     ws.oddFooter.left.text = donem
     ws.oddFooter.right.text = "&P / &N"
+    _not_sayfasi(wb, yil, ay, notlar)
     cikti = BytesIO()
     wb.save(cikti)
     return cikti.getvalue()
