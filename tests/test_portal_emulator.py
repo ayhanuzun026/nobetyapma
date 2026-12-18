@@ -330,7 +330,7 @@ class PortalEmulatorTest(unittest.TestCase):
         kaynak = kp.duzeltme_dogrula(ilk, 2027, 2)
         with self.assertRaises(kp.BildirimEngeli) as hata:
             self._yaz(pid, [izin], ip, simdi, kaynak, sil=True)
-        self.assertEqual(hata.exception.durum, 400)
+        self.assertEqual(hata.exception.durum, 409)
         with self.assertRaises(kp.BildirimEngeli) as hata:
             self._yaz(pid, [dict(izin, tur="mazeret")], ip, simdi, kaynak)
         self.assertEqual(hata.exception.durum, 409)

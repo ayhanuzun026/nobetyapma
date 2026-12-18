@@ -11,7 +11,7 @@ const DURUMLAR = {
   onaylandi: 'Kabul edildi', reddedildi: 'Reddedildi', kayitli: 'Kayıtlı'
 };
 const IZIN_BILGISI = 'Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın.';
-const IZIN_IPTALI = 'İzninizi iptal etmek veya türünü değiştirmek için yöneticinize başvurun.';
+const IZIN_IPTALI = 'İzin türünü değiştirmek için yöneticinize başvurun.';
 const ADIMLAR = ['kimlik', 'gun', 'kontrol', 'basari'];
 // Cihaz çerezi için yerel emülatörde de Hosting yönlendirmeleri kullanılır.
 
@@ -872,7 +872,11 @@ function aktifAyda(k) {
 }
 
 function silinebilir(k) {
-  return k.tur === 'mazeret' && (k.durum === 'reddedildi' || (acikMi(k) && !gecerliIzinTuru(k)));
+  // Personel açık dönemde kendi doğrudan izin kayıtlarını geri alabilir.
+  // Önceki onay içeren düzeltmeler yöneticiye bırakılır.
+  return ['yillik', 'nobetizni'].includes(k.tur)
+    ? k.durum === 'onaylandi' && acikMi(k) && !k.oncekiOnay
+    : k.tur === 'mazeret' && (k.durum === 'reddedildi' || (acikMi(k) && !gecerliIzinTuru(k)));
 }
 
 function korunanOnayGecerli(sonuc, beklenen) {
@@ -890,7 +894,7 @@ async function mazeretSil(k, buton) {
       !oturum.izinli.includes(k.tur)) return;
   if (!silinebilir(k)) return donemleriYenile();
   const {yil, ay, tur, gunler, referans, durum} = k;
-  const ret = durum === 'reddedildi';
+  const ret = tur === 'mazeret' && durum === 'reddedildi';
   const korunan = ret && k.oncekiOnay;
   let aciklama = ret ? 'Yalnızca reddedilen mazeret kaydı silinecek.' : 'Bu kayıttaki tüm günler silinecek.';
   if (korunan) aciklama += '\nÖnceki onayınız korunacak. ' +

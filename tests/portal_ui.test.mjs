@@ -1052,7 +1052,7 @@ portalTest('Tarihli nöbet izni Nİ olarak kaydedilir ve aylık mesai tercihinde
   await p.click('#btn-yeni');
   assert.match(await p.getAttribute('[data-gun="17"]','aria-label'), /Nöbet izni, Kabul edildi/);
   assert.ok(await p.isChecked('[name=tercih][value=mesai]'));
-  assert.equal(await p.locator('.mazeret-sil').count(),0);
+  assert.equal(await p.locator('.mazeret-sil').count(),1);
   assert.deepEqual(istekler.slice(1), [['/mazeret_bildir', {...ay,token:oturum.token,tur:'nobetizni',gunler:[17],not:''}]]);
 });
 
@@ -1062,7 +1062,7 @@ const izinTurleri = [
 ];
 
 for (const {tur,ad,kod} of izinTurleri) {
-  portalTest(`${ad} silinemez veya başka türe dönüştürülemez, gün ve not düzeltmesi otomatik kabul edilir`, async t => {
+  portalTest(`${ad} silme ve tür değiştirme kuralları uygulanır, gün ve not düzeltmesi otomatik kabul edilir`, async t => {
     const ay = {yil: 2027, ay: 12};
     const izin = {...ay, tur, gunler: [3], referans: 'IZIN03', durum: 'onaylandi', otomatik: true};
     const kimlik = {...oturum, bildirimler: [izin]};
@@ -1071,7 +1071,7 @@ for (const {tur,ad,kod} of izinTurleri) {
     ], kimlik);
     await giris(p);
     assert.ok(await p.isHidden('#takvim-uyari'));
-    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    assert.equal(await p.locator('.mazeret-sil').count(), ['yillik', 'nobetizni'].includes(tur) ? 1 : 0);
     await p.click('#takvim-satirlari button:has-text("Düzelt")');
     assert.ok(await p.isDisabled('[value="mazeret"]'));
     assert.deepEqual(await p.locator('#tur-secici input:enabled').evaluateAll(inputs => inputs.map(r => r.value)), [tur]);
@@ -1088,14 +1088,14 @@ for (const {tur,ad,kod} of izinTurleri) {
     assert.equal(await p.getAttribute('[data-gun="3"]', 'data-durum'), '');
     assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
     assert.equal(await p.textContent('[data-gun="4"]'), '4' + kod);
-    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    assert.equal(await p.locator('.mazeret-sil').count(), ['yillik', 'nobetizni'].includes(tur) ? 1 : 0);
     assert.ok(await p.isEnabled('[value="mazeret"]'));
     assert.equal(istekler[1][1].duzeltme.referans, 'IZIN03');
     assert.equal(istekler[1][1].tur, tur);
     assert.equal(istekler[1][1].not, 'Tarih düzeltmesi');
   });
 
-  portalTest(`Mazeret → ${ad} otomatik kabul edilir, ardından iptal yetkisi yöneticidedir`, async t => {
+  portalTest(`Mazeret → ${ad} otomatik kabul edilir, ardından iptal kuralları uygulanır`, async t => {
     const eski = {tur: 'mazeret', gunler: [4], referans: 'DEG004', durum: 'onaylandi'};
     const kimlik = {...oturum, bildirimler: [{...eski, yil: 2027, ay: 12, otomatik: true}]};
     const {p, istekler} = await sayfa(t, '/mazeret.html', [], kimlik);
@@ -1110,7 +1110,7 @@ for (const {tur,ad,kod} of izinTurleri) {
     assert.deepEqual(istekler[1][1].duzeltme, eski);
     assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), 'onaylandi');
     assert.equal(await p.textContent('[data-gun="4"]'), '4' + kod);
-    assert.equal(await p.locator('.mazeret-sil').count(), 0);
+    assert.equal(await p.locator('.mazeret-sil').count(), ['yillik', 'nobetizni'].includes(tur) ? 1 : 0);
     await p.click('#takvim-satirlari button:has-text("Düzelt")');
     assert.ok(await p.isDisabled('[value="mazeret"]'));
     assert.deepEqual(await p.locator('#tur-secici input:enabled').evaluateAll(inputs => inputs.map(r => r.value)), [tur]);
@@ -1139,6 +1139,48 @@ for (const {tur,ad,kod} of izinTurleri) {
     assert.equal(istekler.length, 1);
   });
 }
+
+portalTest('Personel açık dönemde kendi yıllık izin kaydını silebilir', async t => {
+  const ay = {yil: 2027, ay: 12};
+  const izin = {...ay, tur: 'yillik', gunler: [3, 4], referans: 'YIL034', durum: 'onaylandi', otomatik: true};
+  const {p, istekler} = await sayfa(t, '/mazeret.html', [
+    {json: {ok: true, silindi: true, ...izin}}
+  ], {...oturum, bildirimler: [izin]});
+  await giris(p);
+  assert.equal(await p.locator('.mazeret-sil').count(), 1);
+  let soru = '';
+  p.once('dialog', d => { soru = d.message(); return d.accept(); });
+  await p.click('.mazeret-sil');
+  await p.waitForSelector('#silme-sonucu');
+  assert.match(soru, /3–4 Aralık 2027.*YIL034/);
+  assert.deepEqual(istekler[1], ['/mazeret_bildir', {
+    token: oturum.token, ...ay, tur: 'yillik', gunler: [3, 4], sil: true,
+    duzeltme: {tur: 'yillik', gunler: [3, 4], referans: 'YIL034', durum: 'onaylandi'}
+  }]);
+  assert.match(await p.textContent('#silme-sonucu'), /3–4 Aralık 2027 silindi/);
+  assert.equal(await p.locator('.mazeret-sil').count(), 0);
+  assert.equal(await p.getAttribute('[data-gun="3"]', 'data-durum'), '');
+  assert.equal(await p.getAttribute('[data-gun="4"]', 'data-durum'), '');
+});
+
+portalTest('Personel açık dönemde kendi nöbet izni kaydını silebilir', async t => {
+  const ay = {yil: 2027, ay: 12};
+  const izin = {...ay, tur: 'nobetizni', gunler: [3, 4], referans: 'NOB034', durum: 'onaylandi', otomatik: true};
+  const {p, istekler} = await sayfa(t, '/mazeret.html', [
+    {json: {ok: true, silindi: true, ...izin}}
+  ], {...oturum, bildirimler: [izin]});
+  await giris(p);
+  assert.equal(await p.locator('.mazeret-sil').count(), 1);
+  p.once('dialog', d => d.accept());
+  await p.click('.mazeret-sil');
+  await p.waitForSelector('#silme-sonucu');
+  assert.deepEqual(istekler[1], ['/mazeret_bildir', {
+    token: oturum.token, ...ay, tur: 'nobetizni', gunler: [3, 4], sil: true,
+    duzeltme: {tur: 'nobetizni', gunler: [3, 4], referans: 'NOB034', durum: 'onaylandi'}
+  }]);
+  assert.match(await p.textContent('#silme-sonucu'), /3–4 Aralık 2027 silindi/);
+  assert.equal(await p.locator('.mazeret-sil').count(), 0);
+});
 
 portalTest('Eksik, karışmış veya silmeye ait yanıtla tek bildirim kaydedilmiş sayılmaz', async t => {
   const kayit = {ok: true, yil: 2027, ay: 12, gunler: [5], tur: 'mazeret', referans: 'KAY005', durum: 'onaylandi'};
@@ -1253,7 +1295,7 @@ for (const [tur,durum] of [['mazeret','acik'],['yillik','kapali'],['nobetizni','
       {...ay,...oncekiOnay,durum:'onaylandi'}
     ]);
     assert.equal(await p.locator('.ret-sil').count(),0);
-    assert.equal(await p.locator('.mazeret-sil').count(), tur==='mazeret'?1:0);
+    assert.equal(await p.locator('.mazeret-sil').count(), durum === 'acik' ? 1 : 0);
     assert.equal(await p.getAttribute('[data-gun="6"]','data-durum'),'');
     assert.equal(await p.getAttribute('[data-gun="4"]','data-tur'),tur);
     assert.equal(await p.getAttribute('[data-gun="3"]','data-durum'),'onaylandi');

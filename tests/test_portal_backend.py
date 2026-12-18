@@ -767,7 +767,6 @@ class PortalTest(unittest.TestCase):
         for kaynak, tur in ((guncel, "mazeret"), (guncel, "yillik"), (yillik, "nobetizni")):
             hata = self._gonder(dict(satir, gunler=[9], tur=tur, duzeltme=kaynak), 409)
             self.assertIn("yöneticinize", hata["error"])
-        self._gonder(dict(izin, gunler=[5, 6], duzeltme=guncel, sil=True), 400)
         for tur in ("mazeret", "yillik", "nobetizni"):
             self.assertIn("05.12.2026", self._gonder(dict(satir, gunler=[5, 7], tur=tur), 409)["error"])
         self.assertIn("08.12.2026", self._gonder(dict(izin, gunler=[8], duzeltme=guncel), 409)["error"])
@@ -799,13 +798,43 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(hareket["onceki"]["tur"], "nobetizni")
         self.assertIsNone(hareket["sonraki"])
 
+    def test_yillik_izin_personel_acik_donemde_iptal_edebilir(self):
+        belgeler, tx = self._islem()
+        veri = {"yil": 2026, "ay": 12, "gunler": [2], "tur": "yillik", "not": "özel not"}
+        ilk = self._gonder(veri)
+        sil = dict(veri, sil=True, duzeltme=ilk)
+        sonuc = self._gonder(sil)
+        self.assertEqual(sonuc, {"ok": True, "silindi": True, "referans": ilk["referans"],
+                                 "yil": 2026, "ay": 12, "gunler": [2], "tur": "yillik"})
+        self.assertFalse(any(k.startswith("mazeret_bildirimleri/") for k in belgeler))
+        hareketler = [v for k, v in belgeler.items() if k.startswith("mazeret_hareketleri/")]
+        self.assertEqual([(h["eylem"], h["kaynak"]) for h in hareketler],
+                         [("ekle", "personel"), ("sil", "personel")])
+        self.assertEqual(hareketler[1]["onceki"]["tur"], "yillik")
+        self.assertIsNone(hareketler[1]["sonraki"])
+        tx.delete.assert_called_once()
+
+    def test_nobet_izni_personel_acik_donemde_iptal_edebilir(self):
+        belgeler, tx = self._islem()
+        veri = {"yil": 2026, "ay": 12, "gunler": [2], "tur": "nobetizni", "not": "özel not"}
+        ilk = self._gonder(veri)
+        sonuc = self._gonder(dict(veri, sil=True, duzeltme=ilk))
+        self.assertEqual(sonuc, {"ok": True, "silindi": True, "referans": ilk["referans"],
+                                 "yil": 2026, "ay": 12, "gunler": [2], "tur": "nobetizni"})
+        self.assertFalse(any(k.startswith("mazeret_bildirimleri/") for k in belgeler))
+        hareketler = [v for k, v in belgeler.items() if k.startswith("mazeret_hareketleri/")]
+        self.assertEqual([(h["eylem"], h["kaynak"]) for h in hareketler],
+                         [("ekle", "personel"), ("sil", "personel")])
+        self.assertEqual(hareketler[1]["onceki"]["tur"], "nobetizni")
+        self.assertIsNone(hareketler[1]["sonraki"])
+        tx.delete.assert_called_once()
+
     def test_yillik_izin_otomatik_yalniz_yonetici_kapali_ayda_duzeltebilir_ve_iptal_edebilir(self):
         belgeler, tx = self._islem()
         veri = {"yil": 2026, "ay": 12, "gunler": [2], "tur": "yillik", "not": "özel not"}
         ilk = self._gonder(dict(veri, otomatik=False, durum="bekliyor"))
         self.assertEqual(ilk["durum"], "onaylandi")
         self.assertTrue(ilk["otomatik"])
-        self._gonder(dict(veri, sil=True, duzeltme=ilk), 400)
         path = next(k for k in belgeler if k.startswith("mazeret_bildirimleri/"))
         del belgeler["mazeret_donemleri/2026-12"]
         tasima = dict(veri, duzeltme=ilk, gunler=[3, 5])
