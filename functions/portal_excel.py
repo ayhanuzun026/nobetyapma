@@ -86,8 +86,8 @@ def _not_sayfasi(wb, yil, ay, notlar):
     for row, notu in enumerate(notlar or [], 5):
         values = (
             str(notu.get("ad") or ""),
-            _TUR_ADLARI.get(notu.get("tur"), str(notu.get("tur") or "")),
-            _gun_ozeti(notu.get("gunler") or []),
+            _TUR_ADLARI.get(notu.get("tur"), str(notu.get("tur") or "")) if notu.get("gunler") else "Personel notu",
+            _gun_ozeti(notu.get("gunler") or []) or "Gün seçilmedi",
             _DURUM_ADLARI.get(notu.get("durum"), str(notu.get("durum") or "")),
             str(notu.get("referans") or ""),
             str(notu.get("not") or ""),

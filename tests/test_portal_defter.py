@@ -153,6 +153,59 @@ class DefterApiTest(unittest.TestCase):
         self.assertEqual(yanit.status_code, 503)
         self.assertNotIn(b"GizliNot", yanit.data)
 
+    def test_not_only_kayit_takvim_satirina_girmez_not_sayfasina_girer(self):
+        not_only = {**KAYIT, "gunler": [], "not": "Yalnızca bilgi"}
+        satirlar, notlar = defter._rapor_satirlari([_belge(not_only)], **DONEM)
+        self.assertEqual(satirlar, [])
+        self.assertEqual(notlar[0]["gunler"], [])
+        self.assertEqual(notlar[0]["not"], "Yalnızca bilgi")
+        self.sorgu.return_value = [_belge(not_only)]
+        ws = load_workbook(BytesIO(_istek().data))["Personel notları"]
+        self.assertEqual([ws["B5"].value, ws["C5"].value], ["Personel notu", "Gün seçilmedi"])
+        for bozuk in (dict(not_only, gunler=None), dict(not_only, tur="nobetizni"),
+                      dict(not_only, gunler=[32]), dict(not_only, **{"not": " "})):
+            self.sorgu.return_value = [_belge(bozuk)]
+            self.assertEqual(_istek().status_code, 409)
+
+    def test_yonetici_panelindeki_manuel_satirlar_excelde_kullanilir(self):
+        veri = {**DONEM, "manuel": {**DONEM, "satirlar": [
+            {"ad": "Elle Girilen", "mazeret": [3], "yillik": [], "nobetizni": []},
+            {"ad": "Ada Ornek", "yillik": [4], "nobetizni": [5]},
+            {"ad": "Boş satır"},
+        ]}}
+        yanit = _istek(veri)
+        self.assertEqual(yanit.status_code, 200)
+        wb = load_workbook(BytesIO(yanit.data))
+        ws = wb.active
+        self.assertEqual([c.value for c in ws[6][:6]], ["Ada Örnek", "MZ", "MZ", None, "Yİ", "Nİ"])
+        self.assertEqual(ws["A7"].value, "Elle Girilen")
+        self.assertEqual(ws["D7"].value, "MZ")
+        self.assertEqual(ws["A8"].value, "MZ toplamı")
+        self.assertEqual(wb["Personel notları"]["F5"].value, "GizliNot")
+
+    def test_manuel_bosken_ve_ayni_isimli_kisilerde_kayit_kaybolmaz(self):
+        self.sorgu.return_value = [_belge(KAYIT), _belge(dict(KAYIT, kadroDocId="diger", sicil="SCL008", gunler=[7]))]
+        for manuel in ([], [{"ad":"Ada Örnek", "sicil":"SCL008", "nobetizni":[5]}]):
+            yanit = _istek({**DONEM, "manuel": {**DONEM, "satirlar": manuel}})
+            self.assertEqual(yanit.status_code, 200)
+            ws = load_workbook(BytesIO(yanit.data)).active
+            self.assertEqual(ws["A6"].value, ws["A7"].value)
+            self.assertEqual(ws["B6"].value, "MZ")
+            self.assertIsNone(ws["F6"].value)
+            self.assertEqual(ws["H7"].value, "MZ")
+            self.assertEqual(ws["F7"].value, "Nİ" if manuel else None)
+            with ZipFile(BytesIO(yanit.data)) as z:
+                self.assertNotIn(b"SCL008", b"".join(z.read(k) for k in z.namelist()))
+
+    def test_manuel_yanlis_donem_ve_cakisan_gun_dosyayi_durdurur(self):
+        for manuel in (None, [], {**DONEM, "ay":9, "satirlar":[]},
+                       {**DONEM, "satirlar":[{"ad":"Ada Örnek", "yillik":[2]}]},
+                       {**DONEM, "satirlar":[{"ad":"Yeni", "yillik":[3], "mazeret":[3]}]},
+                       {**DONEM, "satirlar":[{"ad":"Yeni", "nobetizni":[32]}]},
+                       {**DONEM, "satirlar":[{"ad":"Yeni", "telefon":"gizli"}]}):
+            with self.subTest(manuel=manuel):
+                self.assertEqual(_istek({**DONEM, "manuel":manuel}).status_code, 409)
+
 
 class DefterEmulatorTest(unittest.TestCase):
     def test_kapanis_sorgusu_yalniz_secilen_ayin_guncel_belgelerini_okur(self):

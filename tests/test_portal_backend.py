@@ -86,7 +86,7 @@ class PortalTest(unittest.TestCase):
     def test_takvim_yalniz_dogrulanan_kadronun_tum_aylarini_ozetler(self):
         pid = "a" * 64
         aylar = [{"yil": 2026, "ay": 12, "baslangic": 1000, "bitis": 2000}]
-        satir = {"kadroDocId": pid, "ad": "gizli", "sicil": "gizli", "not": "gizli",
+        satir = {"kadroDocId": pid, "ad": "gizli", "sicil": "gizli", "not": "Kendi notum",
                  "yil": 2027, "ay": 1, "gunler": [5, 2], "tur": "mazeret",
                  "durum": "onaylandi", "referans": "ABC234"}
         veriler = [satir, dict(satir, yil=2026, ay=12, tur="yillik", durum="bekliyor"),
@@ -109,11 +109,12 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("gizli", str(sonuc))
         self.assertEqual(sonuc["turlar"], ["mazeret", "yillik", "nobetizni"])
         self.assertEqual([x["durum"] for x in sonuc["bildirimler"]],
-                         ["bekliyor", "onaylandi", "reddedildi"])
-        alanlar = {"yil", "ay", "gunler", "durum", "tur", "referans"}
+                         ["bekliyor", "onaylandi", "onaylandi", "reddedildi"])
+        self.assertEqual([x["gunler"] for x in sonuc["bildirimler"]], [[2, 5], [], [2, 5], [2, 5]])
+        alanlar = {"yil", "ay", "gunler", "durum", "tur", "referans", "not"}
         for satir in sonuc["bildirimler"]:
             self.assertEqual(set(satir), alanlar)
-            self.assertEqual(satir["gunler"], [2, 5])
+            self.assertEqual(satir["not"], "Kendi notum")
         self.assertEqual(set(sorgu.select.call_args.args[0]), alanlar | {"kadroDocId", "oncekiOnay", "otomatik"})
         filtreler = [c.kwargs["filter"] for c in sorgu.where.call_args_list]
         self.assertEqual([(f.field_path, f.op_string, f.value) for f in filtreler],
@@ -561,6 +562,72 @@ class PortalTest(unittest.TestCase):
                     self.assertEqual(hata["kod"], "DONEM_KAPALI")
         tx.set.assert_not_called()
         tx.delete.assert_not_called()
+
+    def test_sadece_not_farkli_metin_tekrar_duzeltme_silme_ve_tarih_korumasi(self):
+        belgeler, _ = self._islem()
+        veri = {"yil": 2026, "ay": 12, "gunler": [], "tur": "mazeret", "not": "Birinci not"}
+        ilk = self._gonder(veri)
+        self.assertNotIn("not", ilk)
+        diger = self._gonder(dict(veri, **{"not": "İkinci not"}))
+        self.assertNotEqual(ilk["referans"], diger["referans"])
+        self.assertEqual(self._gonder(veri), dict(ilk, tekrar=True))
+        self._gonder({"bildirimler": [veri, dict(veri, **{"not": "  Birinci not "})]}, 400)
+        belge = lambda: [v for k, v in belgeler.items() if k.startswith("mazeret_bildirimleri/")]
+        self.assertCountEqual([b["not"] for b in belge()], ["Birinci not", "İkinci not"])
+        self._gonder(dict(veri, duzeltme=diger), 409)
+        self._gonder(dict(veri, gunler=[1], duzeltme=ilk), 400)
+        self._gonder(dict(veri, duzeltme=dict(ilk, gunler=[1])), 400)
+        istek = {**veri, "duzeltme": ilk, "not": "Yeni not"}
+        yeni = self._gonder(istek)
+        self.assertEqual(self._gonder(istek), dict(yeni, tekrar=True))
+        self.assertCountEqual([b["not"] for b in belge()], ["Yeni not", "İkinci not"])
+        sil = {**veri, "duzeltme": yeni, "sil": True}
+        del sil["not"]
+        self.assertTrue(self._gonder(sil)["silindi"])
+        self._gonder(sil, 409)
+        self.assertEqual([b["not"] for b in belge()], ["İkinci not"])
+        self.assertNotIn("not", str([v for k, v in belgeler.items() if k.startswith("mazeret_hareketleri/")]))
+
+    def test_cizelge_sadece_yetkili_yoneticinin_ayina_islenir(self):
+        uid = next(iter(main.ADMIN_UIDLER))
+        veri = {"cizelge": [{"pid": 1, "gunler": [2]}]}
+        with patch.object(main.fb_auth, "verify_id_token", side_effect=lambda token: {"uid": token}), \
+                patch("portal_cizelge.uygula", return_value={"ok": True, "adet": 1}) as uygula:
+            self._gonder(veri, 401)
+            self._gonder(veri, 401, bearer="personel")
+            uygula.assert_not_called()
+            self.assertEqual(self._gonder(veri, bearer=uid), {"ok": True, "adet": 1})
+            uygula.assert_called_once_with(uid, veri)
+        with patch.object(main.fb_auth, "verify_id_token", return_value={"uid": uid}):
+            self._gonder(veri, 400, bearer=uid)
+
+    def test_takvim_yenilemesi_hesap_kimligi_veya_yeni_token_kabul_etmez(self):
+        self._hesap("takvim", 401, token="gecersiz")
+        self._hesap("takvim", 400, token="gecersiz", bildirimId="diger")
+        ozet = {"ok": True, "aylar": [], "sunucuZamani": 123, "bildirimler": []}
+        with patch.object(kp, "takvimi_yenile", return_value=ozet) as oku:
+            self.assertEqual(self._hesap("takvim", token="oturum"), ozet)
+            oku.assert_called_once_with("oturum")
+
+    def test_tek_gun_izne_cevrilir_diger_gunler_ve_not_korunur(self):
+        belgeler, _ = self._islem()
+        veri = {"yil": 2026, "ay": 12, "gunler": [14, 15, 16], "tur": "mazeret", "not": "Özel"}
+        ilk = self._gonder(veri)
+        istek = {"yil": 2026, "ay": 12, "gunler": [15], "tur": "nobetizni", "duzeltme": ilk, "tekGun": True}
+        for fark in ({"gunler": [13]}, {"gunler": [14, 15]}, {"tur": "mazeret"}, {"sil": True}, {"tekGun": "evet"}):
+            self._gonder({**istek, **fark}, 400)
+        self._gonder({"bildirimler": [dict(veri, tekGun=True)]}, 400)
+        self._gonder(dict(istek, duzeltme=dict(ilk, referans="ABC123")), 409)
+        yeni = self._gonder(istek)
+        self.assertNotIn("Özel", str(yeni))
+        self.assertEqual(yeni["kalan"]["gunler"], [14, 16])
+        self.assertEqual(yeni["kalan"]["tur"], "mazeret")
+        self.assertEqual(self._gonder(istek), dict(yeni, tekrar=True))
+        kayitlar = [b for k, b in belgeler.items() if k.startswith("mazeret_bildirimleri/")]
+        self.assertCountEqual([(b["tur"], b["gunler"], b["not"]) for b in kayitlar],
+                              [("mazeret", [14, 16], "Özel"), ("nobetizni", [15], "")])
+        self.assertEqual(len([k for k in belgeler if k.startswith("mazeret_hareketleri/")]), 3)
+        self.assertNotIn("Özel", str([v for k, v in belgeler.items() if k.startswith("mazeret_hareketleri/")]))
 
     def test_yillik_izin_not_duzeltmesi_gunluk_kotadan_bagimsiz_ve_tekrarlanabilir(self):
         belgeler, tx = self._islem()
@@ -1212,6 +1279,19 @@ class PortalTest(unittest.TestCase):
             self.assertIn("P001", belge["cikti_ozet"]["teshis_bilgisi"])
             self.assertNotIn(ad, str(belge))
         self.assertEqual(cikti["teshis"]["personel_ad"], ad)
+
+    def test_not_only_bildirim_gun_suz_kabul_edilir(self):
+        kayit = kp.bildirimleri_dogrula([{
+            "yil": 2027, "ay": 1, "tur": "mazeret", "gunler": [],
+            "not": "Sadece bilgi"
+        }])[0]
+        self.assertEqual(kayit["gunler"], [])
+        self.assertTrue(kp._not_sadece_mi(kayit))
+        with self.assertRaises(ValueError):
+            kp.bildirimleri_dogrula([{"yil": 2027, "ay": 1, "tur": "yillik", "gunler": [],
+                                      "not": "İzin hakkında bilgi"}])
+        with self.assertRaises(ValueError):
+            kp.bildirimleri_dogrula([{"yil": 2027, "ay": 1, "tur": "mazeret", "gunler": []}])
 
 
 if __name__ == "__main__":

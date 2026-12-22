@@ -427,6 +427,48 @@ test('otomatik mazeretler mevcut çizelge işaretlerini korur ve yalnız portal 
   assert.deepEqual(server.docs.get(MONTH).portalIzleri, []);
 });
 
+test('çizelgede onaylı gün değişirken bekleyen kayıt önce yazılır ve geç gelen dinleyici fazladan kayıt açmaz', async () => {
+  const {pc,server} = await portalBrowser();
+  await pc.run(`
+    const kisi = personelListesi[0];
+    const eski = {id:'a'.repeat(32),ad:kisi.ad,yil:2026,ay:9,gunler:[14,15,16],tur:'mazeret',
+      durum:'onaylandi',otomatik:true,referans:'MZ1416',not:'Kişisel metin'};
+    const takip = portalIzleme = {yil:2026,ay:9,uid:'same-user',gecmis:[],hareketler:[],kayitlar:[eski]};
+    kisi.mazeretler = [14,15,16,21];
+    portalIzleri = [{pid:kisi.id,ref:eski.referans,gunler:eski.gunler}];
+    selectedCells = [{pid:kisi.id,gun:15}];
+    kaydet();
+    let gonderilen;
+    authFetch = async (url,opts) => {
+      gonderilen = JSON.parse(opts.body);
+      return {ok:true,json:async()=>({ok:true,adet:1,revizyon:gonderilen.revizyon+1,izler:[
+        {tur:'nobetizni',gunler:[15],ref:'NI0015',pid:kisi.id},{gunler:[14,16],pid:kisi.id,ref:'KAL016'}
+      ]})};
+    };
+    mazeretUygula('nobetizni')
+  `);
+  assert.equal(pc.alerts.length,0);
+  const ilk = server.docs.get(MONTH);
+  assert.equal(ilk._meta.revision,5);
+  assert.deepEqual(ilk.personelListesi[0].mazeretler,[14,15,16,21]);
+  assert.equal(pc.run('gonderilen.revizyon'),5);
+  assert.equal(pc.run('takip.kayitlar.length'),0);
+  assert.deepEqual(JSON.parse(pc.local.get(draftKey + '_sync')), {pending:false,revision:6});
+  assert.doesNotMatch(pc.local.get(draftKey),/Kişisel metin/);
+  assert.equal(pc.run('_bekleyenBulutKaydi'),null);
+  pc.run(`
+    takip.hareketler = [{ad:kisi.ad,eylem:'duzelt',onceki:eski,sonraki:{...eski,referans:'KAL016',gunler:[14,16]}}];
+    portalEsitle();
+    takip.kayitlar = [{...eski,referans:'KAL016',gunler:[14,16]},
+      {...eski,tur:'nobetizni',referans:'NI0015',gunler:[15]}];
+    portalEsitle()
+  `);
+  assert.deepEqual(clone(pc.run('kisi.mazeretler')),[14,16,21]);
+  assert.deepEqual(clone(pc.run('kisi.nobetIzinleri')),[15]);
+  assert.equal(pc.run('_bekleyenBulutKaydi'),null);
+  assert.equal(pc.run('takip.uyari'),'');
+});
+
 test('otomatik yıllık izin düzeltme ve iptalinde yalnız portal günleri değişir, izler ayla birlikte saklanır', async () => {
   const {pc, server} = await portalBrowser();
   pc.run(`

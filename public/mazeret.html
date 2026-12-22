@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261219-1">
-  <script defer src="mazeret.js?v=20261219-1"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261222-2">
+  <script defer src="mazeret.js?v=20261222-2"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -130,8 +130,17 @@
               <label>Bitiş<select id="inp-bit"></select></label>
               <button id="btn-ekle" class="ikincil">Ekle</button>
             </div>
+            <div id="takvim-tur-secici">
+              <fieldset id="tur-secici">
+                <legend>Bildirim türü</legend>
+                <label data-tur="mazeret"><input type="radio" name="tur" value="mazeret" checked><span>Mazeret</span><b aria-hidden="true">MZ</b></label>
+                <label data-tur="yillik"><input type="radio" name="tur" value="yillik"><span>Yıllık izin</span><b aria-hidden="true">Yİ</b></label>
+                <label data-tur="nobetizni"><input type="radio" name="tur" value="nobetizni"><span>Nöbet izni</span><b aria-hidden="true">Nİ</b></label>
+              </fieldset>
+              <p class="ipucu" id="tur-bilgisi" aria-live="polite"></p>
+            </div>
             <div id="gun-izgara" role="group" aria-labelledby="ay-adi"></div>
-            <p class="ipucu takvim-secim-ipucu" id="takvim-secim-ipucu">Gün seçmek için tıklayın. Fareyle sürükleyerek birden fazla gün seçebilirsiniz. Seçimi kaldırmak için seçili veya listedeki güne yeniden tıklayın.</p>
+            <p class="ipucu takvim-secim-ipucu" id="takvim-secim-ipucu">Gün seçmek veya seçimi kaldırmak için güne dokunun. Fareyle sürükleyerek birden çok gün seçebilirsiniz. Kayıtlı mazereti izne çevirmek için izin türünü seçip güne dokunun.</p>
             <div class="takvim-anahtar" aria-label="Takvim işaretleri" id="takvim-anahtar">
               <span data-tur="mazeret"><b>MZ</b> Mazeret</span>
               <span data-tur="yillik"><b>Yİ</b> Yıllık izin</span>
@@ -139,7 +148,7 @@
             </div>
             <div class="takvim-anahtar" id="durum-anahtar"></div>
             <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
-            <p class="bilgi" id="takvim-uyari" role="status" hidden>Dönemlerin veya bildirimlerinizin tamamı yüklenemedi. Kontrol etmek için tekrar giriş yapın.</p>
+            <p class="bilgi" id="takvim-uyari" role="status" hidden>Dönemlerin veya bildirimlerinizin tamamı yüklenemedi. “Bildirimlerimi yenile”ye dokunun.</p>
             <div class="satir secimler" id="secimler">
               <div aria-live="polite">
                 <strong id="secim-sayisi"></strong>
@@ -152,21 +161,14 @@
 
           <div class="ayrinti">
             <div id="yeni-bildirim">
-            <fieldset id="tur-secici">
-              <legend>Bildirim türü</legend>
-              <label data-tur="mazeret"><input type="radio" name="tur" value="mazeret" checked><span>Mazeret<small>Nöbet tutamayacağınız günler</small></span><b aria-hidden="true">MZ</b></label>
-              <label data-tur="yillik"><input type="radio" name="tur" value="yillik"><span>Yıllık izin<small>Yıllık izinde olacağınız günler</small></span><b aria-hidden="true">Yİ</b></label>
-              <label data-tur="nobetizni"><input type="radio" name="tur" value="nobetizni"><span>Nöbet izni<small>Nöbet izni kullanacağınız günler</small></span><b aria-hidden="true">Nİ</b></label>
-            </fieldset>
-            <p class="ipucu" id="tur-bilgisi" aria-live="polite"></p>
             <div class="alan">
               <label for="inp-not" class="satir"><span>Yöneticiye not <small>(isteğe bağlı)</small></span><small id="sayac"></small></label>
-              <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Kısa bir not ekleyebilirsiniz"></textarea>
+              <textarea id="inp-not" rows="3" maxlength="500" autocomplete="off" placeholder="Gün seçmeden de not gönderebilirsiniz"></textarea>
               <div id="not-duzeltme" hidden>
                 <p class="ipucu">Yeni not yazmazsanız önceki notunuz korunur.</p>
                 <label><input id="not-sil" type="checkbox"> Önceki notumu sil</label>
               </div>
-              <p class="ipucu">Not çizelgede görünmez. Sağlık bilgisi paylaşmayın.</p>
+              <p class="ipucu">Notunuzu siz ve yöneticiniz görebilirsiniz. Notlar Excel dosyasına da eklenir. Sağlık bilgisi paylaşmayın.</p>
             </div>
             <button type="button" class="ikincil" id="btn-listeye-ekle" disabled>+ Listeye ekle</button>
             </div>
@@ -174,6 +176,8 @@
             <p class="ipucu" id="diger-taslaklar" hidden></p>
             <p id="gecmis-bos" hidden>Bu ay için gönderdiğiniz bildirim yok.</p>
             <p id="silme-sonucu" role="status" hidden></p>
+            <button type="button" id="btn-takvim-yenile" class="alt"><span>Bildirimlerimi yenile</span></button>
+            <p class="ipucu" id="takvim-sonuc" role="status"></p>
             <details id="takvim-kayitlar" hidden>
               <summary></summary>
               <div id="takvim-satirlari"></div>
@@ -235,12 +239,12 @@
           <div><dt>Personel</dt><dd id="ozet-kisi"></dd></div>
           <div><dt>Dönem</dt><dd id="ozet-ay"></dd></div>
           <div><dt>Tür</dt><dd id="ozet-tur"></dd></div>
-          <div><dt id="ozet-sayi"></dt><dd id="ozet-gun"></dd></div>
+          <div id="ozet-tarih"><dt id="ozet-sayi"></dt><dd id="ozet-gun"></dd></div>
           <div id="not-satiri"><dt>Not</dt><dd id="ozet-not"></dd></div>
         </dl>
         <div id="toplu-ozet" class="bildirimler"></div>
         <p id="kontrol-sure" class="bilgi" role="status"></p>
-        <p id="kontrol-ipucu" class="ipucu">Günde 3 gönderim hakkınız var. Listenin tamamı 1 hakkınızı kullanır. Aynı bildirimi tekrar göndermek önceki notu değiştirmez.</p>
+        <p id="kontrol-ipucu" class="ipucu">Günde 3 yeni gönderim yapabilirsiniz. Tüm liste tek gönderim sayılır. Düzeltmeler bu hakkı kullanmaz. Kayıtlı bir notu değiştirmek için “Düzelt”i seçin.</p>
         <button class="ana" id="btn-gonder"><span>Bildirimi gönder</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         <button class="alt" id="btn-duzenle">Düzenle</button>
       </section>
@@ -281,16 +285,18 @@
     <h3>Hangi ay için bildirim yapabilirim?</h3>
     <p>Yönetici her nöbet ayı için açılış ve kapanış saatini belirler. Türkiye saatiyle açılışta giriş başlar, kapanış saatinde sona erer. Tarih belirlenmemişse defter kapalıdır. Başvuru süresi dolduysa lütfen doğrudan yöneticinize başvurun.</p>
     <h3>Birden fazla bildirim</h3>
-    <p>Günleri ve türü seçin, varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun.</p>
-    <p>Listeniz yalnızca bu oturumda saklanır. Günde en fazla 3 kez gönderim yapabilirsiniz.</p>
+    <p>Önce türü, sonra günleri seçin. Varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun.</p>
+    <p>Listeniz yalnızca bu oturumda saklanır. Günde 3 yeni gönderim yapabilirsiniz. Bir liste tek gönderim sayılır. Düzeltmeler bu hakkı kullanmaz.</p>
+    <h3>Yalnızca not göndermek</h3>
+    <p>Gün seçmeden notunuzu yazıp “Notu incele”ye dokunun. Gönderdiğiniz notlar “Gönderdiğim bildirimler” bölümünde görünür. Takvime gün eklenmez.</p>
     <h3>Yıllık izin ve nöbet izni</h3>
-    <p>İzin günlerini takvimden seçip “Yıllık izin” veya “Nöbet izni”ni işaretleyin. Tarihli nöbet izni, aylık mesai tercihinizden ayrı kaydedilir.</p>
+    <p>Takvimin üstünden “Yıllık izin” veya “Nöbet izni”ni seçip günlere dokunun. Kayıtlı bir mazeret gününe dokunursanız onayınızla yalnızca o gün izne çevrilir. Tarihli nöbet izni, aylık mesai tercihinizden ayrı kaydedilir.</p>
     <p>İzin bildiriminiz nöbet planı için otomatik kabul edilir. Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın. Defter açıkken kendi yıllık izin veya nöbet izni kaydınızı “Sil” ile kaldırabilirsiniz. İzin türünü değiştirmek için yöneticinize başvurun.</p>
     <h3>Gönderdikten sonra</h3>
     <p>Önceki kayıtlarınızı “Tüm aylar ve geçmişim” bölümünden görebilirsiniz. Defter açıkken “Gönderdiğim bildirimler” bölümünde “Düzelt”e dokunarak tarihleri veya notunuzu değiştirebilir, mazeretinizi yıllık izne veya nöbet iznine çevirebilirsiniz. Her düzeltme ayrı gönderilir ve otomatik olarak önceki kaydın yerini alır.</p>
     <p>Defter açıkken kendi mazeretinizi, yıllık izin veya nöbet izni kaydınızı “Sil” ile kaldırabilirsiniz. Bu işlem kayıttaki tüm günleri siler. Yalnızca bazı günleri çıkarmak için “Düzelt”i kullanın.</p>
     <p>Reddedilen mazeretinizi defter kapandıktan sonra da “Gönderdiğim bildirimler” bölümünden silebilirsiniz. Reddedilen bir düzeltmeyi silerseniz önceki onaylı günleriniz korunur.</p>
-    <p>Yönetici kararlarını ve sonradan değişen başvuru tarihlerini görmek için tekrar giriş yapın.</p>
+    <p>Yöneticinizin değişikliklerini ve güncel başvuru tarihlerini görmek için “Bildirimlerimi yenile”ye dokunun. Gönderilmemiş seçimleriniz korunur.</p>
     <form method="dialog"><button class="ana">Kapat</button></form>
   </dialog>
 </body>

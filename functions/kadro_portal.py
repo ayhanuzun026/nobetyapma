@@ -209,8 +209,12 @@ def donem_acik_mi(belge_id: str, veri: dict, simdi: datetime) -> bool:
 def bildirim_donemleri() -> list[dict]:
     """Yönetici ve değişiklik kaydı bilgilerini döndürmeden tarihleri listele."""
     sorgu = _db().collection("mazeret_donemleri").select(["yil", "ay", "baslangic", "bitis"])
+    return _donem_ozetleri(sorgu.stream(retry=None, timeout=3.0))
+
+
+def _donem_ozetleri(belgeler):
     sonuc = []
-    for doc in sorgu.stream(retry=None, timeout=3.0):
+    for doc in belgeler:
         veri = doc.to_dict()
         if _donem_gecerli(doc.id, veri):
             sonuc.append({
@@ -247,8 +251,10 @@ def duzeltme_dogrula(ham, yil: int, ay: int) -> dict:
         raise ValueError("Düzeltme için önceki bildirimin referansı ve durumu gerekli.")
     if ham.get("ay", ay) != ay or ham.get("yil", yil) != yil:
         raise ValueError("Düzeltmede bildirim ayı değiştirilemez.")
+    tur = tur_dogrula(ham.get("tur"))
+    gunler = [] if tur == "mazeret" and ham.get("gunler") == [] else gunleri_dogrula(ham.get("gunler"), yil, ay)
     return {
-        "tur": tur_dogrula(ham.get("tur")), "gunler": gunleri_dogrula(ham.get("gunler"), yil, ay),
+        "tur": tur, "gunler": gunler,
         "referans": ham["referans"], "durum": ham["durum"],
     }
 
@@ -264,7 +270,18 @@ def bildirimleri_dogrula(satirlar) -> list[dict]:
             if not isinstance(satir, dict):
                 raise ValueError("Bildirim bir JSON nesnesi olmalı.")
             yil, ay = yil_ay_dogrula(satir.get("yil"), satir.get("ay"))
-            gunler = gunleri_dogrula(satir.get("gunler"), yil, ay)
+            not_metni = not_dogrula(satir.get("not"))
+            tur = tur_dogrula(satir.get("tur"))
+            if satir.get("gunler") == [] and (not_metni or (satir.get("sil") is True and satir.get("duzeltme"))):
+                if tur != "mazeret":
+                    raise ValueError("Gün seçmeden yalnızca mazeret notu gönderilebilir.")
+                anahtar = (yil, ay, not_metni)
+                if anahtar in secilenler:
+                    raise ValueError("Aynı ay için aynı notu listeye yalnızca bir kez ekleyin.")
+                secilenler.add(anahtar)
+                gunler = []
+            else:
+                gunler = gunleri_dogrula(satir.get("gunler"), yil, ay)
             for gun in gunler:
                 tarih = (yil, ay, gun)
                 if tarih in secilenler:
@@ -272,7 +289,7 @@ def bildirimleri_dogrula(satirlar) -> list[dict]:
                 secilenler.add(tarih)
             sonuc.append({
                 "yil": yil, "ay": ay, "gunler": gunler,
-                "tur": tur_dogrula(satir.get("tur")), "not": not_dogrula(satir.get("not")),
+                "tur": tur, "not": not_metni,
             })
         except ValueError as exc:
             if len(satirlar) == 1:
@@ -322,13 +339,16 @@ def token_dogrula(token, simdi: datetime | None = None) -> tuple[str, str] | Non
     return doc_id, surum
 
 
-def bildirim_imzasi(kadro_doc_id: str, yil: int, ay: int, gunler, tur: str) -> str:
+def bildirim_imzasi(kadro_doc_id: str, yil: int, ay: int, gunler, tur: str, not_metni: str = "") -> str:
     """Aynı bildirimin iki kez kaydedilmesini engelleyen deterministik doc id.
 
     Günler sıralanır: seçim sırası farklı olsa da aynı bildirim aynı imzayı üretir.
     """
     gun_metni = ",".join(str(g) for g in sorted(gunler))
     icerik = f"{kadro_doc_id}|{yil}|{ay}|{gun_metni}|{tur}"
+    # Tarihli kayıtların kimliği değişmez. Bağımsız notları metne göre ayır.
+    if not gunler and not_metni:
+        icerik += "|" + not_dogrula(not_metni)
     return hashlib.sha256(icerik.encode("utf-8")).hexdigest()[:32]
 
 
@@ -380,6 +400,19 @@ def _tur_gun_referans(kayit, yil, ay):
     return sonuc
 
 
+def _not_sadece_mi(kayit) -> bool:
+    """Gün seçmeden gönderilen ve yalnızca not taşıyan kayıt mı?"""
+    return (
+        isinstance(kayit, dict)
+        and kayit.get("tur") == "mazeret"
+        and isinstance(kayit.get("gunler"), list)
+        and not kayit["gunler"]
+        and isinstance(kayit.get("not"), str)
+        and 0 < len(kayit["not"].strip()) <= MAX_NOT_UZUNLUK
+        and not kayit.get("oncekiOnay")
+    )
+
+
 def _bildirim_ozeti(kayit, kadro_doc_id):
     if (not isinstance(kayit, dict) or kayit.get("kadroDocId") != kadro_doc_id
             or kayit.get("durum") not in BILDIRIM_DURUMLARI):
@@ -387,10 +420,18 @@ def _bildirim_ozeti(kayit, kadro_doc_id):
     yil, ay = kayit.get("yil"), kayit.get("ay")
     if type(yil) is not int or not 1 <= yil <= 9999 or type(ay) is not int or not 1 <= ay <= 12:
         return None
-    temel = _tur_gun_referans(kayit, yil, ay)
+    if _not_sadece_mi(kayit):
+        referans = kayit.get("referans")
+        if not isinstance(referans, str) or not re.fullmatch(r"[A-Z0-9]{6}", referans):
+            return None
+        temel = {"tur": "mazeret", "gunler": [], "referans": referans}
+    else:
+        temel = _tur_gun_referans(kayit, yil, ay)
     if not temel:
         return None
     ozet = {**temel, "yil": yil, "ay": ay, "durum": kayit["durum"]}
+    if isinstance(kayit.get("not"), str) and kayit["not"].strip():
+        ozet["not"] = kayit["not"].strip()
     if ozet["durum"] != "onaylandi":
         ozet.pop("otomatik", None)
         onceki = _tur_gun_referans(kayit.get("oncekiOnay"), yil, ay)
@@ -405,19 +446,50 @@ def _takvim_sorgusu(db, kadro_doc_id):
     return (
         db.collection("mazeret_bildirimleri")
         .where(filter=FieldFilter("kadroDocId", "==", kadro_doc_id))
-        .select(["kadroDocId", "yil", "ay", "gunler", "tur", "durum", "referans", "oncekiOnay", "otomatik"])
+        .select(["kadroDocId", "yil", "ay", "gunler", "tur", "durum", "referans", "oncekiOnay", "otomatik", "not"])
     )
 
 
 def takvim_bildirimleri(kadro_doc_id: str) -> list[dict]:
     """Dönemi kapanmış olsa bile kişinin saklanan bildirimlerini getir."""
     sorgu = _takvim_sorgusu(_db(), kadro_doc_id)
+    return _takvim_ozetleri(sorgu.stream(retry=None, timeout=4.0), kadro_doc_id)
+
+
+def _takvim_ozetleri(belgeler, kadro_doc_id):
     ozetler = []
-    for doc in sorgu.stream(retry=None, timeout=4.0):
+    for doc in belgeler:
         ozet = _bildirim_ozeti(doc.to_dict(), kadro_doc_id)
         if ozet:
             ozetler.append(ozet)
     return sorted(ozetler, key=lambda b: (b["yil"], b["ay"], b["gunler"], b["referans"]))
+
+
+def takvimi_yenile(token):
+    """Aynı anlık görüntüde oturumu ve yalnız hesap sahibinin takvimini oku."""
+    from firebase_admin import firestore as fs
+
+    oturum = token_dogrula(token)
+    if not oturum:
+        raise BildirimEngeli(401, "Oturumunuz sona erdi. Lütfen tekrar giriş yapın.")
+    pid, surum = oturum
+    db = _db()
+    kadro_ref = db.collection("kadro").document(pid)
+    hesap_ref = db.collection("portal_hesaplari").document(pid)
+
+    @fs.transactional
+    def oku(tx):
+        kimlik = {d.reference.path: d.to_dict() or {} for d in tx.get_all([kadro_ref, hesap_ref])}
+        kadro, hesap = kimlik[kadro_ref.path], kimlik[hesap_ref.path]
+        sahip = hesap.get("bildirimId")
+        if not oturum_gecerli(kadro, hesap, surum) or not isinstance(sahip, str) or not sahip:
+            raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
+        donemler = db.collection("mazeret_donemleri").select(["yil", "ay", "baslangic", "bitis"])
+        return {"ok": True, "aylar": _donem_ozetleri(tx.get(donemler)),
+                "bildirimler": _takvim_ozetleri(tx.get(_takvim_sorgusu(db, sahip)), sahip),
+                "sunucuZamani": int(_simdi().timestamp() * 1000)}
+
+    return oku(db.transaction(read_only=True))
 
 
 def _hiz_ref(anahtar: str, pencere: str, db=None):
@@ -520,11 +592,12 @@ def _bildirim_sayaclari(db, kadro_doc_id, ip_h, simdi, duzeltme):
     gun, saat = simdi.strftime("%Y%m%d"), simdi.strftime("%Y%m%d%H")
     sayaclar = [
         (_hiz_ref(kadro_doc_id, gun, db), gun, BILDIR_TELEFON_LIMIT,
-         "Bugün için bildirim sınırına ulaştınız. Yarın tekrar deneyebilir veya yöneticiye başvurabilirsiniz.")
+         f"Günlük {BILDIR_TELEFON_LIMIT} yeni gönderim sınırına ulaştınız. Mevcut kayıtları düzeltebilir "
+         "veya yarın tekrar deneyebilirsiniz.")
     ]
     if ip_h:
         sayaclar.append((_hiz_ref("ip:" + ip_h, saat, db), saat, BILDIR_IP_LIMIT,
-                         "Çok fazla bildirim gönderildi. Lütfen 1 saat sonra tekrar deneyin."))
+                         f"Bu ağdan saatlik {BILDIR_IP_LIMIT} gönderim sınırına ulaşıldı. Lütfen daha sonra tekrar deneyin."))
     return sayaclar
 
 
@@ -611,7 +684,7 @@ def islemi_calistir(db, islem, *args):
 def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: str,
                      simdi: datetime | None = None, duzeltme: dict | None = None, *,
                      yonetici_id: str | None = None, sil: bool = False,
-                     oturum_surumu: str | None = None) -> list[dict]:
+                     oturum_surumu: str | None = None, tek_gun: bool = False) -> list[dict]:
     """Kadro, dönem, önceki sürüm, kayıtlar ve sayaçlar aynı işlemde denetlenir."""
     from firebase_admin import firestore as fs
 
@@ -626,6 +699,15 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             raise BildirimEngeli(400, "Silinecek günler mevcut bildirimle eşleşmelidir.")
     if duzeltme is not None and len(bildirimler) != 1:
         raise ValueError("Her düzeltmeyi ayrı gönderin.")
+    ilk = bildirimler[0]
+    if duzeltme and bool(duzeltme["gunler"]) != bool(ilk["gunler"]):
+        raise BildirimEngeli(400, "Tarihli bildirimlerle günsüz notlar birbirine dönüştürülemez.")
+    if not isinstance(tek_gun, bool) or tek_gun and (
+            not duzeltme or sil or yonetici or duzeltme["tur"] != "mazeret"
+            or duzeltme["durum"] != "onaylandi" or ilk["tur"] not in IZIN_TURLERI
+            or len(ilk["gunler"]) != 1 or len(duzeltme["gunler"]) < 2
+            or ilk["gunler"][0] not in duzeltme["gunler"]):
+        raise BildirimEngeli(400, "Onaylı mazeretin içinden izne çevrilecek tek bir gün seçin.")
     db = _db()
     koleksiyon = db.collection("mazeret_bildirimleri")
     # Kapalı dönemdeki istisna yalnızca aynı işlemde reddedildiği
@@ -638,7 +720,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
 
     def kayit_ref(kadro_doc_id, b, hedef):
         return koleksiyon.document(bildirim_imzasi(
-            kadro_doc_id, b["yil"], b["ay"], hedef["gunler"], hedef["tur"]
+            kadro_doc_id, b["yil"], b["ay"], hedef["gunler"], hedef["tur"], hedef.get("not", "")
         ))
 
     deneme = 0
@@ -667,27 +749,48 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             if not oturum_gecerli(kadro, hesap, oturum_surumu):
                 raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
             kadro_doc_id = hesap["bildirimId"]
-        belgeler = [kayit_ref(kadro_doc_id, b, b) for b in bildirimler]
+        dolu = {}
+        notlar = {}
+        eski_notlar = []
+        for doc in tx.get(_takvim_sorgusu(db, kadro_doc_id)):
+            ozet = _bildirim_ozeti(doc.to_dict(), kadro_doc_id)
+            if not ozet:
+                continue
+            for tarih in _aktif_tarihler(ozet):
+                dolu.setdefault(tarih, set()).add(doc.reference.path)
+            if not ozet["gunler"]:
+                notlar[ozet["yil"], ozet["ay"], ozet["not"]] = doc.reference
+                if (duzeltme and not duzeltme["gunler"] and ozet["referans"] == duzeltme["referans"]
+                        and (ozet["yil"], ozet["ay"]) == (ilk["yil"], ilk["ay"])):
+                    eski_notlar.append(doc.reference)
+        # Önceki sürümde kaydedilmiş günsüz notları da kendi kimliğiyle bul.
+        belgeler = [(notlar.get((b["yil"], b["ay"], b.get("not"))) if not b["gunler"] else None)
+                    or kayit_ref(kadro_doc_id, b, b) for b in bildirimler]
         eski_ref = None
         if duzeltme:
-            eski_ref = kayit_ref(kadro_doc_id, bildirimler[0], duzeltme)
+            if duzeltme["gunler"]:
+                eski_ref = kayit_ref(kadro_doc_id, ilk, duzeltme)
+            else:
+                if len(eski_notlar) > 1 or (not eski_notlar and sil):
+                    raise _cakisma()
+                eski_ref = eski_notlar[0] if eski_notlar else belgeler[0]
+                if sil:
+                    belgeler[0] = eski_ref
             if yonetici and eski_ref.id != yonetici_id:
                 raise _cakisma()
-            imza = _duzeltme_imzasi(kadro_doc_id, bildirimler[0], duzeltme)
+            imza = _duzeltme_imzasi(kadro_doc_id, {**ilk, "tekGun": True} if tek_gun else ilk, duzeltme)
         sayaclar = [] if yonetici else _bildirim_sayaclari(db, kadro_doc_id, ip_h, zaman, duzeltme)
         refler = [*donemler.values(), *belgeler, *(s[0] for s in sayaclar)]
+        if tek_gun:
+            kalan = {"tur": "mazeret", "gunler": [g for g in duzeltme["gunler"] if g not in ilk["gunler"]]}
+            kalan_ref = kayit_ref(kadro_doc_id, ilk, kalan)
+            refler.append(kalan_ref)
         tasima = eski_ref is not None and eski_ref.path != belgeler[0].path
         if tasima and not yonetici:
             refler.append(eski_ref)
         okunan = {doc.reference.path: doc for doc in tx.get_all(refler)}
         if yonetici:
             okunan[asil.reference.path] = asil
-        dolu = {}
-        for doc in tx.get(_takvim_sorgusu(db, kadro_doc_id)):
-            ozet = _bildirim_ozeti(doc.to_dict(), kadro_doc_id)
-            if ozet:
-                for tarih in _aktif_tarihler(ozet):
-                    dolu.setdefault(tarih, set()).add(doc.reference.path)
         zaman = simdi or _simdi()
         for belge_id, ref in donemler.items():
             if not donem_acik_mi(belge_id, okunan[ref.path].to_dict(), zaman):
@@ -710,7 +813,13 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 tekrar = (hedef.get("duzeltmeImzasi") == imza if duzeltme
                           else mevcut["durum"] in ("bekliyor", "onaylandi"))
                 if tekrar and not sil:
-                    sonuc.append({**mevcut, "tekrar": True})
+                    yanit = {**mevcut, "tekrar": True}
+                    if tek_gun:
+                        diger = okunan[kalan_ref.path].to_dict()
+                        if not diger or diger.get("duzeltmeImzasi") != imza or diger.get("durum") != "onaylandi":
+                            raise _cakisma()
+                        yanit["kalan"] = _kaydi_dogrula(diger, kadro_doc_id, yil, ay, kalan)
+                    sonuc.append(yanit)
                     continue
                 if tasima:
                     raise _cakisma()
@@ -737,7 +846,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 if "not" not in b:
                     yeni["not"] = eski.get("not") or ""
                 yeni["duzeltmeImzasi"] = imza
-                if mevcut["durum"] == "onaylandi":
+                if mevcut["durum"] == "onaylandi" and mevcut["gunler"]:
                     yeni["oncekiOnay"] = _tur_gun_referans(mevcut, yil, ay)
             # Eski akışta bekleyen veya reddedilen bir düzeltmenin geçerli
             # günlerini de çakışma kontrolüne dahil et.
@@ -785,9 +894,20 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             if mevcut and yeni["referans"] == mevcut["referans"]:
                 eski_kod = mevcut["referans"]
                 yeni["referans"] = eski_kod[:-1] + secrets.choice(REFERANS_ALFABE.replace(eski_kod[-1], ""))
+            yanit = {**_bildirim_ozeti(yeni, kadro_doc_id), "tekrar": False}
+            if tek_gun:
+                if okunan[kalan_ref.path].exists or eski.get("oncekiOnay"):
+                    raise _cakisma()
+                # Mazeretin notunu kalan günlerde bir kez sakla. Her iki
+                # kayıt ve eski günlerin hareketi tek işlemde tamamlanır.
+                diger = {**yeni, **kalan, "referans": referans_uret(), "not": eski.get("not") or ""}
+                yeni["not"] = ""
+                yazilacak.append((kalan_ref, diger))
+                hareketler.append(_hareket(kadro, kadro_doc_id, kalan_ref.id, zaman, False, None, diger))
+                yanit["kalan"] = _bildirim_ozeti(diger, kadro_doc_id)
             yazilacak.append((ref, yeni))
             hareketler.append(_hareket(kadro, kadro_doc_id, ref.id, zaman, yonetici, mevcut, yeni))
-            sonuc.append({**_bildirim_ozeti(yeni, kadro_doc_id), "tekrar": False})
+            sonuc.append(yanit)
 
         if hareketler:
             for ref, pencere, limit, mesaj in sayaclar:
@@ -803,7 +923,15 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
                 tx.create(db.collection("mazeret_hareketleri").document(), hareket)
         return sonuc
 
-    return islemi_calistir(db, kaydet, kadro_doc_id)
+    sonuc = islemi_calistir(db, kaydet, kadro_doc_id)
+    # Not metinleri yalnızca personelin kendi takvim sorgusunda ve yönetici
+    # ekranındaki yetkili Firestore okumasında görünür. Gönderim yanıtına
+    # taşınmaz, böylece ara ağ/log katmanlarında gereksiz kopya oluşmaz.
+    for yanit in sonuc:
+        yanit.pop("not", None)
+        if "kalan" in yanit:
+            yanit["kalan"].pop("not", None)
+    return sonuc
 
 
 def kadro_yaz(kayitlar: list[dict], *, tam_liste: bool = False) -> dict:

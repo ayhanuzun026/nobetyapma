@@ -1513,6 +1513,10 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         if not uid:
             return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, status=401)
     try:
+        if islem == "takvim":
+            if set(data) != {"islem", "token"}:
+                return _portal_yaniti({"error": "Geçersiz takvim isteği."}, status=400)
+            return _portal_yaniti(kp.takvimi_yenile(data["token"]))
         sonuc = portal_hesap.islem_yap(data, kp.ip_hash(_istemci_ip(req)), uid,
                                       cerez=cerez, yeni_cerez=yeni_cerez)
     except kp.BildirimEngeli as hata:
@@ -1583,6 +1587,20 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     data = req.get_json(silent=True)
     if not isinstance(data, dict):
         return _json_response({"error": "İstek gövdesi JSON nesnesi olmalı."}, status=400)
+    if "cizelge" in data:
+        uid = _admin_mi(req)
+        if not uid:
+            return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, status=401)
+        import portal_cizelge
+        try:
+            return _portal_yaniti(portal_cizelge.uygula(uid, data))
+        except kp.BildirimEngeli as engel:
+            return _portal_yaniti({"error": str(engel)}, status=engel.durum)
+        except (ValueError, OverflowError):
+            return _portal_yaniti({"error": "Çizelgedeki seçimleri ve portal kayıtlarını kontrol edin."}, status=400)
+        except Exception as exc:
+            logger.warning("Portal çizelge işlemi tamamlanamadı (%s)", type(exc).__name__)
+            return _portal_yaniti({"error": "Kayıt doğrulanamadı. Dönemi yenileyin."}, status=503)
     yonetici = "yoneticiId" in data
     if yonetici:
         if not _admin_mi(req):
@@ -1599,7 +1617,7 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     duzeltme = None
     try:
         ham = data["bildirimler"] if toplu else [data]
-        tekil = {"duzeltme", "yoneticiId", "sil"}
+        tekil = {"duzeltme", "yoneticiId", "sil", "tekGun"}
         if toplu and (tekil.intersection(data) or (isinstance(ham, list) and any(
                 isinstance(b, dict) and tekil.intersection(b) for b in ham))):
             raise ValueError("Her düzeltme veya silme işlemini ayrı gönderin.")
@@ -1620,6 +1638,7 @@ def mazeret_bildir(req: https_fn.Request) -> https_fn.Response:
     try:
         sonuc = kp.bildirimleri_yaz(kadro_doc_id, satirlar, ip_h, duzeltme=duzeltme,
                                     yonetici_id=data.get("yoneticiId"), sil=sil,
+                                    tek_gun=data.get("tekGun", False),
                                     oturum_surumu=None if yonetici else surum)
     except kp.BildirimEngeli as engel:
         hata = {"error": str(engel)}
@@ -1697,12 +1716,13 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     if not _admin_mi(req):
         return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, 401)
     import kadro_portal as kp
-    from portal_defter import kapanis_raporu
+    from portal_defter import kapanis_raporu, manuel_satirlari_dogrula
     from portal_excel import defter_excel
     from http_helpers import CORS_HEADERS
 
     veri = req.get_json(silent=True)
-    if not isinstance(veri, dict) or set(veri) != {"yil", "ay"}:
+    if not isinstance(veri, dict) or not set(veri).issubset({"yil", "ay", "manuel"}) \
+            or not {"yil", "ay"}.issubset(veri):
         return _portal_yaniti({"error": "Defter yılını ve ayını seçin."}, 400)
     try:
         yil, ay = kp.yil_ay_dogrula(veri["yil"], veri["ay"])
@@ -1711,7 +1731,8 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     except (ValueError, OverflowError):
         return _portal_yaniti({"error": "Geçerli bir defter ayı seçin."}, 400)
     try:
-        satirlar, notlar = kapanis_raporu(yil, ay)
+        manuel = manuel_satirlari_dogrula(veri["manuel"], yil, ay) if "manuel" in veri else None
+        satirlar, notlar = kapanis_raporu(yil, ay, manuel)
         dosya = defter_excel(yil, ay, satirlar, notlar)
     except kp.BildirimEngeli as exc:
         return _portal_yaniti({"error": str(exc)}, exc.durum)

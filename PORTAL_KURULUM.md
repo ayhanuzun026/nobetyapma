@@ -20,9 +20,17 @@ Personel girişte veya ilk kurulumda **Bu cihazda beni 30 gün hatırla** seçen
 
 ## Mazeret ve izin günleri
 
-Personel takvimde günleri seçip **Mazeret**, **Yıllık izin** veya **Nöbet izni** bildirir. Aynı gün için yalnız bir tür seçilebilir. Açık defterde personel günleri ve notunu düzeltebilir. Yıllık izin ve nöbet iznini yalnız yönetici iptal edebilir.
+Takvimin üstünden **Mazeret**, **Yıllık izin** veya **Nöbet izni** türünü seçip günlere dokunun. Her gün için tek tür seçilebilir. Onaylı bir mazeretin yalnızca bir gününü değiştirmek için izin türünü seçin, kayıtlı güne dokunun ve değişikliği onaylayın. Diğer günler mazeret olarak kalır.
 
-Çizelgede ilgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
+Defter açıkken **Gönderdiğim bildirimler → Düzelt** ile günleri veya notu değiştirin. **Sil** kaydın tüm günlerini kaldırır. Personel kendi onaylı yıllık izin ve nöbet izni kayıtlarını da silebilir. Onaylı iznin türünü değiştirmek için yöneticiye başvurun.
+
+Yalnızca not iletmek için gün seçmeden **Yöneticiye not** alanını doldurup **Notu incele** ile devam edin. Önceden gönderilen günler değişmez. Personel kendi notlarını **Gönderdiğim bildirimler** bölümünde, yönetici seçilen ayın **Personel notları** bölümünde görebilir. Notlar Excel dosyasına da eklenir. Sağlık bilgisi paylaşmayın.
+
+Kişi başına günde 3 yeni gönderim, aynı IP adresinden saatte 10 yeni gönderim yapılabilir. Bir liste tek gönderim sayılır. Yalnızca aynı kayıtları tekrar göndermek yeni hak tüketmez. Düzeltme ve silme işlemleri için kişi başına dakikada 12 işlem sınırı vardır.
+
+İlgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici bir talebin günlerini çizelgeden değiştirir veya silerse onaydan sonra personelin portalı da güncellenir. Yalnızca çizelgeye eklenen yeni günler Excel’e girer ve personel adına talep açılmaz. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
+
+Personel son durumu **Bildirimlerimi yenile** ile görebilir. Takvim açıkken iki dakikada bir ve sekmeye dönüldüğünde kayıtlar yenilenir. Gönderilmemiş seçimler ve notlar korunur.
 
 ### Reddedilen mazereti silme
 
@@ -34,7 +42,7 @@ Defter kapalıyken de reddedilen mazeret kaldırılabilir. Bir düzeltme reddedi
 
 Personel mazeret girmeden de açık ay için **Nöbet izinlerimi kullanmak istiyorum** veya **Fazla mesai almak istiyorum** seçeneklerinden birini kaydedebilir. **Tercihim yok** ile kaydını kaldırabilir. Defter kapandıktan sonra seçim yalnız görüntülenir.
 
-Yönetici **4. Kısıtlar → Portal Bildirimleri** bölümünde defter ayını seçip **Nöbet izni ve fazla mesai tercihleri** listesini açabilir. Bu aylık tercih nöbet dağılımını, izin günlerini veya saat hesabını otomatik değiştirmez. Excel’e yalnız takvimden bildirilen nöbet izni günleri girer.
+Yönetici **4. Kısıtlar → Portal Bildirimleri** bölümünde defter ayını seçip **Nöbet izni ve fazla mesai tercihleri** listesini açabilir. Bu aylık tercih nöbet dağılımını, izin günlerini veya saat hesabını otomatik değiştirmez. Excel’e yalnızca tarihli nöbet izni günleri girer.
 
 ## E-posta gönderimi
 
@@ -72,8 +80,9 @@ firebase deploy --only functions:kadro_dogrula --project nobetyap-29acf
 
 ## Kapanış ve paylaşım
 
-**Portal Bildirimleri** içinde **Defter ayı** alanını kontrol edin. Bu ay açık çizelge ayından farklı olabilir. Kapanış saati geçince veya **Defteri kapat** işleminden sonra **Excel indir** ile dosyayı alın. Dosya o andaki geçerli portal bildirimlerinden üretilir. Yönetici bir kaydı değiştirirse güncel çıktı için tekrar indirin.
+**Portal Bildirimleri** içinde **Defter ayı** alanını kontrol edip **Yenile** düğmesine basın. Bu ay açık çizelge ayından farklıysa seçilen ayın buluta kaydedilmiş çizelgesi kullanılır. Kapanış saati geçince veya **Defteri kapat** işleminden sonra **Excel indir** ile dosyayı alın. Değişikliklerden sonra güncel çıktı için tekrar indirin.
 
-- Excel'de ad soyad, günler, mazeret (MZ), yıllık izin (Yİ), nöbet izni (Nİ) ve toplamlar bulunur. Notlar ve iletişim bilgileri eklenmez.
+- İlk sayfada geçerli portal bildirimleri ve çizelgeye elle girilen mazeret (MZ), yıllık izin (Yİ) ve nöbet izni (Nİ) günleri birlikte gösterilir. Aynı kişinin aynı türdeki günü bir kez sayılır.
+- İkinci sayfada **Personel notları** bulunur. Tarihsiz notlar **Gün seçilmedi** açıklamasıyla görünür. Telefon ve sicil eklenmez. Dosyayı yalnız yetkili kişilerle paylaşın.
 - Desteklenen cihazlarda **Dosyayı paylaş** ile WhatsApp seçilebilir. Diğer cihazlarda WhatsApp’tan **Belge** olarak ekleyin. Alıcıları kontrol edin.
 - **WhatsApp özeti hazırla** yalnız toplamları ve personel bağlantısını içeren ayrı bir metin hazırlar.
