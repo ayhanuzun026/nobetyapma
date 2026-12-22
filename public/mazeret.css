@@ -152,7 +152,12 @@ main[data-adim=gun] {display:block}
 #aralik label {font-size:.8rem; color:var(--soluk); flex:1; min-width:0}
 select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1rem; padding:0 5px}
 .ikincil {padding:0 16px; min-height:42px}
-#gun-izgara {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; text-align:center}
+#gun-izgara {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; text-align:center;
+  user-select:none; -webkit-user-select:none}
+.gun {cursor:pointer; touch-action:pan-y}
+#gun-izgara.is-surukleme,.is-surukleme .gun {cursor:crosshair}
+#gun-izgara .gun:disabled {cursor:not-allowed}
+.takvim-secim-ipucu {margin:8px 0 0}
 .gun-baslik {font-size:.78rem; font-weight:600; color:var(--soluk); padding-bottom:6px}
 .gun {position:relative; flex-direction:column; gap:3px; line-height:1.1; font-size:1rem; min-width:0; min-height:48px; border-radius:10px; color:var(--metin); background:var(--acik)}
 .gun small {color:inherit; font-size:.66rem; font-weight:700}
@@ -269,6 +274,8 @@ dd {text-align:right; font-weight:600; min-width:0}
   .ayrinti {padding-left:22px}
 }
 @media (max-width:720px) {
+  body {overflow-x:hidden; overflow-y:auto}
+  main {overflow:visible}
   body {padding:0 12px 25px}
   header {padding:13px 4px 16px; max-width:510px; gap:14px}
   .portal {display:none}

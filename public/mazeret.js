@@ -35,6 +35,21 @@ const turler = Array.from(document.querySelectorAll('input[name="tur"]'));
 let oturum = null;
 let aktif = null;
 let istek = null;
+const takvimSecim = {
+  anchor: null,
+  value: false,
+  pointerId: null,
+  moved: false,
+  suppressClickDay: null,
+  removePointerId: null,
+  removeDay: null,
+  removeMoved: false,
+  touchPointerId: null,
+  touchDay: null,
+  touchStartX: 0,
+  touchStartY: 0,
+  touchMoved: false
+};
 
 function telefonRakamlar(deger) {
   const sayilar = deger.replace(/\D/g, '');
@@ -688,6 +703,150 @@ function oturumuAc(veri) {
   if (veri.hatirlandi && !cihazHatirlandi()) uyari('Bu tarayıcı cihazı hatırlama ayarını kaydedemedi. Bir sonraki girişte şifrenizi kullanın.');
 }
 
+function gunDugmesi(gun) {
+  return el('gun-izgara').querySelector(`[data-gun="${gun}"]`);
+}
+
+function gunSecilebilir(gun) {
+  const b = gunDugmesi(gun);
+  return !!b && !b.disabled && !!aktif && acikMi(aktif);
+}
+
+function taslakKaydiBul(gun) {
+  return oturum?.liste.find(k => aktifAyda(k) && k !== oturum.duzenlenen && k.gunler.includes(gun));
+}
+
+function taslakGununuKaldir(gun) {
+  const kayit = taslakKaydiBul(gun);
+  if (!kayit || !aktif || !acikMi(aktif)) return false;
+  kayit.gunler = kayit.gunler.filter(g => g !== gun);
+  if (!kayit.gunler.length) oturum.liste = oturum.liste.filter(k => k !== kayit);
+  listeyiCiz();
+  secimiGuncelle();
+  const sonuc = el('liste-sonuc');
+  sonuc.textContent = `${gun} ${ayAdi(aktif)} listeden kaldırıldı.`;
+  sonuc.hidden = false;
+  return true;
+}
+
+function gunAraliginiUygula(hedef) {
+  if (!Number.isInteger(takvimSecim.anchor) || !Number.isInteger(hedef) || !aktif || !acikMi(aktif)) return;
+  const bas = Math.min(takvimSecim.anchor, hedef);
+  const bit = Math.max(takvimSecim.anchor, hedef);
+  let degisti = false;
+  for (let gun = bas; gun <= bit; gun++) {
+    const b = gunDugmesi(gun);
+    if (!b || b.disabled) continue;
+    const onceki = aktif.gunler.has(gun);
+    if (takvimSecim.value) aktif.gunler.add(gun);
+    else aktif.gunler.delete(gun);
+    degisti ||= onceki !== aktif.gunler.has(gun);
+  }
+  if (degisti) secimiGuncelle();
+}
+
+function gunuDegistir(gun) {
+  if (!gunSecilebilir(gun)) return donemleriYenile();
+  uyari();
+  if (aktif.gunler.has(gun)) aktif.gunler.delete(gun);
+  else aktif.gunler.add(gun);
+  takvimSecim.anchor = gun;
+  secimiGuncelle();
+}
+
+function takvimHedefiBul(x, y) {
+  const hedef = document.elementFromPoint(x, y)?.closest?.('#gun-izgara .gun');
+  return hedef && hedef.parentElement === el('gun-izgara') ? hedef : null;
+}
+
+function takvimPointerDown(e) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const b = e.target.closest?.('#gun-izgara .gun');
+  if (!b || b.parentElement !== e.currentTarget || !aktif || !acikMi(aktif)) return;
+  if (b.disabled) {
+    if (!taslakKaydiBul(Number(b.dataset.gun))) return;
+    takvimSecim.removePointerId = e.pointerId;
+    takvimSecim.removeDay = Number(b.dataset.gun);
+    takvimSecim.removeMoved = false;
+    return;
+  }
+  takvimSecim.suppressClickDay = null;
+  if (e.pointerType !== 'mouse') {
+    takvimSecim.touchPointerId = e.pointerId;
+    takvimSecim.touchDay = Number(b.dataset.gun);
+    takvimSecim.touchStartX = e.clientX;
+    takvimSecim.touchStartY = e.clientY;
+    takvimSecim.touchMoved = false;
+    return;
+  }
+  takvimSecim.anchor = Number(b.dataset.gun);
+  takvimSecim.value = !aktif.gunler.has(takvimSecim.anchor);
+  takvimSecim.pointerId = e.pointerId;
+  takvimSecim.moved = false;
+  e.currentTarget.classList.add('is-surukleme');
+}
+
+function takvimPointerMove(e) {
+  if (takvimSecim.removePointerId === e.pointerId) {
+    const b = takvimHedefiBul(e.clientX, e.clientY);
+    if (!b || Number(b.dataset.gun) !== takvimSecim.removeDay) takvimSecim.removeMoved = true;
+    return;
+  }
+  if (takvimSecim.touchPointerId === e.pointerId) {
+    if (Math.hypot(e.clientX - takvimSecim.touchStartX, e.clientY - takvimSecim.touchStartY) > 8) {
+      takvimSecim.touchMoved = true;
+    }
+    return;
+  }
+  if (takvimSecim.pointerId !== e.pointerId || e.pointerType !== 'mouse') return;
+  const b = takvimHedefiBul(e.clientX, e.clientY);
+  if (!b || b.disabled) return;
+  const gun = Number(b.dataset.gun);
+  if (gun === takvimSecim.anchor) return;
+  takvimSecim.moved = true;
+  gunAraliginiUygula(gun);
+  e.preventDefault();
+}
+
+function takvimPointerUp(e) {
+  const tamamlandi = e.type === 'pointerup';
+  if (takvimSecim.removePointerId === e.pointerId) {
+    const b = e.target.closest?.('#gun-izgara .gun');
+    const gun = b ? Number(b.dataset.gun) : null;
+    const kaldir = tamamlandi && !takvimSecim.removeMoved && gun === takvimSecim.removeDay;
+    takvimSecim.removePointerId = null;
+    takvimSecim.removeDay = null;
+    takvimSecim.removeMoved = false;
+    if (kaldir) taslakGununuKaldir(gun);
+    return;
+  }
+  if (takvimSecim.touchPointerId === e.pointerId) {
+    const b = e.target.closest?.('#gun-izgara .gun');
+    const gun = b ? Number(b.dataset.gun) : null;
+    const degistir = tamamlandi && !takvimSecim.touchMoved && gun === takvimSecim.touchDay;
+    takvimSecim.touchPointerId = null;
+    takvimSecim.touchDay = null;
+    takvimSecim.touchMoved = false;
+    if (degistir) {
+      takvimSecim.suppressClickDay = gun;
+      gunuDegistir(gun);
+    }
+    return;
+  }
+  if (takvimSecim.pointerId !== e.pointerId) return;
+  const kap = el('gun-izgara');
+  const b = e.target.closest?.('#gun-izgara .gun');
+  const gun = b ? Number(b.dataset.gun) : null;
+  if (takvimSecim.moved) takvimSecim.suppressClickDay = takvimSecim.anchor;
+  else if (tamamlandi && gun === takvimSecim.anchor) {
+    takvimSecim.suppressClickDay = gun;
+    gunuDegistir(gun);
+  }
+  takvimSecim.pointerId = null;
+  takvimSecim.moved = false;
+  kap.classList.remove('is-surukleme');
+}
+
 function aySec(a) {
   aktif = a;
   el('silme-sonucu').hidden = true;
@@ -705,6 +864,14 @@ function aySec(a) {
   });
   aralikGoster(false);
   const kap = el('gun-izgara');
+  takvimSecim.anchor = null;
+  takvimSecim.suppressClickDay = null;
+  takvimSecim.removePointerId = null;
+  takvimSecim.removeDay = null;
+  takvimSecim.removeMoved = false;
+  takvimSecim.touchPointerId = null;
+  takvimSecim.touchDay = null;
+  takvimSecim.touchMoved = false;
   kap.replaceChildren();
   el('inp-bas').replaceChildren();
   el('inp-bit').replaceChildren();
@@ -727,11 +894,11 @@ function aySec(a) {
     b.append(String(gun), document.createElement('small'));
     if (new Date(yil, ay - 1, gun).toLocaleDateString('tr-TR') === bugun) b.setAttribute('aria-current', 'date');
     b.onclick = () => {
-      if (!acikMi(a)) return donemleriYenile();
-      uyari();
-      if (a.gunler.has(gun)) a.gunler.delete(gun);
-      else a.gunler.add(gun);
-      secimiGuncelle();
+      if (takvimSecim.suppressClickDay === gun) {
+        takvimSecim.suppressClickDay = null;
+        return;
+      }
+      gunuDegistir(gun);
     };
     kap.append(b);
     el('inp-bas').add(new Option(gun, gun));
@@ -1303,6 +1470,13 @@ el('btn-cikis').onclick = () => cikis(true);
 el('btn-bitir').onclick = () => cikis(false);
 el('btn-hatirla').onclick = otomatikGiris;
 el('btn-yardim').onclick = () => el('yardim-penceresi').showModal();
+el('gun-izgara').addEventListener('pointerdown', takvimPointerDown);
+el('gun-izgara').addEventListener('pointermove', takvimPointerMove);
+el('gun-izgara').addEventListener('pointerup', takvimPointerUp);
+el('gun-izgara').addEventListener('pointercancel', takvimPointerUp);
+document.addEventListener('pointermove', takvimPointerMove);
+document.addEventListener('pointerup', takvimPointerUp);
+document.addEventListener('pointercancel', takvimPointerUp);
 window.addEventListener('pagehide', oturumuKapat);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !oturum) return;
