@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -491,6 +492,18 @@ def _takvim_kimligi(db, tx, oturum):
     return pid, kadro, sahip
 
 
+def cizelge_kisi_anahtari(pid) -> str | None:
+    """Eski çizelgelerdeki kesirli kişi kimliklerini yuvarlamadan karşılaştır."""
+    if isinstance(pid, str):
+        return pid if pid.strip() else None
+    if type(pid) is int:
+        return str(pid)
+    if type(pid) is float and math.isfinite(pid):
+        # Firestore'da 7.0 olan sayı tarayıcıdan JSON ile 7 olarak gelir.
+        return str(int(pid)) if pid.is_integer() else str(pid)
+    return None
+
+
 def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
     """Yalnız tekil kimlikli satırdaki manuel günleri çıkar, personel verisi döndürme."""
     ayarlar = veri.get("ayarlar")
@@ -505,9 +518,9 @@ def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
     if len(adaylar) != 1:
         return []
     kisi = adaylar[0]
-    pid = str(kisi.get("id", ""))
-    if (type(kisi.get("id")) not in (int, str) or not pid.strip()
-            or sum(isinstance(p, dict) and str(p.get("id")) == pid for p in satirlar) != 1
+    pid = cizelge_kisi_anahtari(kisi.get("id"))
+    if (pid is None
+            or sum(isinstance(p, dict) and cizelge_kisi_anahtari(p.get("id")) == pid for p in satirlar) != 1
             or not isinstance(kadro.get("ad"), str)
             or not isinstance(kisi.get("ad"), str) or not normal_ad(kisi["ad"])
             or normal_ad(kisi["ad"]) != normal_ad(kadro.get("ad"))):
@@ -523,7 +536,7 @@ def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
     # Düzeltme/silmeden sonra eski ay kopyasında kalan portal izleri de hariçtir.
     aktarilan = {tur: set() for tur in _GUN_ALANLARI}
     for iz in izler:
-        if not isinstance(iz, dict) or str(iz.get("pid")) != pid:
+        if not isinstance(iz, dict) or cizelge_kisi_anahtari(iz.get("pid")) != pid:
             continue
         tur = iz.get("tur") or "mazeret"
         if not isinstance(tur, str) or tur not in _GUN_ALANLARI or not isinstance(iz.get("gunler"), list):

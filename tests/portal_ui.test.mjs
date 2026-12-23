@@ -2157,6 +2157,49 @@ portalTest('Yönetici çizelgeden eski talebi değiştirirken onay bekler, hata 
   assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(localStorage)), /Gizli not/);
 });
 
+portalTest('Temizle eski çizelgede kesirli personel kimliğini koruyarak tek günü siler', async t => {
+  const p = await kisitEkrani(t);
+  const pid = 1700000000000.0002;
+  await p.evaluate(id => {
+    const yil = 2027, ay = 1, uid = 'admin';
+    aktifDonem = {yil, ay};
+    veriYuklendi = true;
+    auth = {currentUser:{uid, isAnonymous:false}};
+    db = {};
+    personelListesi = [
+      {id, ad:'Ada Örnek', nobetIzinleri:[14], mazeretler:[15], yillikIzinler:[18]},
+      {id:1700000000000.0005, ad:'Deniz Örnek', nobetIzinleri:[14]}
+    ];
+    const kayit = {yil, ay, ad:'Ada Örnek', id:'a'.repeat(32), gunler:[14], tur:'nobetizni',
+      referans:'ABC234', durum:'onaylandi', otomatik:true};
+    portalIzleri = [{pid:id, gunler:[14], ref:kayit.referans, tur:kayit.tur}];
+    portalIzleme = {yil, ay, uid, hareketler:[], kayitlar:[kayit], gecmis:[], kapandi:true};
+    _donemBulutRevizyonlari.set(getStorageKey(uid,yil,ay), 2);
+    kaydetDonem = async () => true;
+    _logFrontendEvent = () => {};
+    authFetch = async (url, opts) => {
+      window.silme = JSON.parse(opts.body);
+      return {ok:true, json:async () => ({ok:true, revizyon:3, adet:1, izler:[]})};
+    };
+    mazeretGridOlustur();
+  }, pid);
+  const gun = d => p.locator('#mazeret-grid [data-gun="' + d + '"]');
+  await gun(14).first().click();
+  const mesajlar = [];
+  p.on('dialog', d => { mesajlar.push(d.message()); return d.accept(); });
+  await p.locator('button[onclick="mazeretUygula(\'temizle\')"]').click();
+  await p.waitForFunction(() => window.silme && !donemOnayiSuruyor);
+  assert.equal(mesajlar.length, 1);
+  assert.match(mesajlar[0], /Ada Örnek · 14 Ocak · Nöbet İzni/);
+  const istek = await p.evaluate(() => window.silme);
+  assert.equal(istek.tur, 'temizle');
+  assert.deepEqual(istek.cizelge, [{pid, gunler:[14]}]);
+  assert.deepEqual(istek.kayitlar.map(k => [k.pid, k.referans]), [[pid, 'ABC234']]);
+  assert.deepEqual(await gun(14).allTextContents(), ['', 'Nİ']);
+  assert.equal(await gun(15).first().textContent(), 'MZ');
+  assert.equal(await gun(18).first().textContent(), 'Yİ');
+});
+
 portalTest('Yönetici açık defterde Yenile ile notları ve hareketleri alır, günsüz notu takvime eklemez', async t => {
   const {p} = await sayfa(t,'/index.html');
   await p.evaluate(async () => {

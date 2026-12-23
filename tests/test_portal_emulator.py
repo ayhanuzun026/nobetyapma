@@ -517,6 +517,44 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertEqual(len([h for h in hareketler if h["kaynak"] == "yonetici"]), 3)
         self.assertNotIn("not", str(hareketler))
 
+    def test_eski_cizelge_kesirli_kimlikle_yalniz_secilen_nobet_iznini_siler(self):
+        sahip, _, ip, simdi = self._paket()
+        gunler = {"nobetizni": [14], "mazeret": [15, 16, 17, 23, 24], "yillik": [18, 19, 20, 21, 22]}
+        paket = kp.bildirimleri_dogrula([
+            {"yil": 2027, "ay": 1, "tur": tur, "gunler": gun} for tur, gun in gunler.items()
+        ])
+        bildirimler = self._yaz(sahip, paket, ip, simdi)
+        self.db.collection("mazeret_donemleri").document("2027-01").delete()
+        pid, komsu = 1700000000000.0002, 1700000000000.0005
+        kisi = {"id": pid, "ad": "P1", "sicil": "",
+                **{pc.ALANLAR[t]: g for t, g in gunler.items()}}
+        diger = {"id": komsu, "ad": "P2", "nobetIzinleri": [14]}
+        izler = [{"pid": pid, "ref": b["referans"], "gunler": b["gunler"], "tur": b["tur"]}
+                 for b in bildirimler]
+        aylik = self.db.collection("users").document("admin").collection("months").document("2027_1")
+        self.addCleanup(aylik.delete)
+        aylik.set({"ayarlar": {"yil": "2027", "ay": "1"}, "_meta": {"revision": 2},
+                   "personelListesi": [kisi, diger], "portalIzleri": izler})
+        kayit = {"pid": pid, "id": kp.bildirim_imzasi(sahip, 2027, 1, [14], "nobetizni"),
+                 **kp.duzeltme_dogrula(bildirimler[0], 2027, 1)}
+        secim = {"yil": 2027, "ay": 1, "revizyon": 2, "tur": "temizle",
+                 "cizelge": [{"pid": pid, "gunler": [14]}], "kayitlar": [kayit]}
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            pc.uygula("admin", dict(secim, cizelge=[{"pid": komsu, "gunler": [14]}],
+                                     kayitlar=[dict(kayit, pid=komsu)]))
+        self.assertEqual(hata.exception.durum, 409)
+        self.assertEqual(aylik.get().get("personelListesi"), [kisi, diger])
+        once = kp.takvim_bildirimleri(sahip)
+        self.assertEqual(len(once), 3)
+        sonuc = pc.uygula("admin", secim)
+        self.assertEqual((sonuc["adet"], sonuc["revizyon"], sonuc["izler"]), (1, 3, izler[1:]))
+        self.assertEqual(kp.takvim_bildirimleri(sahip), [b for b in once if b["tur"] != "nobetizni"])
+        guncel, komsu_satir = aylik.get().get("personelListesi")
+        self.assertEqual(komsu_satir, diger)
+        self.assertEqual((guncel["id"], guncel["nobetIzinleri"]), (pid, []))
+        self.assertEqual(guncel["mazeretler"], gunler["mazeret"])
+        self.assertEqual(guncel["yillikIzinler"], gunler["yillik"])
+
     def test_cizelge_eski_revizyon_yanlis_kisi_ve_referansta_kismi_yazmaz(self):
         pid, secim, aylik = self._yonetici_secimi()
         eski = kp.takvim_bildirimleri(pid)

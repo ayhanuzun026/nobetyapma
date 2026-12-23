@@ -26,17 +26,18 @@ def _girdi(veri):
         raise ValueError("Çizelge günlerini ve kayıtları kontrol edin.")
     secili, beklenen = {}, {}
     for satir in veri["cizelge"]:
-        if (not isinstance(satir, dict) or set(satir) != {"pid", "gunler"}
-                or type(satir["pid"]) not in (str, int) or not str(satir["pid"]).strip()
-                or str(satir["pid"]) in secili):
+        if not isinstance(satir, dict) or set(satir) != {"pid", "gunler"}:
             raise ValueError("Geçersiz personel seçimi.")
-        secili[str(satir["pid"])] = set(kp.gunleri_dogrula(satir["gunler"], yil, ay))
+        pid = kp.cizelge_kisi_anahtari(satir["pid"])
+        if pid is None or pid in secili:
+            raise ValueError("Geçersiz personel seçimi.")
+        secili[pid] = set(kp.gunleri_dogrula(satir["gunler"], yil, ay))
     for b in veri["kayitlar"]:
         if not isinstance(b, dict) or set(b) != {"pid", "id", "tur", "referans", "gunler", "durum"}:
             raise ValueError("Geçersiz portal kaydı.")
         kp.yonetici_id_dogrula(b["id"])
         onceki = kp.duzeltme_dogrula(b, yil, ay)
-        pid = str(b["pid"])
+        pid = kp.cizelge_kisi_anahtari(b["pid"])
         if (b["id"] in beklenen or onceki["durum"] != "onaylandi" or onceki["tur"] == veri["tur"]
                 or pid not in secili or secili[pid].isdisjoint(onceki["gunler"])):
             raise ValueError("Yalnız seçilen günlerin onaylı kayıtları güncellenebilir.")
@@ -59,8 +60,8 @@ def _eslesme(b, siciller, adlar):
     return aday[0] if len(aday) == 1 else None
 
 
-def _iz_uyar(iz, p, eski):
-    return (str(iz.get("pid")) == str(p["id"]) and iz.get("ref") == eski["referans"]
+def _iz_uyar(iz, pid, eski):
+    return (kp.cizelge_kisi_anahtari(iz.get("pid")) == pid and iz.get("ref") == eski["referans"]
             and (iz.get("tur") or "mazeret") == eski["tur"])
 
 
@@ -93,8 +94,8 @@ def uygula(uid, veri):
                 or (str(ayarlar.get("yil")), str(ayarlar.get("ay"))) != (str(yil), str(ay))):
             raise kp.BildirimEngeli(409, "Çizelge değişti. Dönemi yenileyip tekrar deneyin.")
         personel = donem.get("personelListesi") or []
-        kisiler = {str(p["id"]): p for p in personel}
-        if len(kisiler) != len(personel) or not secili.keys() <= kisiler.keys():
+        kisiler = {kp.cizelge_kisi_anahtari(p.get("id")): p for p in personel}
+        if None in kisiler or len(kisiler) != len(personel) or not secili.keys() <= kisiler.keys():
             raise kp._cakisma()
         siciller, adlar = defaultdict(list), defaultdict(list)
         for p in personel:
@@ -111,7 +112,7 @@ def uygula(uid, veri):
             if not ozet or not ozet["gunler"]:
                 continue
             p = _eslesme(eski, siciller, adlar)
-            pid = str(p["id"]) if p else None
+            pid = kp.cizelge_kisi_anahtari(p["id"]) if p else None
             for _, _, gun in kp._aktif_tarihler(ozet):
                 dolu.setdefault((sahip, gun), set()).add(belge_id)
                 if pid not in secili or gun not in secili[pid]:
@@ -124,19 +125,20 @@ def uygula(uid, veri):
                         or any(ozet[k] != v for k, v in beklenen[belge_id][1].items())
                         or belge_id != kp.bildirim_imzasi(sahip, yil, ay, ozet["gunler"], ozet["tur"])):
                     raise kp._cakisma()
-                etkilenen[belge_id] = (p, eski, ozet)
+                etkilenen[belge_id] = (pid, eski, ozet)
         if etkilenen.keys() != beklenen.keys():
             raise kp._cakisma()
 
         zaman = kp._simdi()
         eklenecek, hareketler, yeni_izler = {}, [], []
-        for belge_id, (p, eski, ozet) in etkilenen.items():
+        for belge_id, (pid, eski, ozet) in etkilenen.items():
+            p = kisiler[pid]
             sahip = eski["kadroDocId"]
             gunler = set(ozet["gunler"])
-            secim = gunler & secili[str(p["id"])]
+            secim = gunler & secili[pid]
             if any(dolu[sahip, g] != {belge_id} for g in gunler):
                 raise kp._cakisma()
-            eslesen_izler = [i for i in izler if _iz_uyar(i, p, ozet)]
+            eslesen_izler = [i for i in izler if _iz_uyar(i, pid, ozet)]
             if len(eslesen_izler) > 1:
                 raise kp._cakisma()
             iz = eslesen_izler[0] if eslesen_izler else None

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "functions"))
 import firestore_logger
 import kadro_portal as kp
 import main
+import portal_cizelge as pc
 import portal_hesap as ph
 
 
@@ -141,6 +142,17 @@ class PortalTest(unittest.TestCase):
                         {"personelListesi": [dict(kisi, id=None)]},
                         {"portalIzleri": [{"pid": 7, "tur": "diger", "gunler": [4]}]}]:
             self.assertEqual(kp._yonetici_gunleri({**ay, **degisim}, kadro, 2028, 2, dolu), [])
+
+    def test_yonetici_gunleri_kesirli_kimlikte_izleri_ayirir_ve_cakismada_gostermez(self):
+        pid = 1700000000000.0002
+        kadro = {"sicil": "007", "ad": "Örnek"}
+        kisi = {**kadro, "id": pid, "mazeretler": [14, 15]}
+        ay = {"ayarlar": {"yil": "2027", "ay": "1"}, "personelListesi": [kisi],
+              "portalIzleri": [{"pid": pid, "gunler": [14]}]}
+        self.assertEqual(kp._yonetici_gunleri(ay, kadro, 2027, 1, set()), [
+            {"tur": "mazeret", "yil": 2027, "ay": 1, "gunler": [15]}])
+        ay["personelListesi"].append({"id": str(pid), "ad": "Başka Kişi", "sicil": "008"})
+        self.assertEqual(kp._yonetici_gunleri(ay, kadro, 2027, 1, set()), [])
 
     def test_yonetici_gunleri_giriste_ayri_doner_ve_kesintide_uyari_verilir(self):
         pid = "a" * 64
@@ -646,6 +658,32 @@ class PortalTest(unittest.TestCase):
             uygula.assert_called_once_with(uid, veri)
         with patch.object(main.fb_auth, "verify_id_token", return_value={"uid": uid}):
             self._gonder(veri, 400, bearer=uid)
+
+    def test_cizelge_kimlikleri_kesir_kaybetmez_ve_gecersiz_degerleri_reddeder(self):
+        def secim(pid, kayit_pid):
+            return {"yil": 2027, "ay": 1, "revizyon": 3, "tur": "temizle",
+                    "cizelge": [{"pid": pid, "gunler": [14]}],
+                    "kayitlar": [{"pid": kayit_pid, "id": "a" * 32, "tur": "nobetizni",
+                                  "referans": "ABC234", "gunler": [14], "durum": "onaylandi"}]}
+
+        for pid, kayit_pid in [(1700000000000.0002, 1700000000000.0002), (7, 7.0), ("007", "007")]:
+            with self.subTest(pid=pid):
+                *_, secili, kayitlar = pc._girdi(secim(pid, kayit_pid))
+                self.assertEqual(secili, {str(pid): {14}})
+                self.assertEqual(kayitlar["a" * 32][0], str(pid))
+        for pid in (True, False, None, "", " ", [], {}, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(pid=pid):
+                with self.assertRaises(ValueError):
+                    pc._girdi(secim(pid, pid))
+                with self.assertRaises(ValueError):
+                    pc._girdi(secim(str(pid), pid))
+        for degerler in [(1700000000000.0002, 1700000000000.0005), ("007", 7)]:
+            with self.assertRaises(ValueError):
+                pc._girdi(secim(*degerler))
+        cift = secim(7, 7)
+        cift["cizelge"].append({"pid": 7.0, "gunler": [15]})
+        with self.assertRaises(ValueError):
+            pc._girdi(cift)
 
     def test_takvim_yenilemesi_hesap_kimligi_veya_yeni_token_kabul_etmez(self):
         self._hesap("takvim", 401, token="gecersiz")
