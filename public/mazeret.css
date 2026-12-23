@@ -174,6 +174,7 @@ select {width:100%; color:var(--metin); height:42px; margin-top:4px; font-size:1
 [data-durum="onaylandi"] {--renk:var(--yesil); --fon:var(--nane)}
 [data-durum="reddedildi"] {--renk:var(--hata); --fon:var(--uyari)}
 [data-durum="kayitli"] {--renk:var(--soluk); --fon:var(--acik)}
+[data-durum="yonetici"] {--renk:#41308b; --fon:#ede9fe}
 span[data-durum] {background:var(--fon); color:var(--renk)}
 /* Renk bildirim türünü, çerçeve ve köşe işaretleri işlem durumunu gösterir. */
 [data-tur=mazeret] {--tur-fon:#ffefaf; --tur-yazi:#684900; --tur-cizgi:#b08900}
@@ -189,6 +190,12 @@ span[data-durum] {background:var(--fon); color:var(--renk)}
 .gun[data-durum=onaylandi]::before,#durum-anahtar [data-durum=onaylandi]::before {content:"✓"}
 .gun[data-durum=bekliyor]::before,#durum-anahtar [data-durum=bekliyor]::before {content:"…"}
 .gun[data-durum=reddedildi]::before,#durum-anahtar [data-durum=reddedildi]::before {content:"×"}
+.gun[data-durum=yonetici] {box-shadow:inset 0 0 0 2px var(--renk)}
+.gun[data-durum=yonetici]::before,#durum-anahtar [data-durum=yonetici]::before {content:"Y"; color:var(--renk); font-weight:800}
+#yonetici-gunleri {background:#f6f4ff; color:#41308b; border:1px solid #d6cefc; border-radius:12px;
+  margin-top:12px; padding:12px; font-size:.87rem; overflow-wrap:anywhere}
+#yonetici-satirlari>div {border-left:4px solid var(--tur-cizgi); padding-left:8px; margin-top:6px; color:var(--metin)}
+#yonetici-gunleri .ipucu {margin:8px 0 0}
 .gun[data-durum=reddedildi] {text-decoration:line-through}
 #durum-anahtar span::before {margin-right:4px}
 .takvim-anahtar {display:flex; flex-wrap:wrap; gap:5px 9px; font-size:.79rem; color:var(--soluk); margin-top:10px}

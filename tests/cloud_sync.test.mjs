@@ -336,6 +336,57 @@ test('period switch preserves the previous snapshot and advances the shared peri
   assert.deepEqual(server.docs.get(WORKSPACE).lastPeriod, { yil: 2026, ay: 10 });
 });
 
+test('kısıt görünüm sırası ve aylık nöbet sayısı ayla saklanır, başka cihaz ve önceki aydan kopyada korunur', async () => {
+  const data = monthData();
+  data.personelListesi = [1,2,3].map(id => ({id,ad:'Kişi ' + id}));
+  data.gorevler = [{ad:'KVC',ozel:true}, {ad:'Ameliyathane',ozel:true}, {ad:'Mavi Kod',ozel:true}];
+  data.gorevHavuzlari = {KVC:['2']};
+  data.gorevHavuzSinirlari = {KVC:{min:1,max:2}};
+  data.gorevKisitlamalari = ['KVC','Ameliyathane','KVC'].map((gorevAdi,i) =>
+    ({personelId:i+1,gorevAdi,exclusive:false,...(i === 0 ? {nobetSayisi:{min:4,max:5}} : {})}));
+  Object.assign(data.gorevKisitlamalari[0], {tasmaGorevi:'Mavi Kod',ikinciTasmaGorevi:'Ameliyathane'});
+  data.ekipDestekleri = {KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane',slotIdx:1}]};
+  const sonraki = `users/${UID}/months/2026_10`;
+  const server = cloud({
+    [MONTH]: data, [WORKSPACE]: {lastPeriod:{yil:2026,ay:9}},
+    [sonraki]: {...monthData(),ayarlar:{...data.ayarlar,ay:'10'}}
+  });
+  const pc = browser(server);
+  const sira = app => clone(app.run('siraliKisitlamalar().map(kart => kart.id)'));
+  await pc.run('yukle()');
+  assert.deepEqual(sira(pc),['1','2','3']);
+  pc.run('kisitlamalariGrupla()');
+  assert.deepEqual(sira(pc),['1','3','2']);
+  assert.equal(await pc.run('kaydetDonem(2026,9,true)'),true);
+  const ay = server.docs.get(MONTH);
+  assert.deepEqual(ay.kisitlamaSirasi,['1','3','2']);
+  assert.deepEqual(ay.gorevKisitlamalari.map(k=>k.personelId),[1,2,3]);
+  const yerel = JSON.parse(pc.local.get(`nobet_v2_${UID}_2026_9`));
+  assert.deepEqual(yerel.kisitlamaSirasi,ay.kisitlamaSirasi);
+  assert.deepEqual(yerel.gorevHavuzSinirlari,data.gorevHavuzSinirlari);
+  assert.deepEqual(yerel.ekipDestekleri,data.ekipDestekleri);
+  const diger = browser(server);
+  await diger.run('yukle({yil:2026,ay:9})');
+  assert.deepEqual(sira(diger),['1','3','2']);
+  assert.deepEqual(clone(diger.run('gorevHavuzSinirlari')),data.gorevHavuzSinirlari);
+  assert.deepEqual(clone(diger.run('ekipDestekleri')),data.ekipDestekleri);
+  await diger.run('yukle({yil:2026,ay:10})');
+  assert.deepEqual(sira(diger),[]);
+  assert.deepEqual(clone(diger.run('gorevHavuzSinirlari')),{});
+  assert.deepEqual(clone(diger.run('ekipDestekleri')),{});
+  await diger.run('oncekiAydanCek()');
+  assert.deepEqual(clone(diger.run('gorevHavuzSinirlari')),data.gorevHavuzSinirlari);
+  assert.deepEqual(clone(diger.run('ekipDestekleri')),data.ekipDestekleri);
+  assert.equal(diger.run('gorevKisitlamalari[0].ikinciTasmaGorevi'),'Ameliyathane');
+  assert.deepEqual(sira(diger),['1','3','2']);
+  assert.deepEqual(clone(diger.run('gorevKisitlamalari[0].nobetSayisi')),{min:4,max:5});
+  diger.run('kisitlamaIstisnalari = [{personelId:1}]; personelSil("1")');
+  assert.deepEqual(sira(diger),['3','2']);
+  assert.deepEqual(clone(diger.run('kisitlamaSirasi')),['3','2']);
+  assert.equal(diger.run('kisitlamaIstisnalari.length'),0);
+  assert.deepEqual(clone(diger.run('gecerliKisitlamaSirasi([4,2,"2","3",1])')),['2','3']);
+});
+
 test('previous-month copy prefers a newer cloud record over stale local data', async () => {
   const nextMonth = `users/${UID}/months/2026_10`;
   const stale = { ...monthData(1), personelListesi: [{ id: 'person-1', ad: 'Stale local previous month' }] };

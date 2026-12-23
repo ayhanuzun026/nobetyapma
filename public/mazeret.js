@@ -8,7 +8,7 @@ const TUR_ADLARI = { mazeret: 'Mazeret', yillik: 'Yıllık izin', nobetizni: 'N�
 const TUR_KODLARI = { mazeret: 'MZ', yillik: 'Yİ', nobetizni: 'Nİ' };
 const DURUMLAR = {
   secili: 'Seçili', listede: 'Listede', bekliyor: 'Onay bekliyor',
-  onaylandi: 'Kabul edildi', reddedildi: 'Reddedildi', kayitli: 'Kayıtlı'
+  onaylandi: 'Kabul edildi', reddedildi: 'Reddedildi', kayitli: 'Kayıtlı', yonetici: 'Yönetici tarafından eklendi'
 };
 const IZIN_BILGISI = 'Kurumunuzun resmî izin işlemlerini ayrıca tamamlayın.';
 const IZIN_IPTALI = 'İzin türünü değiştirmek için yöneticinize başvurun.';
@@ -80,12 +80,22 @@ function gecerliAy(a) {
     Number.isInteger(a.ay) && a.ay >= 1 && a.ay <= 12;
 }
 
+function gecerliGunler(gunler, ay) {
+  const son = new Date(ay.yil, ay.ay, 0).getDate();
+  return Array.isArray(gunler) && gunler.length > 0 &&
+    gunler.every((g, i) => Number.isInteger(g) && g >= 1 && g <= son && (!i || g > gunler[i - 1]));
+}
+
+function gecerliYoneticiEki(k) {
+  return gecerliAy(k) && typeof k.tur === 'string' && Object.hasOwn(TUR_ADLARI, k.tur)
+    && gecerliGunler(k.gunler, k);
+}
+
 function gecerliKayit(k, ay) {
   if (typeof k?.tur !== 'string' || !Object.hasOwn(TUR_ADLARI, k.tur) || typeof k.referans !== 'string' ||
       !/^[A-Z0-9]{6}$/.test(k.referans) || !Array.isArray(k.gunler)) return false;
   if (!k.gunler.length) return k.tur === 'mazeret' && typeof k.not === 'string' && !!k.not.trim();
-  const son = new Date(ay.yil, ay.ay, 0).getDate();
-  return k.gunler.every((g, i) => Number.isInteger(g) && g >= 1 && g <= son && (!i || g > k.gunler[i - 1]));
+  return gecerliGunler(k.gunler, ay);
 }
 
 function gecerliBildirim(k) {
@@ -237,7 +247,7 @@ function donemleriYenile() {
   aylar.replaceChildren();
   secici.replaceChildren();
   const adetler = new Map();
-  for (const k of oturum.gonderilen) {
+  for (const k of [...oturum.gonderilen, ...oturum.yoneticiEklemeleri]) {
     const a = donem(k);
     adetler.set(a, (adetler.get(a) || 0) + 1);
   }
@@ -253,7 +263,7 @@ function donemleriYenile() {
     aylar.append(b);
   }
   aylar.hidden = !aylar.childElementCount;
-  el('gecmis-alani').hidden = oturum.aylar.length === 1 && !oturum.gonderilen.length;
+  el('gecmis-alani').hidden = oturum.aylar.length === 1 && !adetler.size;
   if (aktif) {
     listeyiCiz();
     tarihiGoster();
@@ -381,10 +391,11 @@ function oturumuKapat() {
     'ozet-not', 'basari-metni', 'referans-kod', 'kopya-durum', 'secim-gunler', 'secim-sayisi',
     'ay-secici', 'gun-izgara', 'diger-taslaklar', 'kontrol-aciklama', 'bildirim-listesi',
     'toplu-ozet', 'toplu-referans', 'duzenleme', 'liste-sayisi', 'takvim-satirlari',
-    'takvim-cakisma', 'durum-anahtar', 'liste-sonuc', 'gecmis-ay', 'ay-adi',
+    'takvim-cakisma', 'durum-anahtar', 'yonetici-satirlari', 'liste-sonuc', 'gecmis-ay', 'ay-adi',
     'kontrol-sure', 'defter-durum', 'defter-tarihler', 'btn-yeni', 'silme-sonucu',
     'tur-bilgisi', 'onay-bilgisi', 'basari-baslik', 'takvim-sonuc']) el(id).textContent = '';
   el('takvim-kayitlar').querySelector('summary').textContent = '';
+  el('yonetici-gunleri').hidden = true;
   hesapAdimi('giris', '', false);
 }
 
@@ -483,6 +494,13 @@ async function gonder(hedef, veri, buton, bekleme, basarili) {
     if (a) Object.assign(a, {baslangic: null, bitis: null, degisti: true});
     donemleriYenile();
     return uyari('Bu ayın mazeret defteri kapalı. ' + YONLENDIRME);
+  }
+  if (oturum && yanit.status === 409 && sonuc?.kod === 'YONETICI_GUNU') {
+    // Yönetici, son kontrolden sonra bu günlerden birini eklemiş olabilir.
+    oturum.onizleme = [];
+    kartGoster('gun');
+    uyari('Bir gün yönetici tarafından eklendi. Gönderim yapılmadı. Günleri kontrol edin.');
+    return takvimiYenile(true);
   }
   if (oturum && (yanit.status === 401 || (hedef !== 'kadro_dogrula' && yanit.status === 403))) {
     oturumuKapat();
@@ -669,21 +687,25 @@ async function takvimiYenile(otomatik = false) {
     const veri = await yanit.json();
     if (!uygun() || denetleyici.signal.aborted) return;
     if (yanit.status === 401) return oturumSuresiDoldu();
+    const ekler = veri?.yoneticiEklemeleri ?? [];
     if (!yanit.ok || veri?.ok !== true || !Number.isSafeInteger(veri.sunucuZamani) ||
         !Array.isArray(veri.aylar) || !veri.aylar.every(donemGecerli) ||
+        !Array.isArray(ekler) || !ekler.every(gecerliYoneticiEki) ||
         !Array.isArray(veri.bildirimler) || !veri.bildirimler.every(gecerliBildirim)) {
       throw new Error('Eksik takvim');
     }
     // Ay nesnelerindeki taslak, seçili tür ve mesai tercihi korunur.
-    const degisti = JSON.stringify(hesap.gonderilen) !== JSON.stringify(veri.bildirimler);
+    const degisti = JSON.stringify(hesap.gonderilen) !== JSON.stringify(veri.bildirimler)
+      || JSON.stringify(hesap.yoneticiEklemeleri) !== JSON.stringify(ekler);
     hesap.sunucuZamani = veri.sunucuZamani;
     hesap.baslamaAni = performance.now();
     for (const a of hesap.aylar) Object.assign(a, {baslangic:null, bitis:null, degisti:false});
     for (const a of veri.aylar) {
       Object.assign(donem(a) || ayEkle(a), {baslangic:a.baslangic, bitis:a.bitis});
     }
-    for (const k of veri.bildirimler) if (!donem(k)) ayEkle(k);
+    for (const k of [...veri.bildirimler, ...ekler]) if (!donem(k)) ayEkle(k);
     hesap.gonderilen = veri.bildirimler;
+    hesap.yoneticiEklemeleri = ekler;
     hesap.aylar = [...hesap.donemler.values()].sort((a,b) => a.yil - b.yil || a.ay - b.ay);
     el('takvim-uyari').hidden = true;
     if (!otomatik) uyari();
@@ -712,7 +734,7 @@ function oturumuAc(veri) {
   turler.forEach(r => { r.parentElement.hidden = !izinli.includes(r.value); });
   oturum = {
     token: veri.token, ad: veri.ad || 'Personel', izinli, varsayilan: izinli[0], postaHazir:veri.postaHazir !== false,
-    liste: [], duzenlenen: null, duzeltme: null, onizleme: [], gonderilen: [], donemler: new Map(),
+    liste: [], duzenlenen: null, duzeltme: null, onizleme: [], gonderilen: [], yoneticiEklemeleri: [], donemler: new Map(),
     sunucuZamani: Number.isSafeInteger(veri.sunucuZamani) ? veri.sunucuZamani : null,
     baslamaAni: performance.now()
   };
@@ -739,6 +761,11 @@ function oturumuAc(veri) {
       if (!donem(k)) ayEkle(k);
     } else el('takvim-uyari').hidden = false;
   }
+  const ekler = veri.yoneticiEklemeleri ?? [];
+  if (Array.isArray(ekler) && ekler.every(gecerliYoneticiEki)) {
+    oturum.yoneticiEklemeleri = ekler;
+    for (const k of ekler) if (!donem(k)) ayEkle(k);
+  } else el('takvim-uyari').hidden = false;
   oturum.tercihlerEksik = !!veri.tercihlerEksik || !Array.isArray(veri.tercihler);
   if (!oturum.tercihlerEksik) {
     for (const t of veri.tercihler) {
@@ -803,7 +830,7 @@ function gunAraliginiUygula(hedef) {
   let degisti = false;
   for (let gun = bas; gun <= bit; gun++) {
     const b = gunDugmesi(gun);
-    if (!b || b.disabled) continue;
+    if (!b || b.disabled || b.dataset.durum === 'yonetici') continue;
     const onceki = aktif.gunler.has(gun);
     if (takvimSecim.value) aktif.gunler.add(gun);
     else aktif.gunler.delete(gun);
@@ -1091,13 +1118,22 @@ async function mazeretSil(k, buton) {
 }
 
 function gonderilenleriCiz(acikligiKoru = false) {
+  const yonetici = oturum.yoneticiEklemeleri.filter(aktifAyda);
+  el('yonetici-gunleri').hidden = !yonetici.length;
+  el('yonetici-satirlari').replaceChildren();
+  for (const k of yonetici) {
+    const satir = document.createElement('div');
+    satir.dataset.tur = k.tur;
+    satir.textContent = bildirimMetni(k);
+    el('yonetici-satirlari').append(satir);
+  }
   const detay = el('takvim-kayitlar');
   const kapali = acikligiKoru && !oturum.duzenlenen && !detay.hidden && !detay.open;
   const kayitlar = oturum.gonderilen.filter(aktifAyda).sort((a,b) =>
     (a.gunler[0] || 0) - (b.gunler[0] || 0));
   detay.hidden = kayitlar.length === 0;
   detay.open = !kapali && (!oturum.duzenlenen || !acikMi(aktif));
-  el('gecmis-bos').hidden = !!kayitlar.length || acikMi(aktif);
+  el('gecmis-bos').hidden = !!kayitlar.length || !!yonetici.length || acikMi(aktif);
   detay.querySelector('summary').textContent = `Gönderdiğim bildirimler (${kayitlar.length})`;
   el('takvim-satirlari').replaceChildren();
   for (const k of kayitlar) {
@@ -1149,8 +1185,16 @@ function gonderilenleriCiz(acikligiKoru = false) {
   }
 }
 
+function yoneticiCakismasi(kayit) {
+  const gunler = oturum.yoneticiEklemeleri.filter(k => k.yil === kayit.yil && k.ay === kayit.ay)
+    .flatMap(k => k.gunler).filter(g => kayit.gunler.includes(g)).sort((a, b) => a - b);
+  if (!gunler.length) return '';
+  return `${gunOzeti(gunler)} ${ayAdi(kayit)} yönetici tarafından eklendi. Bu günleri seçiminizden veya listenizden çıkarın.`;
+}
+
 function takvimIsaretleriniGuncelle() {
   const acik = acikMi(aktif);
+  const yonetici = oturum.yoneticiEklemeleri.filter(aktifAyda);
   const kayitlar = oturum.gonderilen.filter(k => aktifAyda(k) && (!acik || k !== oturum.duzeltme))
     .flatMap(k => k.oncekiOnay ? [k, {...k.oncekiOnay, durum: 'onaylandi'}] : [k]);
   const liste = oturum.liste.filter(k => aktifAyda(k) && k !== oturum.duzenlenen);
@@ -1160,17 +1204,20 @@ function takvimIsaretleriniGuncelle() {
     const gun = Number(b.dataset.gun);
     const secili = acik && aktif.gunler.has(gun);
     const ekli = liste.find(k => k.gunler.includes(gun));
+    const sabit = yonetici.find(k => k.gunler.includes(gun));
     const gecmis = kayitlar.filter(k => k.gunler.includes(gun));
     const onceki = gecmis.find(k => k.durum === 'onaylandi') ||
       gecmis.find(k => k.durum !== 'reddedildi') || gecmis[0];
-    const durum = secili ? 'secili' : ekli ? 'listede' : onceki?.durum;
-    const tur = secili ? aktif.tur : (ekli || onceki)?.tur;
+    const durum = sabit ? 'yonetici' : secili ? 'secili' : ekli ? 'listede' : onceki?.durum;
+    const tur = sabit?.tur || (secili ? aktif.tur : (ekli || onceki)?.tur);
     const aciklama = [b.dataset.tarih];
-    if (secili || ekli) aciklama.push(TUR_ADLARI[tur] + ', ' + DURUMLAR[durum]);
+    if (sabit) aciklama.push(TUR_ADLARI[tur] + ', ' + DURUMLAR.yonetici);
+    if (secili || ekli) aciklama.push(TUR_ADLARI[secili ? aktif.tur : ekli.tur] + ', ' + (secili ? DURUMLAR.secili : DURUMLAR.listede));
     if (secili && onceki && onceki.durum !== 'reddedildi') cakisan.push(gun);
     for (const k of gecmis) aciklama.push(TUR_ADLARI[k.tur] + ', ' + DURUMLAR[k.durum]);
     if (durum) durumlar.add(durum);
-    b.disabled = !acik || oturum.duzeltme?.gunler.length === 0 || !!ekli && !secili;
+    // Yenileme esnasında çakışan eski bir seçimi kaldırmak mümkün kalsın.
+    b.disabled = !acik || oturum.duzeltme?.gunler.length === 0 || (!!ekli || !!sabit) && !secili;
     b.dataset.durum = durum || '';
     if (tur) b.dataset.tur = tur;
     else delete b.dataset.tur;
@@ -1181,7 +1228,7 @@ function takvimIsaretleriniGuncelle() {
       (!secili && !ekli && gecmis.length > 1 ? '+' : '') : '';
   }
   for (const e of el('takvim-anahtar').children) {
-    e.hidden = !oturum.izinli.includes(e.dataset.tur) && !kayitlar.some(k => k.tur === e.dataset.tur);
+    e.hidden = !oturum.izinli.includes(e.dataset.tur) && ![...kayitlar, ...yonetici].some(k => k.tur === e.dataset.tur);
   }
   el('listede-ipucu').hidden = !liste.length;
   el('durum-anahtar').replaceChildren();
@@ -1189,12 +1236,14 @@ function takvimIsaretleriniGuncelle() {
     if (!durumlar.has(durum)) continue;
     const etiket = document.createElement('span');
     etiket.dataset.durum = durum;
-    etiket.textContent = durum === 'listede' ? 'Listede, henüz gönderilmedi' : DURUMLAR[durum];
+    etiket.textContent = durum === 'listede' ? 'Listede, henüz gönderilmedi'
+      : durum === 'yonetici' ? 'Yönetici kaydı' : DURUMLAR[durum];
     el('durum-anahtar').append(etiket);
   }
-  el('takvim-cakisma').hidden = !cakisan.length;
-  el('takvim-cakisma').textContent = cakisan.length
-    ? `${gunOzeti(cakisan)} ${ayAdi(aktif)} için zaten bildiriminiz var. Değişiklik için “Gönderdiğim bildirimler” bölümündeki “Düzelt”i kullanın.` : '';
+  const yoneticiUyarisi = yoneticiCakismasi({...aktif, gunler:[...aktif.gunler, ...liste.flatMap(k => k.gunler)]});
+  el('takvim-cakisma').hidden = !cakisan.length && !yoneticiUyarisi;
+  el('takvim-cakisma').textContent = yoneticiUyarisi || (cakisan.length
+    ? `${gunOzeti(cakisan)} ${ayAdi(aktif)} için zaten bildiriminiz var. Değişiklik için “Gönderdiğim bildirimler” bölümündeki “Düzelt”i kullanın.` : '');
 }
 
 function secimiGuncelle() {
@@ -1256,6 +1305,8 @@ function aralikSec() {
   const bit = Number(el('inp-bit').value);
   const gunler = [];
   for (let g = Math.min(bas, bit); g <= Math.max(bas, bit); g++) gunler.push(g);
+  const engel = yoneticiCakismasi({...aktif, gunler});
+  if (engel) return uyari(engel);
   const cakisan = gunler.filter(g => el('gun-izgara').querySelector(`[data-gun="${g}"]`).disabled);
   if (cakisan.length) return uyari(`${gunOzeti(cakisan)} ${ayAdi(aktif)} zaten listede. Aralığı değiştirin.`);
   uyari();
@@ -1361,6 +1412,8 @@ function listeyeEkle() {
   if (!taslakVar(aktif)) return;
   if (oturum.duzeltme) return incele();
   const kayit = taslagiOku();
+  const engel = yoneticiCakismasi(kayit);
+  if (engel) return uyari(engel);
   if (!kayit.gunler.length && oturum.liste.some(k => k !== oturum.duzenlenen && ayniBildirim(k, kayit))) {
     return uyari('Bu not zaten listede.');
   }
@@ -1396,6 +1449,8 @@ function incele() {
   }
   if (kayitlar.some(k => !acikMi(k))) return donemleriYenile();
   for (const k of kayitlar) {
+    const engel = yoneticiCakismasi(k);
+    if (engel) return uyari(engel);
     const izin = gecerliIzinTuru(eski || oturum.gonderilen.find(g => g.durum === 'reddedildi' && ayniBildirim(g, k)));
     if (izin && k.tur !== izin) return uyari(IZIN_IPTALI);
   }

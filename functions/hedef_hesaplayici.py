@@ -15,9 +15,10 @@ from utils import (
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
     kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
-    HedefSonuc, WEIGHT_MESAI_MIN,
+    HedefSonuc, WEIGHT_MESAI_MIN, kisit_nobet_araligi,
 )
 from hedef_teshis import build_hedef_infeasible_debug, hedef_infeasible_insan_dili
+from ekip_destegi import ekip_destek_puani, ekip_gruplari
 
 # Lazy import for ortools (Firebase deploy timeout fix) — thread-safe
 import threading
@@ -80,10 +81,19 @@ class HedefHesaplayici:
         self.gun_tipleri = gun_tipleri
         self.personeller = {p.id: p for p in personeller}
         self.personel_listesi = personeller
+        self.ekipler = ekip_gruplari(personeller)
         self.gorevler = gorevler
         self.birlikte_kurallar = birlikte_kurallar or []
         self.kurallar = list(kurallar or self.birlikte_kurallar)
         self.gorev_kisitlamalari = gorev_kisitlamalari or {}
+        self.nobet_sayilari = {
+            p.id: p.kisit_nobet_sayisi for p in personeller if p.kisit_nobet_sayisi
+        }
+        for ham_id, kisit in self.gorev_kisitlamalari.items():
+            if aralik := kisit_nobet_araligi(kisit):
+                pid = find_matching_id(ham_id, self.personeller.keys())
+                if pid is not None:
+                    self.nobet_sayilari[pid] = aralik
         self.manuel_atamalar = manuel_atamalar or []
         self.ara_gun = ara_gun
         self.saat = normalize_saat_degerleri(saat_degerleri)
@@ -320,6 +330,8 @@ class HedefHesaplayici:
             kisitli_map[pid] = {
                 'main': _normalize_role(main_role),
                 'overflow': _normalize_role(overflow_role),
+                'ikinci': _normalize_role(self.personeller[pid].ikinci_tasma_gorevi
+                                           or (raw_kisit.get('ikinciTasmaGorevi') if isinstance(raw_kisit, dict) else None)),
                 'gun_tipleri': distribution,
             }
 
@@ -363,18 +375,22 @@ class HedefHesaplayici:
             main_role = _normalize_role(getattr(p, 'kisitli_gorev', '') or restriction.get('main'))
             overflow_role = _normalize_role(getattr(p, 'tasma_gorevi', '') or restriction.get('overflow'))
             exceptions = exception_roles.get((pid, gun), set())
-            if not kisitli_goreve_uygun(role, main_role, overflow_role, exceptions):
+            ikinci = restriction.get('ikinci') or p.ikinci_tasma_gorevi
+            if not kisitli_goreve_uygun(role, main_role, overflow_role, exceptions, ikinci):
                 return False
             return exclusive_goreve_uygun(
                 role, main_role, overflow_role, self.kapali_roller, self.exclusive_roller,
-                yetkili, pid in havuz.get(role, ()),
+                yetkili, pid in havuz.get(role, ()), ikinci,
             )
 
         # Aynı rol farklı binalarda veya ailelerde bulunabilir.
         bolmeler = {}
         slot_bolme = {}
+        # Yalnız açıkça tercih edilen sütunu eş görevlerden ayrı izle.
+        tercih_slotlari = {s for _, tercihler in self.ekipler.values() for _, s in tercihler if s is not None}
         for g in self.gorevler:
-            key = (self._rol_adi(g), gorev_aile_anahtari(g), str(g.bina_id or 'ANA_BINA'))
+            key = (self._rol_adi(g), gorev_aile_anahtari(g), str(g.bina_id or 'ANA_BINA'),
+                   g.slot_idx if g.slot_idx in tercih_slotlari else None)
             bolmeler[key] = bolmeler.get(key, 0) + 1
             slot_bolme[g.slot_idx] = key
         self.rol_tip_tavanlari = {
@@ -384,6 +400,8 @@ class HedefHesaplayici:
         }
         self.gun_rolleri = {}
         self.gun_aileleri = {}
+        self.destek_puani = None
+        ekip_atamalari = {}
         if not bolmeler:
             return {}
         manuel = {}
@@ -394,7 +412,8 @@ class HedefHesaplayici:
 
         tasan_roller = {k['main'] for k in kisitli_map.values() if k['main'] and k['overflow']}
         kota_gruplari = {
-            pid: k['main'] for pid, k in kisitli_map.items() if k['main'] in tasan_roller
+            pid: k['main'] for pid, k in kisitli_map.items()
+            if k['main'] in tasan_roller or pid in self.nobet_sayilari
         }
         kota_degiskenleri = {pid: {} for pid in pids}
         ayri_gruplar = []
@@ -414,7 +433,7 @@ class HedefHesaplayici:
                 sabit = manuel.get((pid, gun))
                 if gun in self.personeller[pid].musait_gunler:
                     for key in bolmeler:
-                        rol, aile, bina = key
+                        rol, aile, bina, _ = key
                         if sabit and key != sabit:
                             continue
                         if not _role_allowed(pid, rol, gun):
@@ -422,10 +441,12 @@ class HedefHesaplayici:
                         secenekler.append(key)
                 roller = []
                 for key in secenekler:
-                    rol, aile, bina = key
+                    rol, aile, bina, sutun = key
                     x = (kisi_gun[pid, gun] if len(secenekler) == 1
                          else model.NewBoolVar(f'rol_{pid}_{gun}_{rol}_{bina}'))
                     roller.append((rol, x))
+                    if self.personeller[pid].ekip_destegi is not None:
+                        ekip_atamalari.setdefault((pid, gun), []).append((rol, sutun, x))
                     self.gun_aileleri.setdefault((pid, gun, aile), []).append(x)
                     bina_atamalari.setdefault((pid, bina), []).append(x)
                     kapasite[key].append(x)
@@ -440,6 +461,10 @@ class HedefHesaplayici:
                 for bina in binalar:
                     model.Add(sum(x for pid in grup for x in bina_atamalari.get((pid, bina), ())) <= 1)
 
+        self.destek_puani = ekip_destek_puani(
+            model, self.ekipler, self.gun_tipleri, kisi_gun,
+            lambda pid, gun: ekip_atamalari.get((pid, gun), ()),
+        )
         for pid, kisit in kisitli_map.items():
             if kisit['gun_tipleri'] is not None:
                 for tip, adet in kisit['gun_tipleri'].items():
@@ -453,14 +478,89 @@ class HedefHesaplayici:
         for pid, ana in kota_gruplari.items():
             # Aynı hedefleri karşılayan seçeneklerde taşmayı birkaç kişide
             # toplamak yerine her ek taşmanın maliyetini artır.
-            tasma = kisitli_map[pid]['overflow']
-            if tasma and tasma != ana and tasma in kota_degiskenleri[pid]:
+            tasma_rolleri = {kisitli_map[pid]['overflow'], kisitli_map[pid]['ikinci']} - {ana, ''}
+            tasma_atamalari = [x for rol in tasma_rolleri for x in kota_degiskenleri[pid].get(rol, ())]
+            if tasma_atamalari:
                 adet = model.NewIntVar(0, self.gun_sayisi, f'tasma_adet_{pid}')
-                model.Add(adet == sum(kota_degiskenleri[pid][tasma]))
+                model.Add(adet == sum(tasma_atamalari))
                 kare = model.NewIntVar(0, self.gun_sayisi ** 2, f'tasma_kare_{pid}')
                 model.AddMultiplicationEquality(kare, [adet, adet])
                 penalties.append(kare)
+        # Kişinin toplamı serbest kalır. Birden çok yedek havuzunun her biri
+        # kendi rol değişkenlerini sayar, manuel günler de bu toplamın içindedir.
+        for p in self.personel_listesi:
+            if p.yedek_sinirlari or p.ekip_destegi is not None or p.ikinci_tasma_gorevi:
+                kota_gruplari.setdefault(p.id, p.kisitli_gorev)
+            for rol, (alt, ust) in p.yedek_sinirlari.items():
+                model.AddLinearConstraint(sum(kota_degiskenleri[p.id].get(rol, ())), alt, ust)
         return {pid: (ana, kota_degiskenleri[pid]) for pid, ana in kota_gruplari.items()}
+
+    def _nobet_sayisi_kapasite_hatasi(self, sinirlar, kilitli_ids):
+        """Olası rollerden güvenli alt/üst sınırlar çıkar. Taşma ve istisnaları da say."""
+        if not self.nobet_sayilari and not any(p.yedek_sinirlari for p in self.personel_listesi):
+            return None
+        slot_rol = {g.slot_idx: self._rol_adi(g) for g in self.gorevler}
+        sabitler = {}
+        for a in self.manuel_atamalar:
+            sabitler.setdefault(a.personel_id, {})[a.gun] = slot_rol.get(a.slot_idx)
+        adetler = {rol: [0, 0] for rol in self.rol_slot_sayilari}
+        adaylar = {}
+        for p in self.personel_listesi:
+            alt = sinirlar[p.id]['uygulanan_alt_sinir']
+            ust = sinirlar[p.id]['uygulanan_ust_sinir']
+            if p.id in kilitli_ids:
+                alt = ust = sum(p.hedef_tipler.values())
+            rol_gunleri = {}
+            for gun in self.gun_tipleri:
+                for rol, _ in self.gun_rolleri.get((p.id, gun), ()):
+                    rol_gunleri.setdefault(rol, set()).add(gun)
+                    adaylar.setdefault((rol, gun), set()).add(p.id)
+            sabit = sabitler.get(p.id, {})
+            gerekli = len(sabit)
+            for rol, (en_az, en_fazla) in p.yedek_sinirlari.items():
+                sabit_adet = sum(r == rol for r in sabit.values())
+                if sabit_adet > en_fazla:
+                    return (f"{p.ad} için {rol} görevinde {sabit_adet} sabit nöbet var. "
+                            f"Yedek üst sınırı {en_fazla}. Sabit nöbetleri veya sınırı kontrol edin.")
+                gerekli += max(0, en_az - sabit_adet)
+                if en_az and rol not in rol_gunleri:
+                    return (f"{p.ad} için {rol} görevinde en az {en_az} yedek nöbet istendi. "
+                            "Uygun gün yok. Görev yetkisini, izinleri ve “Sadece kendi aralarında dönsün” seçimini kontrol edin.")
+                for ad, kota in self.gorev_kota_overrides.get(p.id, {}).items():
+                    if ad in self.rol_slot_adlari[rol] | {rol} and not en_az <= kota <= en_fazla:
+                        return (f"{p.ad} için {rol} görevinde elle girilen {kota} nöbet, "
+                                f"yedek sınırının ({en_az}–{en_fazla}) dışında.")
+            if p.yedek_sinirlari and gerekli > ust:
+                return (f"{p.ad} için yedek alt sınırları ve sabit görevler en az {gerekli} nöbet gerektiriyor. "
+                        f"Bu ay en fazla {ust} nöbet mümkün. Yedek sınırlarını, izinleri ve toplam hedefi kontrol edin.")
+            for rol, gunler in rol_gunleri.items():
+                en_az, en_fazla = p.yedek_sinirlari.get(rol, (0, ust))
+                kapasite = min(ust, len(gunler), en_fazla)
+                if rol in p.yedek_sinirlari:
+                    # Diğer görevlerde sabitlenmiş tarihleri dinlenme hesabında
+                    # tut, fakat bu görevin kullanılabilir günlerinden düş.
+                    diger = sum(r != rol for r in sabit.values())
+                    kapasite = min(kapasite, self._max_assignable_with_ara_gun(
+                        gunler | set(sabit), sabit, p.id) - diger)
+                    if en_az > kapasite or (len(rol_gunleri) == 1 and alt > kapasite):
+                        return (f"{p.ad} için {rol} görevinde en az {max(en_az, alt if len(rol_gunleri) == 1 else 0)} "
+                                f"nöbet gerekli. Yedek sınırı ve uygun günlerle en fazla {kapasite} nöbet mümkün.")
+                adetler[rol][1] += kapasite
+                adetler[rol][0] += max(en_az, alt if len(rol_gunleri) == 1 else 0)
+        for rol, slot in self.rol_slot_sayilari.items():
+            gereken = slot * self.gun_sayisi
+            alt, ust = adetler[rol]
+            if gereken < alt:
+                return (f"{rol} için {gereken} nöbet var. Bu göreve en az {alt} nöbet girilmiş. "
+                        f"Alt sınırları toplam {alt - gereken} nöbet azaltın veya taşma görevi seçin.")
+            if gereken > ust:
+                return (f"{rol} için {gereken} nöbet gerekiyor. Mevcut sınırlarla en fazla {ust} nöbet "
+                        f"karşılanabilir. En az {gereken - ust} nöbet için üst sınırı artırın veya gruba kişi ekleyin.")
+            eksik = [g for g in self.gun_tipleri if len(adaylar.get((rol, g), ())) < slot]
+            if eksik:
+                return (f"{rol} için şu günlerde yeterli uygun personel yok: {', '.join(map(str, eksik))}. "
+                        "İzinleri, mazeretleri ve görev grubunu kontrol edin.")
+        return None
 
     # Detay adalet geçişi taban/tavan süre bütçesi (saniye).
     DETAY_SURE_TABAN = 7
@@ -582,11 +682,11 @@ class HedefHesaplayici:
             ana, tasma = kisitli_map.get(pid, ('', ''))
             ana = normalize_role(getattr(p, 'kisitli_gorev', '') or ana)
             tasma = normalize_role(getattr(p, 'tasma_gorevi', '') or tasma)
-            if not kisitli_goreve_uygun(role, ana, tasma, exception_roles.get((pid, gun), ())):
+            if not kisitli_goreve_uygun(role, ana, tasma, exception_roles.get((pid, gun), ()), p.ikinci_tasma_gorevi):
                 return False
             return exclusive_goreve_uygun(
                 role, ana, tasma, self.kapali_roller, exclusive_roller,
-                yetkili, pid in havuz.get(role, ()),
+                yetkili, pid in havuz.get(role, ()), p.ikinci_tasma_gorevi,
             )
 
         aile_slotlari = {}
@@ -883,6 +983,8 @@ class HedefHesaplayici:
             slot_sayisi = sum(1 for g in self.gorevler if g.base_name == ana_gorev or g.ad == ana_gorev)
             if tasma:
                 slot_sayisi += sum(1 for g in self.gorevler if g.base_name == tasma or g.ad == tasma)
+            if isinstance(kisit_bilgi, dict) and kisit_bilgi.get("ikinciTasmaGorevi"):
+                slot_sayisi += self.rol_slot_sayilari.get(kisit_bilgi["ikinciTasmaGorevi"], 0)
             if slot_sayisi > 0:
                 kisitli_kapasite[pid] = slot_sayisi * self.gun_sayisi
 
@@ -1029,6 +1131,21 @@ class HedefHesaplayici:
             else:
                 alt_sinir = max(manuel_total, min_nobet)
 
+            # Aylık sayıyı gün tiplerine bölmeden modele ver. 112'de de bu,
+            # mesai borcundan farklı olarak kullanıcının kesin sınırıdır.
+            aralik = self.nobet_sayilari.get(pid)
+            if aralik:
+                alt_sinir = max(alt_sinir, aralik[0])
+                ust_sinir = min(ust_sinir, aralik[1])
+                if alt_sinir > ust_sinir:
+                    if manuel_total > aralik[1]:
+                        return engel(f"{p.ad} için {manuel_total} sabit nöbet var. "
+                                     f"Nöbet sayısı en fazla {aralik[1]} seçildi.")
+                    if aralik[0] > max_kapasite:
+                        return engel(f"{p.ad} için en az {aralik[0]} nöbet istendi. "
+                                     f"İzin, mazeret ve ara gün kurallarıyla en fazla {max_kapasite} nöbet mümkün.")
+                    return engel(f"{p.ad} için görevdeki nöbet sayısı personel kartındaki sınırlarla çakışıyor.")
+
             personel_sinirlar[pid] = {
                 'manuel_alt_sinir': manuel_total,
                 'min_nobet': min_nobet,
@@ -1057,6 +1174,9 @@ class HedefHesaplayici:
                     h[pid, tip] = model.NewIntVar(val, val, f'h_{pid}_{tip}_LOCKED')
                     kilitli_total += val
                 if kilitli_total < alt_sinir or kilitli_total > ust_sinir:
+                    if aralik and not aralik[0] <= kilitli_total <= aralik[1]:
+                        return engel(f"{p.ad} için kilitli hedef {kilitli_total} nöbet. "
+                                     "Kilitli hedefi veya görev kısıtlamasındaki nöbet sayısını değiştirin.")
                     return engel(f"Kilitli hedef min/max veya kapasite sınırı dışında: {p.ad} / hedef={kilitli_total}")
                 t[pid] = model.NewIntVar(kilitli_total, kilitli_total, f't_{pid}_LOCKED')
                 model.Add(sum(h[pid, tip] for tip in GUN_TIPLERI) == t[pid])
@@ -1141,6 +1261,9 @@ class HedefHesaplayici:
                 model.Add(sum(h[pid, tip] for pid in uygun_uyeler) <= arz_tip)
 
         kota_degiskenleri = self._rol_transport_kisitlari_ekle(model, h, kisi_gun, penalties)
+        sayi_hatasi = self._nobet_sayisi_kapasite_hatasi(personel_sinirlar, kilitli_ids)
+        if sayi_hatasi:
+            return engel(sayi_hatasi)
 
         # --- 4b. 112 MESAİ MİN NÖBETİ (SOFT) ---
         # Alt sınır olarak dayatılmaz: mesai borçlarının toplamı slot arzını
@@ -1568,6 +1691,26 @@ class HedefHesaplayici:
             else:
                 feasibility_fallback_kullanildi = True
             adalet_optimal = adalet_optimal and detay_status == cp.OPTIMAL
+        destek_durumu = 'SKIPPED'
+        if self.destek_puani is not None and status in basarili:
+            # Destek için kimsenin aylık iş yükünü artırma. Mevcut adalet
+            # bantlarını ve birlikte gün kazanımını koruyarak günleri değiştir.
+            for pid in pids:
+                aday.Add(t[pid] == solver.Value(t[pid]))
+            ipucu_aktar(aday, solver)
+            aday.Maximize(self.destek_puani)
+            destek, destek_status = coz(aday, max(2, sure * 0.4))
+            destek_durumu = destek.StatusName(destek_status)
+            adalet_optimal = adalet_optimal and destek_status == cp.OPTIMAL
+            if destek_status in basarili and destek.Value(self.destek_puani) > solver.Value(self.destek_puani):
+                solver, status = destek, destek_status
+                aday.Add(self.destek_puani >= solver.Value(self.destek_puani))
+                ipucu_aktar(aday, solver)
+                aday.Minimize(adalet_objective)
+                detay, detay_status = coz(aday, max(2, sure * 0.3))
+                if detay_status in basarili and detay.Value(adalet_objective) <= solver.Value(adalet_objective):
+                    solver, status = detay, detay_status
+                adalet_optimal = adalet_optimal and detay_status == cp.OPTIMAL
         optimizasyon_status_name = solver.StatusName(status)
         optimizasyon_wall_time = round(solver.WallTime(), 3)
         optimizasyon_objective_degeri = solver.Value(adalet_objective) if status in basarili else None
@@ -1940,7 +2083,9 @@ class HedefHesaplayici:
                     'personel_ad': p.ad,
                     'gorev_adi': ana_gorev,
                     'tasma_gorevi': tasma,
+                    'ikinci_tasma_gorevi': p.ikinci_tasma_gorevi,
                     'gun_tipi_dagilimi': dagilim,
+                    'nobet_sayisi': self.nobet_sayilari.get(matched_id),
                     'exclusive': exclusive,
                 })
 
@@ -1987,6 +2132,7 @@ class HedefHesaplayici:
                 'projeksiyon_siniri_kullanildi': projection_siniri_kullanildi,
                 'adalet_bantlari': bant_durumu,
                 'birlikte_durumu': birlikte_durumu,
+                'ekip_destek_durumu': destek_durumu,
                 'birlikte_tam_gun': solver.Value(sum(birlikte_gunler)),
                 'exact_fallback_gecis_durumu': ilk_status_name,
                 'exact_fallback_objective_degeri': ilk_objective_degeri,
@@ -2054,10 +2200,14 @@ class HedefHesaplayici:
         for pid, (ana, roller) in kota_degiskenleri.items():
             kapasite = self.rol_slot_sayilari.get(ana, 0) * self.gun_sayisi
             personel = self.personeller[pid]
-            if talepler[ana] <= kapasite or not any(personel.hedef_tipler.values()):
+            kesin_kota = (personel.yedek_sinirlari or pid in self.nobet_sayilari
+                          or personel.ekip_destegi is not None or personel.ikinci_tasma_gorevi)
+            if not kesin_kota and (talepler[ana] <= kapasite or not any(personel.hedef_tipler.values())):
                 continue
             # Arayüz ana görev kotası sıfır olan satırı da tamamlanmış saymalı.
-            kotalar = {ana: 0}
+            kotalar = {rol: 0 for rol in personel.yedek_sinirlari}
+            if ana:
+                kotalar[ana] = 0
             for rol, degiskenler in roller.items():
                 adet = sum(solver.Value(x) for x in degiskenler)
                 if adet:

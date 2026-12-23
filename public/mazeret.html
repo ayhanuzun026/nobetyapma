@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Mazeret ve izin bildirimi · Nöbet Robotu</title>
-  <link rel="stylesheet" href="mazeret.css?v=20261222-2">
-  <script defer src="mazeret.js?v=20261222-2"></script>
+  <link rel="stylesheet" href="mazeret.css?v=20261223-1">
+  <script defer src="mazeret.js?v=20261223-1"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -147,6 +147,11 @@
               <span data-tur="nobetizni"><b>Nİ</b> Nöbet izni</span>
             </div>
             <div class="takvim-anahtar" id="durum-anahtar"></div>
+            <section id="yonetici-gunleri" aria-labelledby="yonetici-baslik" hidden>
+              <strong id="yonetici-baslik">Yönetici tarafından eklendi</strong>
+              <div id="yonetici-satirlari"></div>
+              <p class="ipucu">Bu günleri yalnızca yöneticiniz değiştirebilir.</p>
+            </section>
             <p class="ipucu" id="listede-ipucu" hidden>Listedeki günleri “Gönderilecekler” bölümünden düzenleyebilirsiniz.</p>
             <p class="bilgi" id="takvim-uyari" role="status" hidden>Dönemlerin veya bildirimlerinizin tamamı yüklenemedi. “Bildirimlerimi yenile”ye dokunun.</p>
             <div class="satir secimler" id="secimler">
@@ -244,7 +249,7 @@
         </dl>
         <div id="toplu-ozet" class="bildirimler"></div>
         <p id="kontrol-sure" class="bilgi" role="status"></p>
-        <p id="kontrol-ipucu" class="ipucu">Günde 3 yeni gönderim yapabilirsiniz. Tüm liste tek gönderim sayılır. Düzeltmeler bu hakkı kullanmaz. Kayıtlı bir notu değiştirmek için “Düzelt”i seçin.</p>
+        <p id="kontrol-ipucu" class="ipucu">Günde 5 yeni gönderim yapabilirsiniz. Tüm liste tek gönderim sayılır. Düzeltmeler bu hakkı kullanmaz. Kayıtlı bir notu değiştirmek için “Düzelt”i seçin.</p>
         <button class="ana" id="btn-gonder"><span>Bildirimi gönder</span><svg aria-hidden="true"><use href="#ok"/></svg></button>
         <button class="alt" id="btn-duzenle">Düzenle</button>
       </section>
@@ -278,6 +283,7 @@
     <p>Hayır. İsterseniz mazeret defterinin en altındaki “Kurtarma e-postası” bölümünden adresinizi ekleyebilirsiniz. Şifrenizi e-postayla yenileyebilmek için adresinize gelen doğrulama kodunu girin.</p>
     <h3>Takvimdeki renkler ne anlama gelir?</h3>
     <p>Sarı MZ mazereti, yeşil Yİ yıllık izni, turuncu Nİ nöbet iznini gösterir. Mavi çerçeveli günler seçilidir. Kesik çerçeveli günler gönderilecekler listesindedir. Onay işareti olan günler kabul edilmiştir.</p>
+    <p>“Y” işaretli günleri yöneticiniz ekledi. Bu günleri yalnızca yöneticiniz değiştirebilir. Defter açıkken gün seçmeden not yazarak düzeltme isteyebilirsiniz.</p>
     <h3>Cihazımın hatırlanması ne anlama gelir?</h3>
     <p>Bu seçeneği yalnız kendinizin kullandığı cihazlarda işaretleyin. Aynı tarayıcıda bağlantıyı açtığınızda 30 gün boyunca otomatik giriş yapabilirsiniz. “Bitir” ekranı kapatır. “Çıkış yap” bu cihazdaki otomatik girişi de kaldırır.</p>
     <h3>Mesai tercihimi nasıl bildiririm?</h3>
@@ -286,7 +292,7 @@
     <p>Yönetici her nöbet ayı için açılış ve kapanış saatini belirler. Türkiye saatiyle açılışta giriş başlar, kapanış saatinde sona erer. Tarih belirlenmemişse defter kapalıdır. Başvuru süresi dolduysa lütfen doğrudan yöneticinize başvurun.</p>
     <h3>Birden fazla bildirim</h3>
     <p>Önce türü, sonra günleri seçin. Varsa notunuzu yazıp “Listeye ekle”ye dokunun. Açık aylar için başka kayıtlar ekleyebilirsiniz. Listenizi inceleyip “Tümünü gönder”e dokunun.</p>
-    <p>Listeniz yalnızca bu oturumda saklanır. Günde 3 yeni gönderim yapabilirsiniz. Bir liste tek gönderim sayılır. Düzeltmeler bu hakkı kullanmaz.</p>
+    <p>Listeniz yalnızca bu oturumda saklanır. Günde 5 yeni gönderim yapabilirsiniz. Haklarınız Türkiye saatiyle gece yarısında yenilenir. Bir liste tek gönderim sayılır. Tek başına gönderilen yeni bir not da bir hak kullanır. Düzeltme ve silme işlemleri günlük hakkınızdan düşmez.</p>
     <h3>Yalnızca not göndermek</h3>
     <p>Gün seçmeden notunuzu yazıp “Notu incele”ye dokunun. Gönderdiğiniz notlar “Gönderdiğim bildirimler” bölümünde görünür. Takvime gün eklenmez.</p>
     <h3>Yıllık izin ve nöbet izni</h3>

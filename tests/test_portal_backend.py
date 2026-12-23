@@ -120,6 +120,52 @@ class PortalTest(unittest.TestCase):
         self.assertEqual([(f.field_path, f.op_string, f.value) for f in filtreler],
                          [("kadroDocId", "==", pid)])
 
+    def test_yonetici_gunlerinde_personel_kayitlari_ve_gecersiz_tarihler_ayrilir(self):
+        kadro = {"sicil": "007", "ad": "Ayşe Örnek"}
+        kisi = {"ad": "AYSE  ORNEK", "sicil": "007", "id": "7", "mazeretler": [1, 2, 3, 4, 5, "6"],
+                "yillikIzinler": [7, 8, 8, 9], "nobetIzinleri": [29, True, -1, 0, 30, "2x"],
+                "egitimler": [21], "raporlar": [22], "sabitler": [23]}
+        ay = {"ayarlar": {"yil": 2028, "ay": 2}, "personelListesi": [kisi],
+              "portalIzleri": [{"pid": 7, "gunler": [1]}, {"pid": 7, "tur": "yillik", "gunler": [7]}]}
+        kayitlar = [
+            {"durum": "onaylandi", "gunler": [2, 3]}, {"durum": "bekliyor", "gunler": [4]},
+            {"durum": "reddedildi", "gunler": [5], "oncekiOnay": {"gunler": [6]}},
+        ]
+        dolu = {t for k in kayitlar for t in kp._aktif_tarihler({**k, "yil": 2028, "ay": 2})}
+        self.assertEqual(kp._yonetici_gunleri(ay, kadro, 2028, 2, dolu), [
+            {"tur": "mazeret", "yil": 2028, "ay": 2, "gunler": [5]},
+            {"tur": "yillik", "yil": 2028, "ay": 2, "gunler": [8, 9]},
+            {"tur": "nobetizni", "yil": 2028, "ay": 2, "gunler": [29]},
+        ])
+        for degisim in [{"ayarlar": {"yil": 2027, "ay": 2}}, {"portalIzleri": None},
+                        {"personelListesi": [dict(kisi, id=None)]},
+                        {"portalIzleri": [{"pid": 7, "tur": "diger", "gunler": [4]}]}]:
+            self.assertEqual(kp._yonetici_gunleri({**ay, **degisim}, kadro, 2028, 2, dolu), [])
+
+    def test_yonetici_gunleri_giriste_ayri_doner_ve_kesintide_uyari_verilir(self):
+        pid = "a" * 64
+        kadro = {"id": pid, "ad": "P1", "birim": ""}
+        uid = next(iter(kp.ADMIN_UIDLER))
+        ekler = [{"yil": 2026, "ay": 12, "gunler": [15], "tur": "nobetizni"}]
+        def donemler(cizelgeler):
+            cizelgeler[(2026, 12)] = uid
+            return [{"yil": 2026, "ay": 12, "baslangic": 1000, "bitis": 2000}]
+        with patch.object(kp, "bildirim_donemleri", side_effect=donemler), \
+                patch.object(kp, "takvim_bildirimleri", return_value=[]), \
+                patch.object(kp, "yonetici_eklemeleri", return_value=ekler) as oku:
+            yanit = self._giris(kadro).get_json()
+            self.assertFalse(yanit["takvimEksik"])
+            self.assertEqual(yanit["yoneticiEklemeleri"], ekler)
+            self.assertEqual(yanit["bildirimler"], [])
+            self.assertNotIn(uid, str(yanit))
+            oku.assert_called_once_with(yanit["token"], pid, {(2026, 12): uid}, [])
+            oku.side_effect = TimeoutError("gizli")
+            with self.assertLogs(main.logger, level="WARNING") as log:
+                yanit = self._giris(kadro).get_json()
+            self.assertTrue(yanit["takvimEksik"])
+            self.assertEqual(yanit["yoneticiEklemeleri"], [])
+            self.assertNotIn("gizli", str(log.output))
+
     def test_takvim_hatasi_girisi_engellemez_ve_hatali_kimlige_sorgu_yapilmaz(self):
         with patch.object(kp, "takvim_bildirimleri", side_effect=TimeoutError("gizli")) as sorgu:
             self.assertEqual(self._giris(None).status_code, 403)
@@ -603,6 +649,7 @@ class PortalTest(unittest.TestCase):
 
     def test_takvim_yenilemesi_hesap_kimligi_veya_yeni_token_kabul_etmez(self):
         self._hesap("takvim", 401, token="gecersiz")
+        self.db.transaction.assert_not_called()
         self._hesap("takvim", 400, token="gecersiz", bildirimId="diger")
         ozet = {"ok": True, "aylar": [], "sunucuZamani": 123, "bildirimler": []}
         with patch.object(kp, "takvimi_yenile", return_value=ozet) as oku:

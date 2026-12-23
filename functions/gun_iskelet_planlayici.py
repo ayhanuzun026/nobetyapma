@@ -295,7 +295,8 @@ class GunIskeletPlanlayici:
         if yetkiler and rol not in yetkiler:
             return False
         istisnalar = self.kisitlama_istisna_map.get((pid, gun), ())
-        if not kisitli_goreve_uygun(rol, kisitli_gorev, tasma_gorevi, istisnalar):
+        ikinci = gorev_rol_adi(self.personeller[pid].ikinci_tasma_gorevi)
+        if not kisitli_goreve_uygun(rol, kisitli_gorev, tasma_gorevi, istisnalar, ikinci):
             return False
 
         allowed_ids = self.gorev_havuzlari.get(rol)
@@ -308,7 +309,7 @@ class GunIskeletPlanlayici:
 
         return exclusive_goreve_uygun(
             rol, kisitli_gorev, tasma_gorevi, self.kapali_roller, self.exclusive_gorevler,
-            yetkiler, allowed_ids is not None and pid in allowed_ids,
+            yetkiler, allowed_ids is not None and pid in allowed_ids, ikinci,
         )
 
     def _gun_icin_uygun_roller(

@@ -12,7 +12,7 @@ from utils import (
     normalize_id, ids_match, build_personel_lookup, GUN_TIPLERI,
 )
 from solver_models import (
-    SolverPersonel, SolverGorev, SolverKural, SolverAtama,
+    SolverPersonel, SolverGorev, SolverKural, SolverAtama, kisit_nobet_araligi,
 )
 
 
@@ -413,7 +413,95 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
             **adalet_alanlari,
         ))
 
+    # Kapasite ve son çizelge modelleri doğrudan SolverPersonel kullanır.
+    if any(isinstance(k, dict) and k.get("nobetSayisi") is not None
+           for k in data.get("gorevKisitlamalari", [])):
+        kisitlar = parse_gorev_kisitlamalari(data, personeller)
+        roller = {g.base_name or g.ad for g in gorevler}
+        for p in personeller:
+            kisit = kisitlar.get(p.id)
+            p.kisit_nobet_sayisi = kisit_nobet_araligi(kisit)
+            if p.kisit_nobet_sayisi and (p.kisitli_gorev not in roller
+                    or p.kisitli_gorev != _normalize_gorev_adi(kisit["gorevAdi"])):
+                raise ValueError(f"{p.ad} için nöbet sayısı girilen görev bulunamadı.")
+    _yedek_sinirlarini_uygula(data, gorevler, personeller)
+    _ekip_desteklerini_uygula(data, gorevler, personeller)
     return personeller
+
+
+def _yedek_sinirlarini_uygula(data, gorevler, personeller):
+    """Yalnızca editörde seçilmiş yedeklere, o görev için kişi başı aralık koy."""
+    sinirlar = data.get("gorevHavuzSinirlari", {})
+    if not isinstance(sinirlar, dict):
+        raise ValueError("Yedek nöbet sınırları görev bazında girilmelidir.")
+    if not sinirlar:
+        return
+    havuzlar = data.get("gorevHavuzlari")
+    if not isinstance(havuzlar, dict) or str(data.get("gorevHavuzlariModu")).strip().upper() != "YEDEK":
+        raise ValueError("Nöbet sınırı için görev yedek havuzu seçin.")
+    roller = {ad: g.base_name or g.ad for g in gorevler for ad in (g.ad, g.base_name) if ad}
+    cache = build_personel_lookup(personeller)
+    kisiler = {p.id: p for p in personeller}
+    for ad, sinir in sinirlar.items():
+        rol = roller.get(ad)
+        uyeler = havuzlar.get(ad)
+        if not rol or not isinstance(uyeler, list) or not uyeler:
+            raise ValueError(f"{ad} için geçerli bir görev ve yedek personel seçin.")
+        if (not isinstance(sinir, dict) or not sinir or set(sinir) - {"min", "max"}
+                or any(type(n) is not int for n in sinir.values())
+                or not 0 <= sinir.get("min", 0) <= sinir.get("max", 31) <= 31):
+            raise ValueError(f"{rol} yedek nöbet sınırları 0 ile 31 arasında tam sayı olmalı. "
+                             "En fazla değeri en az değerinden küçük olamaz.")
+        # parse_gorev_havuzlari ana grubu sonradan ekler. Eski kayıtta iki
+        # listede birden bulunan ana personele de yedek sınırı uygulanmaz.
+        for uye in uyeler:
+            pid = _resolve_personel_id(uye, personeller, require_existing=True, _cache=cache)
+            if pid is None:
+                raise ValueError(f"{rol} yedek havuzunda listede olmayan personel var.")
+            p = kisiler[pid]
+            if p.kisitli_gorev != rol:
+                p.yedek_sinirlari[rol] = (sinir.get("min", 0), sinir.get("max", 31))
+
+
+def _ekip_desteklerini_uygula(data, gorevler, personeller):
+    """Taşma yetkisini kişiden, günlük tercih sırasını ana görevden al."""
+    destekler = data.get("ekipDestekleri", {})
+    if not isinstance(destekler, dict):
+        raise ValueError("Ekip desteği ana görev bazında girilmelidir.")
+    roller = {ad: g.base_name or g.ad for g in gorevler for ad in (g.ad, g.base_name) if ad}
+    kisiler = {p.id: p for p in personeller}
+    cache = build_personel_lookup(personeller)
+    for k in data.get("gorevKisitlamalari", []):
+        if not isinstance(k, dict) or k.get("ikinciTasmaGorevi") is None:
+            continue
+        pid = _resolve_personel_id(k.get("personelId"), personeller, _cache=cache)
+        p = kisiler.get(pid)
+        ikinci = k["ikinciTasmaGorevi"]
+        if (not p or not isinstance(ikinci, str) or ikinci not in roller
+                or p.kisitli_gorev not in roller or p.tasma_gorevi not in roller
+                or len({p.kisitli_gorev, p.tasma_gorevi, roller[ikinci]}) != 3):
+            raise ValueError("İkinci taşma için kişi ve birbirinden farklı üç geçerli görev seçin.")
+        p.ikinci_tasma_gorevi = roller[ikinci]
+    for ana, tercihler in destekler.items():
+        if ana not in roller or not isinstance(tercihler, list) or len(tercihler) > 2:
+            raise ValueError("Ekip desteği için ana görev ve en fazla iki tercih seçin.")
+        ekip = [p for p in personeller if p.kisitli_gorev == roller[ana]]
+        if not ekip:
+            raise ValueError(f"{ana} için önce Kişi-Görev Kısıtlaması bölümünden ekip oluşturun.")
+        sira = []
+        for tercih in tercihler:
+            if not isinstance(tercih, dict) or set(tercih) - {"gorevAdi", "slotIdx"}:
+                raise ValueError(f"{ana} ekip desteği tercihini kontrol edin.")
+            ad, slot = tercih.get("gorevAdi"), tercih.get("slotIdx")
+            if (not isinstance(ad, str) or ad not in roller or roller[ad] == roller[ana]
+                    or any(rol == roller[ad] for rol, _ in sira)):
+                raise ValueError(f"{ana} ekibi için ana görevden farklı, geçerli destek görevleri seçin.")
+            if slot is not None and (type(slot) is not int or not 0 <= slot < len(gorevler)
+                    or (gorevler[slot].base_name or gorevler[slot].ad) != roller[ad]):
+                raise ValueError(f"{ana} ekibinin {ad} için seçtiği sütunu kontrol edin.")
+            sira.append((roller[ad], slot))
+        for p in ekip:
+            p.ekip_destegi = tuple(sira)
 
 
 def parse_kurallar(data: Dict, personeller) -> List[SolverKural]:
@@ -473,7 +561,12 @@ def parse_gorev_kisitlamalari(data: Dict, personeller) -> Dict[int, dict]:
             continue
         pid = _resolve_personel_id(k_data.get("personelId"), personeller, require_existing=True, _cache=_cache)
         gorev_adi = k_data.get("gorevAdi")
+        sayi = kisit_nobet_araligi(k_data)
+        if sayi and pid is None:
+            raise ValueError("Nöbet sayısı girilen personel bulunamadı.")
         if pid is not None and gorev_adi:
+            if pid in gorev_kisitlamalari and (sayi or gorev_kisitlamalari[pid].get("nobetSayisi")):
+                raise ValueError("Aynı kişi için birden fazla görev kısıtlaması var.")
             raw_dagilim = k_data.get("gunTipiDagilimi")
             dagilim = None
             if isinstance(raw_dagilim, dict):
@@ -486,8 +579,10 @@ def parse_gorev_kisitlamalari(data: Dict, personeller) -> Dict[int, dict]:
             gorev_kisitlamalari[pid] = {
                 "gorevAdi": gorev_adi,
                 "tasmaGorevi": k_data.get("tasmaGorevi"),
+                **({"ikinciTasmaGorevi": k_data["ikinciTasmaGorevi"]} if k_data.get("ikinciTasmaGorevi") else {}),
                 "gunTipiDagilimi": dagilim,
                 "exclusive": parse_bool(k_data.get("exclusive"), False),
+                **({"nobetSayisi": {"min": sayi[0], "max": sayi[1]}} if sayi else {}),
             }
     return gorev_kisitlamalari
 

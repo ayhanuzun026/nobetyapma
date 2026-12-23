@@ -33,6 +33,7 @@ function preparation() {
   const names = ['getGunTipi', 'getGunSayisi', 'personelIzinliMi', 'personelIzinGunSet', 'personelIzinGunSayisi',
     'mazeretKiyasOlustur', 'hazirlikTakvimi', 'mazeretRiskHtml', 'portalHazirlikGuncelle',
     'araGunIhlaliVar', 'kisiMusaitlikHesapla', 'escapeHtml', 'manuelAtamaSlotIdxBul',
+    'tasmaGorevleri', 'tasmaGoreviMi', 'gorevRolAnahtari', 'gorevRolleriAyni',
     'ortoolsOnKontrolYap', 'hazirlikAnaliziGoster', 'hedefDuzenle', 'hedefleriHesaplaOrtoolsAsync',
     'yillikDengeGoster', 'hedefKapasitesiniDogrula'];
   const source = names.map(name => {

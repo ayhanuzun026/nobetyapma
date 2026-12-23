@@ -6,6 +6,7 @@ Gorev kotalari + Gun tipi kotalari dahil
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any, List, Dict, Set, Tuple
+from ekip_destegi import ekip_destek_puani, ekip_destek_raporu, ekip_gruplari
 import time
 import math
 
@@ -67,6 +68,7 @@ class _SolveContext:
     penalties: List
     birlikte_gunleri: List
     eliminated_vars: int
+    destek_puani: Any = None
     unsat_registry: Any = None
 
 
@@ -671,6 +673,7 @@ class NobetSolver:
         return kisitli_goreve_uygun(
             role, gorev_rol_adi(p.kisitli_gorev), gorev_rol_adi(p.tasma_gorevi),
             self.kisitlama_istisna_map.get((p.id, gun), ()),
+            gorev_rol_adi(p.ikinci_tasma_gorevi),
         )
 
     def _exclusive_goreve_uygun(self, p, role, exclusive_roles, yetkili_roller):
@@ -678,6 +681,7 @@ class NobetSolver:
             role, gorev_rol_adi(p.kisitli_gorev), gorev_rol_adi(p.tasma_gorevi),
             self.kapali_roller, exclusive_roles, yetkili_roller,
             p.id in self.gorev_havuzlari.get(role, ()),
+            gorev_rol_adi(p.ikinci_tasma_gorevi),
         )
 
     def _hesapla_birlikte_grup_istatistikleri(self, atamalar: List[Dict]) -> List[Dict]:
@@ -2057,7 +2061,7 @@ class NobetSolver:
                 for role in exclusive_roles:
                     kisitli_kisiler = [
                         p for p in self.personel_listesi
-                        if p.kisitli_gorev == role or p.tasma_gorevi == role
+                        if role in (p.kisitli_gorev, p.tasma_gorevi, p.ikinci_tasma_gorevi)
                     ]
                     role_slot_count = len(self.role_slots.get(role, []))
                     talep = self.gun_sayisi * role_slot_count
@@ -2694,6 +2698,16 @@ class NobetSolver:
             gorev_kotalari = hedef.get('gorev_kotalari', {})
             for role, slot_list in self.role_slots.items():
                 role_atama = sum(x[p.id, g, s] for g in range(1, self.gun_sayisi + 1) for s in slot_list)
+                # Kapasite, kısmi çözüm ve plan toleransları dahil tüm yollarda
+                # aynı görevin bütün sütunlarını ve manuel atamalarını say.
+                if role in p.yedek_sinirlari:
+                    alt, ust = p.yedek_sinirlari[role]
+                    hard_add(
+                        model.AddLinearConstraint(role_atama, alt, ust),
+                        f'YEDEK_NOBET_SAYISI:{p.id}:{role}', 'yedek_sinirlarini_incele',
+                        f'{p.ad} için {role} yedek nöbet sınırı',
+                        {'personel_id': p.id, 'personel_ad': p.ad, 'gorev': role, 'alt': alt, 'ust': ust},
+                    )
                 if role not in gorev_kotalari:
                     continue
 
@@ -2830,6 +2844,16 @@ class NobetSolver:
             # plan-hard modda model.Add(0 == 3) => dogrudan INFEASIBLE uretiyordu.
             hedef_toplam = hedef.get('hedef_toplam', 0)
             toplam_atama = sum(x[p.id, g, s] for g in range(1, self.gun_sayisi + 1) for s in range(self.slot_sayisi))
+            # Ön kontrol, kısmi çözüm ve toleranslı denemelerde de kullanıcının
+            # aylık sınırını koru. Tipler ve tarihler serbestçe seçilebilir.
+            if p.kisit_nobet_sayisi:
+                alt, ust = p.kisit_nobet_sayisi
+                hard_add(
+                    model.AddLinearConstraint(toplam_atama, alt, ust),
+                    f'KISIT_NOBET_SAYISI:{p.id}', 'kisit_nobet_sayisini_incele',
+                    'Kişi görev kısıtlamasındaki aylık nöbet sayısı',
+                    {'personel_id': p.id, 'personel_ad': p.ad, 'alt': alt, 'ust': ust},
+                )
             if hedef.get('kapasite_kilitli_hedef', False):
                 kilitli_toplam = int(hedef.get('kilitli_hedef_toplam', 0) or 0)
                 hard_add(
@@ -3127,6 +3151,10 @@ class NobetSolver:
                     carpan = min(int(panik_orani * 10), 5)
                     penalties.append(eksik * WEIGHT_PANIK * carpan)
         
+        destek_puani = ekip_destek_puani(
+            model, ekip_gruplari(self.personel_listesi), range(1, self.gun_sayisi + 1), kisi_gun_atama,
+            lambda pid, gun: ((rol, s, x[pid, gun, s]) for rol, slotlar in self.role_slots.items() for s in slotlar),
+        )
         if penalties:
             model.Minimize(sum(penalties))
         
@@ -3134,6 +3162,7 @@ class NobetSolver:
             cp=cp, model=model, x=x, kisi_gun_atama=kisi_gun_atama,
             bos_slotlar=bos_slotlar, penalties=penalties,
             birlikte_gunleri=birlikte_gunleri,
+            destek_puani=destek_puani,
             eliminated_vars=eliminated_vars,
             unsat_registry=unsat_registry,
         )
@@ -3278,6 +3307,8 @@ class NobetSolver:
         self._kalite_solver_status = 'SKIPPED'
         if context.birlikte_gunleri:
             stats['birlikte_solver_status'] = 'SKIPPED'
+        if context.destek_puani is not None:
+            stats['ekip_destek_durumu'] = 'SKIPPED'
         if status not in valid or (count and status != cp.OPTIMAL):
             return best, status
         model.Add(bosluk == count)
@@ -3300,6 +3331,18 @@ class NobetSolver:
                 stats['cozum_asamasi'] = 'birlikte'
             # Tek bir grubun hangi günlerde çalışacağı serbest kalır.
             model.Add(birlikte >= best.Value(birlikte))
+
+        # Yalnız aynı dolulukta ve birlikte gün sayısını azaltmadan iyileştir.
+        # Bir destekçi çıkmayan gün hiçbir aşamada çizelgeyi geçersiz kılmaz.
+        if context.destek_puani is not None and time.monotonic() < deadline:
+            puan = context.destek_puani
+            model.Maximize(puan)
+            candidate, code = solve(share=0.4, previous=best)
+            stats['ekip_destek_durumu'] = candidate.StatusName(code)
+            if code in valid and candidate.Value(puan) >= best.Value(puan):
+                best, status = candidate, code
+                stats['cozum_asamasi'] = 'ekip_destegi'
+            model.Add(puan >= best.Value(puan))
 
         if time.monotonic() < deadline:
             model.Minimize(sum(context.penalties))
@@ -3537,6 +3580,7 @@ class NobetSolver:
                     status == cp.OPTIMAL
                     and minimum_bosluk_status == 'OPTIMAL'
                     and self._tier1_bosluk_istatistikleri.get('birlikte_solver_status', 'OPTIMAL') == 'OPTIMAL'
+                    and self._tier1_bosluk_istatistikleri.get('ekip_destek_durumu', 'OPTIMAL') == 'OPTIMAL'
                     and kalite_solver_status == 'OPTIMAL'
                 )
                 else 'FEASIBLE'
@@ -3574,14 +3618,15 @@ class NobetSolver:
         for p in self.personel_listesi:
             if p.kisitli_gorev:
                 izinli = list(self.role_slots.get(p.kisitli_gorev, []))
-                if p.tasma_gorevi:
-                    tasma_slotlar = list(self.role_slots.get(p.tasma_gorevi, []))
-                    izinli = list(set(izinli + tasma_slotlar))
+                for tasma in (p.tasma_gorevi, p.ikinci_tasma_gorevi):
+                    if tasma:
+                        izinli = sorted(set(izinli).union(self.role_slots.get(tasma, [])))
                 kisitli_debug.append({
                     'personel_id': p.id,
                     'personel_ad': p.ad,
                     'kisitli_gorev': p.kisitli_gorev,
                     'tasma_gorevi': p.tasma_gorevi,
+                    'ikinci_tasma_gorevi': p.ikinci_tasma_gorevi,
                     'izinli_slotlar': izinli,
                     'gerceklesen_gorevler': kisi_sayac[p.id]['gorevler']
                 })
@@ -3597,6 +3642,7 @@ class NobetSolver:
 
         istatistikler = {
             'status': overall_status,
+            'ekip_destekleri': ekip_destek_raporu(self.personel_listesi, atamalar, self.gun_sayisi),
             'objective': solver.ObjectiveValue() if context.penalties else 0,
             'leksikografik_kullanildi': self._leksikografik_kullanildi,
             'toplam_atama': toplam_atama, 'toplam_slot': toplam_slot,

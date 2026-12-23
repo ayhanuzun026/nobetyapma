@@ -1108,6 +1108,8 @@ portalTest('Gün seçmeden yalnızca not gönderilebilir ve geçmişte görünü
   await p.fill('#inp-not', 'Sadece bilgi vermek istiyorum.');
   await p.click('#btn-incele');
   assert.match(await p.textContent('#kontrol-aciklama'), /Notunuz/);
+  assert.match(await p.innerText('#kontrol-ipucu'), /Günde 5 yeni gönderim/);
+  assert.match(await p.textContent('#yardim-penceresi'), /Günde 5 yeni gönderim/);
   assert.equal(await p.textContent('#ozet-tur'),'Personel notu');
   assert.ok(await p.isHidden('#ozet-tarih'));
   await p.click('#btn-gonder');
@@ -1198,6 +1200,123 @@ portalTest('Bildirim yenileme yönetici değişikliğini ve silmeyi getirir, tas
   await p.click('#btn-takvim-yenile');
   await p.waitForSelector('#kart-kimlik');
   assert.equal(await p.inputValue('#inp-not'),'');
+});
+
+portalTest('Yönetici günleri takvimde ayrı ve salt okunur, değişiklikler ve silmeler yenilenir', async t => {
+  const ilk = {yil:2027,ay:12,gunler:[15],tur:'mazeret'};
+  const izinler = [{...ilk,tur:'nobetizni'}, {...ilk,tur:'yillik',gunler:[16,17]}];
+  const gecmis = {...ilk,ay:11,gunler:[21]};
+  const bildirimler = [{...ilk,gunler:[3],durum:'onaylandi',referans:'MZ03AA',not:'İlk notum'}];
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[],[
+    {json:{...oturum,bildirimler,yoneticiEklemeleri:[ilk,gecmis]}},
+    {json:{...oturum,bildirimler,yoneticiEklemeleri:izinler}},
+    {json:{...oturum,bildirimler,yoneticiEklemeleri:[]}}
+  ]);
+  await giris(p);
+  assert.equal(await p.innerText('#yonetici-baslik'),'Yönetici tarafından eklendi');
+  assert.match(await p.innerText('#yonetici-satirlari'),/Mazeret · 15 Aralık/);
+  assert.equal(await p.locator('#yonetici-gunleri button').count(),0);
+  assert.match(await p.getAttribute('[data-gun="15"]','aria-label'),/Yönetici tarafından eklendi/);
+  assert.ok(await p.isDisabled('[data-gun="15"][data-durum=yonetici][data-tur=mazeret]'));
+  assert.match(await p.innerText('#takvim-satirlari'),/İlk notum/);
+  assert.equal(await p.locator('#takvim-satirlari > div').count(),1);
+  await p.selectOption('#gecmis-ay','2027-11');
+  assert.ok(await p.isVisible('[data-gun="21"][data-durum=yonetici]'));
+  assert.ok(await p.isHidden('#gecmis-bos'));
+  assert.ok(await p.isHidden('#takvim-kayitlar'));
+  await p.selectOption('#gecmis-ay','2027-12');
+  await p.click('#btn-aralik');
+  await p.selectOption('#inp-bas','14');
+  await p.selectOption('#inp-bit','16');
+  await p.click('#btn-ekle');
+  assert.match(await p.textContent('#uyari'),/yönetici tarafından eklendi/);
+  await p.click('#btn-aralik');
+  await p.fill('#inp-not','15 için ek bilgi');
+  await p.click('#btn-listeye-ekle');
+  assert.match(await p.innerText('#bildirim-listesi'),/15 için ek bilgi/);
+  await p.click('#btn-takvim-yenile');
+  await p.waitForSelector('[data-gun="15"][data-tur=nobetizni]');
+  assert.match(await p.textContent('#yonetici-satirlari'),/Nöbet izni · 15/);
+  assert.match(await p.textContent('#yonetici-satirlari'),/Yıllık izin · 16/);
+  assert.equal(await p.getAttribute('[data-gun="16"]','data-durum'),'yonetici');
+  for (const width of [320,390,1280]) await gorunum(p,'yonetici-gunleri',width);
+  await p.click('#btn-takvim-yenile');
+  await p.waitForSelector('#yonetici-gunleri',{state:'hidden'});
+  assert.ok(await p.isEnabled('[data-gun="15"]'));
+  assert.equal(await p.textContent('#yonetici-satirlari'),'');
+  assert.match(await p.innerText('#bildirim-listesi'),/15 için ek bilgi/);
+  assert.equal(istekler.filter(x=>x[0]==='/mazeret_bildir').length,0);
+});
+
+portalTest('Ekran açıkken eklenen yönetici günü eski seçim ve listedeki taslakla gönderilemez', async t => {
+  const ek = {yil:2027,ay:12,gunler:[15,16],tur:'mazeret'};
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[],[
+    {json:{...oturum,bildirimler:[],yoneticiEklemeleri:[]}},
+    {json:{...oturum,bildirimler:[],yoneticiEklemeleri:[ek]}}
+  ]);
+  await giris(p);
+  await p.click('[data-gun="15"]');
+  await p.click('#btn-listeye-ekle');
+  await p.click('[data-gun="16"]');
+  await p.click('#btn-takvim-yenile');
+  await p.waitForSelector('[data-gun="15"][data-durum=yonetici]');
+  assert.equal(await p.locator('#bildirim-listesi article').count(),1);
+  assert.match(await p.innerText('#takvim-cakisma'),/yönetici tarafından eklendi/);
+  await p.click('#btn-listeye-ekle');
+  assert.match(await p.textContent('#uyari'),/yönetici tarafından eklendi/);
+  await p.click('[data-gun="16"]');
+  assert.ok(await p.isDisabled('[data-gun="16"]'));
+  await p.click('#btn-incele');
+  assert.match(await p.textContent('#uyari'),/yönetici tarafından eklendi/);
+  assert.ok(await p.isHidden('#btn-gonder'));
+  await p.click('#bildirim-listesi button:has-text("Kaldır")');
+  assert.ok(await p.isHidden('#takvim-cakisma'));
+  assert.equal(istekler.filter(x=>x[0]==='/mazeret_bildir').length,0);
+});
+
+portalTest('Yönetici günü gönderim anında eklenirse takvim kendiliğinden yenilenir ve açıklama kalır', async t => {
+  const ek = {yil:2027,ay:12,gunler:[15],tur:'yillik'};
+  const {p,istekler} = await sayfa(t,'/mazeret.html',[
+    {status:409,json:{kod:'YONETICI_GUNU',error:'Gün çakışması'}}
+  ],[
+    {json:{...oturum,bildirimler:[]}},
+    {json:{...oturum,bildirimler:[],yoneticiEklemeleri:[ek]}},
+    {json:{ok:true,hatirlandi:false}}
+  ]);
+  await giris(p);
+  await p.click('[data-gun="15"]');
+  await p.fill('#inp-not','İznim için açıklama');
+  await p.click('#btn-incele');
+  await p.click('#btn-gonder');
+  await p.waitForSelector('[data-gun="15"][data-durum=yonetici]');
+  assert.match(await p.innerText('#uyari'),/Gönderim yapılmadı/);
+  assert.equal(await p.inputValue('#inp-not'),'İznim için açıklama');
+  assert.equal(istekler.filter(x=>x[0]==='/mazeret_bildir').length,1);
+  await p.click('[data-gun="15"]');
+  assert.ok(await p.isDisabled('[data-gun="15"]'));
+  let soru;
+  p.once('dialog',d=>{ soru=d.message(); return d.dismiss(); });
+  await p.click('#btn-cikis');
+  assert.match(soru,/Gönderilmemiş seçimleriniz silinecek/);
+  assert.equal(await p.inputValue('#inp-not'),'İznim için açıklama');
+  assert.ok(await p.isVisible('#yonetici-gunleri'));
+  await p.click('#btn-incele');
+  assert.equal(await p.textContent('#ozet-tur'),'Personel notu');
+  await p.click('#btn-gonder');
+  await p.waitForSelector('#kart-basari');
+  assert.deepEqual(istekler.filter(x=>x[0]==='/mazeret_bildir').map(([,v])=>[v.gunler,v.not]),[
+    [[15],'İznim için açıklama'], [[], 'İznim için açıklama']
+  ]);
+  await p.click('#btn-yeni');
+  assert.match(await p.innerText('#takvim-satirlari'),/İznim için açıklama/);
+  assert.ok(await p.isDisabled('[data-gun="15"][data-durum=yonetici][data-tur=yillik]'));
+  await p.fill('#inp-not','Gönderilmeden silinecek taslak');
+  p.once('dialog',d=>d.accept());
+  await p.click('#btn-cikis');
+  await p.waitForSelector('#kart-kimlik');
+  assert.equal(await p.inputValue('#inp-not'),'');
+  assert.equal(await p.textContent('#yonetici-satirlari'),'');
+  assert.ok(await p.isHidden('#yonetici-gunleri'));
 });
 
 const izinTurleri = [
@@ -1537,6 +1656,318 @@ portalTest('Silme kesilirse, farklı kayıt dönerse veya defter kapanırsa kay�
   assert.equal(await p.locator('.gun:enabled').count(), 0);
 });
 
+async function kisitEkrani(t) {
+  const {p} = await sayfa(t, '/index.html');
+  await p.setViewportSize({width: 1180, height: 960});
+  await p.evaluate(() => {
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('main-app').style.display = 'block';
+    document.getElementById('step-1').classList.remove('active');
+    document.getElementById('step-4').classList.add('active');
+    getYilAy = () => ({yil: 2027, ay: 1});
+    document.getElementById('inp-aragun').value = '2';
+    personelListesi = Array.from({length:7}, (_, i) => ({id:i+1, ad:'Test ' + (i+1)}));
+    gorevler = [{ad:'KVC',ozel:true}, {ad:'Ameliyathane',ozel:true}];
+    window.kayitlar = 0;
+    kaydet = () => { window.kayitlar++; };
+    selectleriGuncelle();
+  });
+  return p;
+}
+
+portalTest('Kısıt kartı fareyle ikinci sıradan sona taşınır, gruplama ve oklar planı değiştirmez', async t => {
+  const p = await kisitEkrani(t);
+  const imza = await p.evaluate(() => {
+    gorevKisitlamalari = ['Ameliyathane','KVC','Ameliyathane','KVC'].map((gorevAdi,i) => ({
+      personelId:i+1, gorevAdi, exclusive:false, ...(i === 1 ? {nobetSayisi:{min:4,max:5}} : {})
+    }));
+    hedeflerImzasi = cozumGirdiImzasiOlustur();
+    aktifPlanHash = 'test-plani';
+    gorevKisitlamaListesiGuncelle();
+    document.querySelector('#gorev-kisitlama-liste').scrollIntoView({block:'center'});
+    return hedeflerImzasi;
+  });
+  const isimler = () => p.locator('.kisit-ad').allTextContents();
+  const tasima = async (bas, son, iptal = false) => {
+    const kaynak = await p.locator('.kisit-ad').nth(bas).boundingBox();
+    const hedef = await p.locator('.kisit-kart').nth(son).boundingBox();
+    await p.mouse.move(kaynak.x + 4, kaynak.y + 5);
+    await p.mouse.down();
+    await p.mouse.move(hedef.x + 100, hedef.y + hedef.height * (son > bas ? .85 : .15), {steps:8});
+    assert.equal(await p.locator('.kisit-surukleme').count(), 1);
+    if (iptal) await p.keyboard.press('Escape');
+    await p.mouse.up();
+    assert.equal(await p.locator('.kisit-surukleme, [data-birak], .tasiniyor').count(), 0);
+  };
+  await tasima(1,3,true);
+  assert.equal(await p.evaluate(() => kayitlar),0);
+  await tasima(1,3);
+  assert.deepEqual(await isimler(), ['Test 1','Test 3','Test 4','Test 2']);
+  assert.deepEqual(await p.evaluate(() => veriPaketiOlustur(2027,1).kisitlamaSirasi), ['1','3','4','2']);
+  await tasima(3,0);
+  await p.click('#kisitlama-araclar button');
+  assert.deepEqual(await isimler(), ['Test 2','Test 4','Test 1','Test 3']);
+  await p.getByRole('button', {name:'Test 2 aşağı taşı'}).press('Enter');
+  assert.deepEqual(await isimler(), ['Test 4','Test 2','Test 1','Test 3']);
+  assert.deepEqual(await p.evaluate(() => [kayitlar,cozumGirdiImzasiOlustur(),hedeflerBayatMi(),aktifPlanHash]),[4,imza,false,'test-plani']);
+  await p.locator('.kisit-kart input').first().check();
+  assert.equal(await p.evaluate(() => gorevKisitlamalari[3].exclusive),true);
+  await p.locator('.kisit-sil').nth(2).click();
+  assert.deepEqual(await isimler(), ['Test 4','Test 2','Test 3']);
+  assert.deepEqual(await p.evaluate(() => gorevKisitlamalari.map(k => k.personelId)),[2,3,4]);
+  await p.locator('.kisit-kart').nth(1).getByText('Düzenle').click();
+  assert.equal(await p.inputValue('#kisitlama-personel'),'2');
+  assert.equal(await p.inputValue('#kisitlama-max'),'5');
+  await p.fill('#kisitlama-max','');
+  await p.click('#kisitlama-kaydet');
+  assert.deepEqual(await p.evaluate(() => gorevKisitlamalari[0].nobetSayisi),{min:4,max:4});
+  assert.deepEqual(await isimler(), ['Test 4','Test 2','Test 3']);
+});
+
+portalTest('Kısıt kartı uzun listede ekran kenarından kaydırarak taşınır, telefonda tutamaç çalışır', async t => {
+  const p = await kisitEkrani(t);
+  await p.setViewportSize({width:1180,height:700});
+  const baslangic = await p.evaluate(() => {
+    personelListesi = Array.from({length:19}, (_,i) => ({id:i+1, ad:'Test '+(i+1)}));
+    gorevKisitlamalari = personelListesi.map(({id}) => ({
+      personelId:id, gorevAdi:id === 2 || id > 16 ? 'KVC' : 'Ameliyathane', exclusive:false
+    }));
+    gorevKisitlamaListesiGuncelle();
+    document.querySelector('#gorev-kisitlama-liste').scrollIntoView({block:'start'});
+    return window.scrollY;
+  });
+  const kaynak = await p.locator('.kisit-ad').nth(1).boundingBox();
+  await p.mouse.move(kaynak.x+5,kaynak.y+5);
+  await p.mouse.down();
+  await p.mouse.move(kaynak.x+5,693,{steps:5});
+  await p.waitForSelector('.kisit-kart:last-child[data-birak="sonra"]');
+  await p.waitForFunction(() => document.querySelector('.kisit-kart:last-child').getBoundingClientRect().bottom <= 694);
+  assert.ok(await p.evaluate(() => window.scrollY) > baslangic + 700);
+  await p.mouse.up();
+  assert.deepEqual((await p.locator('.kisit-ad').allTextContents()).slice(-4),['Test 17','Test 18','Test 19','Test 2']);
+  await p.setViewportSize({width:390,height:844});
+  await p.locator('.kisit-kart').last().evaluate(e=>e.scrollIntoView({block:'end'}));
+  const tut = await p.locator('.kisit-tut').last().boundingBox();
+  const hedef = await p.locator('.kisit-kart').nth(17).boundingBox();
+  const cdp = await p.context().newCDPSession(p);
+  const dokun = (type,y) => cdp.send('Input.dispatchTouchEvent',{
+    type,touchPoints:type === 'touchEnd' ? [] : [{x:tut.x+tut.width/2,y}]
+  });
+  await dokun('touchStart',tut.y+tut.height/2);
+  await dokun('touchMove',hedef.y+12);
+  await dokun('touchEnd');
+  assert.deepEqual((await p.locator('.kisit-ad').allTextContents()).slice(-2),['Test 2','Test 19']);
+  assert.equal(await p.evaluate(() => kayitlar),2);
+});
+
+portalTest('Yedek havuzu yalnız seçilen görev için sayı alır, önizleme, düzeltme ve silme çalışır', async t => {
+  const p = await kisitEkrani(t);
+  await p.evaluate(() => {
+    personelListesi = Array.from({length:13}, (_, i) => ({id:i+1, ad:'Test ' + (i+1)}));
+    gorevler = [{ad:'2 Eylül', ozel:true},{ad:'Ameliyathane', ozel:true}];
+    gorevKisitlamalari = personelListesi.slice(0,4).map(({id}) => ({
+      personelId:id, gorevAdi:'2 Eylül', exclusive:false, nobetSayisi:{min:4,max:4}
+    }));
+    selectleriGuncelle();
+    aktifPlanHash = 'onceki';
+  });
+  await p.selectOption('#havuz-gorev-select','2 Eylül');
+  assert.equal(await p.locator('#havuz-personel-select option:disabled').count(),4);
+  await p.selectOption('#havuz-personel-select',Array.from({length:9},(_,i)=>String(i+5)));
+  await p.fill('#havuz-min','2');
+  await p.fill('#havuz-max','1');
+  await p.click('#havuz-kaydet');
+  assert.match(await p.innerText('#havuz-ozet'),/küçük olamaz/);
+  assert.equal(await p.evaluate(()=>aktifPlanHash),'onceki');
+  await p.fill('#havuz-min','1');
+  await p.fill('#havuz-max','2');
+  assert.match(await p.innerText('#havuz-ozet'), /15 nöbet kalır.*6 kişiye 2, 3 kişiye 1/);
+  await p.click('#havuz-kaydet');
+  assert.equal(await p.evaluate(()=>aktifPlanHash),null);
+  assert.match(await p.innerText('#havuz-mevcut-liste'),/9 yedek · Kişi başına 1–2 nöbet/);
+  assert.deepEqual(await p.evaluate(()=>gorevHavuzSinirlari),{'2 Eylül':{min:1,max:2}});
+  assert.match(await p.innerText('#gorev-kisitlama-liste'),/Bu görevde kişi başına 1–2 nöbet/);
+  await p.selectOption('#havuz-gorev-select','Ameliyathane');
+  assert.equal(await p.inputValue('#havuz-min'),'');
+  assert.equal(await p.inputValue('#havuz-max'),'');
+  await p.click('.gorev-havuzu-duzenle');
+  assert.equal(await p.inputValue('#havuz-max'),'2');
+  assert.equal(await p.locator('#havuz-personel-select option:checked').count(),9);
+  await p.check('#kisitlama-exclusive');
+  await p.click('#havuz-kaydet');
+  assert.match(await p.innerText('#havuz-ozet'),/kendi aralarında/);
+  await p.uncheck('#kisitlama-exclusive');
+  await p.fill('#havuz-min','');
+  await p.click('#havuz-kaydet');
+  assert.deepEqual(await p.evaluate(()=>gorevHavuzSinirlari),{'2 Eylül':{max:2}});
+  await p.fill('#havuz-max','');
+  await p.click('#havuz-kaydet');
+  assert.deepEqual(await p.evaluate(()=>gorevHavuzSinirlari),{});
+  assert.equal(await p.evaluate(()=>gorevHavuzlari['2 Eylül'].length),9);
+  await p.fill('#havuz-min','1');
+  await p.fill('#havuz-max','2');
+  await p.click('#havuz-kaydet');
+  await gorunum(p,'yedek-havuzu',390,'#yedek-havuz');
+  await gorunum(p,'yedek-havuzu',1120,'#yedek-havuz');
+  await p.click('.gorev-havuzu-sil');
+  assert.deepEqual(await p.evaluate(()=>[gorevHavuzlari,gorevHavuzSinirlari]),[{},{}]);
+});
+
+portalTest('Günlük destek iki taşmayı, fiziksel sütunu, kişi yetkisini ve gerçek çizelgeyi izler', async t => {
+  const p = await kisitEkrani(t);
+  await p.evaluate(() => {
+    gorevler = ['KVC','Mavi Kod','Ameliyathane #1','Ameliyathane #2','Ameliyathane #3']
+      .map((ad,id) => ({id, ad, ozel:true, baseName:ad.split(' #')[0]}));
+    document.getElementById('inp-gunluk').value = '5';
+    personelListesi = Array.from({length:12},(_, i)=>({id:i+1, ad:'Test ' + (i+1)}));
+    gorevKisitlamalari = personelListesi.slice(1).map(({id}) => ({
+      personelId:id, gorevAdi:'KVC', tasmaGorevi:'Ameliyathane', exclusive:true, nobetSayisi:{min:4,max:5}
+    }));
+    selectleriGuncelle();
+  });
+  await p.selectOption('#kisitlama-personel','1');
+  await p.selectOption('#kisitlama-gorev','KVC');
+  await p.selectOption('#kisitlama-tasma','Mavi Kod');
+  await p.selectOption('#kisitlama-tasma-ikinci','Ameliyathane');
+  await p.check('input[name=kisit-mod][value=sayi]');
+  await p.fill('#kisitlama-min','4');
+  await p.fill('#kisitlama-max','5');
+  await p.click('#kisitlama-kaydet');
+  assert.match(await p.innerText('.kisit-kart:last-child'), /Mavi Kod veya Ameliyathane/);
+  await p.selectOption('#kisitlama-personel','1');
+  assert.equal(await p.inputValue('#kisitlama-tasma-ikinci'),'Ameliyathane');
+  await p.click('#kisitlama-vazgec');
+  await p.evaluate(() => { aktifPlanHash='eski'; window.imza = cozumGirdiImzasiOlustur(); });
+  await p.selectOption('#ekip-ana','KVC');
+  await p.selectOption('#ekip-ilk',{label:'Mavi Kod'});
+  await p.selectOption('#ekip-ikinci',{label:'Mavi Kod'});
+  assert.equal(await p.isDisabled('#ekip-kaydet'),true);
+  await p.selectOption('#ekip-ikinci',{label:'Ameliyathane · 3. sütun'});
+  assert.match(await p.innerText('#ekip-ozet'),/62 nöbet gerekir.*60 nöbet.*29 gün.*Mavi Kod için 1 kişi/);
+  await p.evaluate(()=>{ personelListesi[0].yetkiliGorevler = ['KVC','Ameliyathane']; ekipOzetGuncelle(); });
+  assert.equal(await p.isDisabled('#ekip-kaydet'),true);
+  await p.evaluate(()=>{ delete personelListesi[0].yetkiliGorevler; ekipOzetGuncelle(); });
+  await p.click('#ekip-kaydet');
+  assert.equal(await p.evaluate(()=>aktifPlanHash),null);
+  assert.ok(await p.evaluate(()=>imza !== cozumGirdiImzasiOlustur()));
+  const tercihler = [{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane',slotIdx:4}];
+  assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{KVC:tercihler});
+  await p.selectOption('#ekip-ana','');
+  await p.click('.ekip-duzenle');
+  assert.equal(await p.inputValue('#ekip-ikinci'),JSON.stringify(tercihler[1]));
+  await p.locator('#ekip-destek').evaluate(e=>e.scrollIntoView({block:'center'}));
+  await gorunum(p,'ekip-destek',390,'#ekip-destek');
+  await gorunum(p,'ekip-destek',1120,'#ekip-destek');
+  await p.selectOption('#manuel-personel','1');
+  await p.fill('#manuel-gun','10');
+  await p.selectOption('#manuel-gorev','4');
+  await p.click('[onclick="manuelAtamaEkle()"]');
+  assert.deepEqual(await p.evaluate(()=>[manuelAtamalar.length,kisitlamaIstisnalari.length]),[1,0]);
+  assert.equal(await p.evaluate(()=>ortoolsOnKontrolYap(31,2).kritik.some(k=>k.includes('kisitli gorev disi'))),false);
+  const rapor = await p.evaluate(()=> ekipOzetHtml({1:{0:1,4:2},2:{0:3,1:1},3:{0:4},4:{0:5,3:7},5:{1:1}},gorevler,5));
+  assert.match(rapor,/3\/5 gün/);
+  assert.match(rapor,/Mavi Kod · 1 gün.*Ameliyathane · 3. sütun · 1 gün.*Diğer sütunlar · 1 gün/);
+  assert.match(rapor,/Tek kişi kalan günler \(1\) · 3/);
+  assert.match(rapor,/Ana görevde ekip üyesi olmayan günler \(1\) · 5/);
+  await p.evaluate(()=>{ gorevler.pop(); ekipKayitlariniGuncelle(); });
+  assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{KVC:[tercihler[0]]});
+  await p.click('.ekip-sil');
+  assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{});
+  assert.equal(await p.evaluate(()=>gorevKisitlamalari.length),12);
+});
+
+portalTest('Kısıt sayısı hedef, kapasite ve çözüm isteklerine aynı gider, görsel sıra ayrı kalır', async t => {
+  const p = await kisitEkrani(t);
+  await p.selectOption('#kisitlama-personel','1');
+  await p.selectOption('#kisitlama-gorev','KVC');
+  await p.check('input[name=kisit-mod][value=sayi]');
+  await p.fill('#kisitlama-min','4');
+  await p.fill('#kisitlama-max','5');
+  await p.click('#kisitlama-kaydet');
+  const istekler = await p.evaluate(async () => {
+    gorevler.push({ad:'Mavi Kod',ozel:true});
+    Object.assign(gorevKisitlamalari[0], {tasmaGorevi:'Mavi Kod', ikinciTasmaGorevi:'Ameliyathane'});
+    gorevKisitlamalari.push({personelId:2, gorevAdi:'KVC', exclusive:false});
+    ekipDestekleri = {KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane'}]};
+    gorevHavuzlari = {KVC:['3','4']};
+    gorevHavuzSinirlari = {KVC:{min:1,max:2}};
+    kisitlamaSirasi = ['2','1'];
+    document.getElementById('inp-gunluk').value = '3';
+    const giden = {};
+    const dur = new Error('Çözüm isteği yakalandı');
+    authFetch = async (adres, ayar) => {
+      giden[adres.split('/').pop()] = JSON.parse(ayar.body);
+      if (adres === BACKEND_URL_ORTOOLS) throw dur;
+      return {ok:true,status:200,json:async()=>({basari:true,durum:'FEASIBLE'})};
+    };
+    await hedefHesaplaOrtools();
+    try { await listeOlusturOrtools(2027,1,31,3,2); } catch (e) { if (e !== dur) throw e; }
+    giden.nobet_dagit = await listeOlusturEskiBackend(2027,1,31,3,2);
+    return giden;
+  });
+  assert.deepEqual(Object.keys(istekler), ['nobet_hedef_hesapla','nobet_kapasite','nobet_coz','nobet_dagit']);
+  for (const istek of Object.values(istekler)) {
+    assert.equal(istek.kisitlamaSirasi, undefined);
+    assert.deepEqual(istek.gorevHavuzSinirlari,{KVC:{min:1,max:2}});
+    assert.deepEqual(istek.ekipDestekleri,{KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane'}]});
+    assert.equal(istek.gorevKisitlamalari[0].ikinciTasmaGorevi,'Ameliyathane');
+    assert.deepEqual(istek.gorevKisitlamalari.map(k => k.personelId), [1,2]);
+    assert.deepEqual(istek.gorevKisitlamalari[0].nobetSayisi, {min:4, max:5});
+    assert.equal(istek.gorevKisitlamalari[0].gunTipiDagilimi, null);
+    assert.equal(istek.gorevKisitlamalari[1].nobetSayisi, undefined);
+  }
+});
+
+portalTest('Kısıt sayısı yalnız seçiliyken kaydolur, geçersiz aralık ve müsaitlik aşımı engellenir', async t => {
+  const p = await kisitEkrani(t);
+  await p.evaluate(() => {personelListesi[0].mazeretler = [2,9,16,23,30];});
+  await p.selectOption('#kisitlama-personel','1');
+  await p.selectOption('#kisitlama-gorev','KVC');
+  await p.check('input[name=kisit-mod][value=tip]');
+  await p.fill('#kisitlama-gt-cmt','2');
+  await p.check('input[name=kisit-mod][value=sayi]');
+  assert.ok(await p.isHidden('#kisitlama-tip'));
+  assert.ok(await p.isHidden('#kisitlama-otomatik'));
+  for (const [min,max] of [['',''],['0',''],['4.5',''],['4','3'],['4','3.5'],['20','']]) {
+    await p.fill('#kisitlama-min',min);
+    await p.fill('#kisitlama-max',max);
+    await p.click('#kisitlama-kaydet');
+    assert.equal(await p.locator('.kisit-kart').count(),0);
+  }
+  assert.match(await p.textContent('#kisitlama-sayi-ozet'),/en fazla/);
+  await p.fill('#kisitlama-min','4');
+  await p.fill('#kisitlama-max','5');
+  await p.click('#kisitlama-kaydet');
+  assert.deepEqual(await p.evaluate(() => gorevKisitlamalari[0]),{
+    personelId:1,gorevAdi:'KVC',exclusive:false,gunTipiDagilimi:null,tasmaGorevi:null,nobetSayisi:{min:4,max:5}
+  });
+  await p.evaluate(() => {
+    gorevKisitlamalari = personelListesi.map(({id}) => ({...gorevKisitlamalari[0],personelId:id}));
+    gorevKisitlamaListesiGuncelle();
+  });
+  await p.check('#kisitlama-exclusive');
+  assert.match(await p.textContent('.kisit-ozet'), /31 nöbet.*28–35 nöbet.*3 kişiye 5, 4 kişiye 4 nöbet/);
+  await p.selectOption('#kisitlama-personel','2');
+  await p.check('input[name=kisit-mod][value=tip]');
+  await p.fill('#kisitlama-gt-cmt','1');
+  await p.click('#kisitlama-kaydet');
+  assert.equal(await p.evaluate(() => gorevKisitlamalari[1].nobetSayisi),undefined);
+  assert.equal(await p.evaluate(() => gorevKisitlamalari[1].gunTipiDagilimi.cmt),1);
+  await p.selectOption('#kisitlama-personel','2');
+  await p.check('input[name=kisit-mod][value=otomatik]');
+  await p.click('#kisitlama-kaydet');
+  assert.equal(await p.evaluate(() => gorevKisitlamalari[1].gunTipiDagilimi),null);
+  await p.selectOption('#kisitlama-personel','1');
+  await p.locator('#kisitlama-gun-tipi-panel').evaluate(el => el.scrollIntoView({block:'center'}));
+  for (const w of [1180,390,320]) {
+    await p.setViewportSize({width:w,height:850});
+    await p.locator('#kisitlama-gun-tipi-panel').evaluate(el => el.scrollIntoView({block:'start'}));
+    await gorunum(p, 'kisit-sayisi', w, '#kisitlama-gun-tipi-panel');
+    await p.locator('#gorev-kisitlama-liste').evaluate(el => el.scrollIntoView({block:'start'}));
+    await gorunum(p, 'kisit-kartlar', w, '#gorev-kisitlama-liste');
+  }
+});
+
 portalTest('Yönetici bildirimleri süzer, eşleşmeyen kişiyi seçer ve mevcut izin değişikliğini görür', async t => {
   const {p} = await sayfa(t, '/index.html');
   await p.evaluate(() => {
@@ -1567,6 +1998,30 @@ portalTest('Yönetici bildirimleri süzer, eşleşmeyen kişiyi seçer ve mevcut
   assert.equal(await p.evaluate(() => window.testKayitSayisi), 0);
   await p.keyboard.press('Escape');
   assert.equal(await p.locator('#portal-modal').count(), 0);
+});
+
+portalTest('Elle eklenen günlerin eksik ve tekrarlı sicilleri yöneticiye bildirilir', async t => {
+  const {p} = await sayfa(t,'/index.html');
+  await p.evaluate(() => {
+    personelListesi = [
+      {id:1,ad:'Eksik Sicil',nobetIzinleri:[4]},
+      {id:2,ad:'Çift Sicil',sicil:'03',yillikIzinler:[7]},
+      {id:3,ad:'Diğer',sicil:'03'},
+      {id:4,ad:'Personel Bildirimi',mazeretler:[5]},
+      {id:5,ad:'Tekil Sicil',sicil:'05',mazeretler:[6]}
+    ];
+    portalIzleri = [{pid:4,ref:'MZ5ABC',gunler:[5]}];
+    portalModalCiz(2027,1);
+  });
+  const uyari = await p.innerText('#portal-elle-uyari');
+  assert.match(uyari,/2 kişinin.*Eksik Sicil, Çift Sicil/);
+  assert.doesNotMatch(uyari,/Personel Bildirimi|Tekil Sicil/);
+  await p.evaluate(() => {
+    personelListesi[0].sicil = '01';
+    personelListesi[1].sicil = '02';
+    portalModalCiz(2027,1);
+  });
+  assert.ok(await p.isHidden('#portal-elle-uyari'));
 });
 
 portalTest('Mazeret defteri seçilen ayın Türkiye saatlerini kaydeder, yeniden okur ve onayla kapatır', async t => {

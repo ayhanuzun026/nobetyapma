@@ -18,6 +18,7 @@ from utils import (
     GUN_TIPLERI, JS_MAX_SAFE_INTEGER,
 )
 from kapasite import kapasite_hesapla
+from kadro_portal import ADMIN_UIDLER
 from http_helpers import _cors_preflight, _json_response, _error_response
 from solve_strategy import solve_with_diagnostics
 from preflight_analyzer import analyze_preflight
@@ -1422,12 +1423,6 @@ def debug_event_log(req: https_fn.Request) -> https_fn.Response:
 # kadro_portal.py. Kadro yükleme ve yönetici mazeret işlemleri Firebase ID
 # token ve yönetici UID listesiyle korunur.
 
-# firestore.rules içindeki isAdmin() listesiyle AYNI tutulmalıdır.
-ADMIN_UIDLER = frozenset({
-    "TJg6pfV9NdU4exBfRrqeaYRWigC3",
-})
-
-
 def _admin_mi(req) -> str | None:
     """Firebase ID token'ı doğrular ve UID'yi admin allowlist'te arar."""
     header = req.headers.get("Authorization", "") or ""
@@ -1545,8 +1540,9 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         logger.warning("Mesai tercihleri okunamadı (%s)", type(exc).__name__)
         sonuc.update(tercihler=[], tercihlerEksik=True)
     takvim_eksik = False
+    cizelgeler = {}
     try:
-        aylar = kp.bildirim_donemleri()
+        aylar = kp.bildirim_donemleri(cizelgeler)
     except Exception as exc:
         logger.warning("Portal dönemleri okunamadı (%s)", type(exc).__name__)
         aylar = []
@@ -1558,11 +1554,19 @@ def kadro_dogrula(req: https_fn.Request) -> https_fn.Response:
         logger.warning("Portal takvimi okunamadı (%s)", type(exc).__name__)
         bildirimler = []
         takvim_eksik = True
+    eklemeler = []
+    if cizelgeler and not takvim_eksik:
+        try:
+            eklemeler = kp.yonetici_eklemeleri(sonuc["token"], bildirim_id, cizelgeler, bildirimler)
+        except Exception as exc:
+            logger.warning("Yönetici günleri okunamadı (%s)", type(exc).__name__)
+            takvim_eksik = True
     yanit = _portal_yaniti({
         **sonuc,
         "sunucuZamani": int(kp._simdi().timestamp() * 1000),
         "aylar": aylar,
         "bildirimler": bildirimler,
+        "yoneticiEklemeleri": eklemeler,
         "takvimEksik": takvim_eksik,
         "turlar": list(kp.GECERLI_TURLER),
     }, status=200)

@@ -63,6 +63,7 @@ class PortalEmulatorTest(unittest.TestCase):
         db = SimpleNamespace(
             collection=alan.collection,
             transaction=self.client.transaction,
+            get_all=self.client.get_all,
             write_option=self.client.write_option,
             batch=self.client.batch,
         )
@@ -361,10 +362,11 @@ class PortalEmulatorTest(unittest.TestCase):
             self.assertTrue(self._yaz(pid, [izin], ip, simdi, kaynak, sil=True)[0]["silindi"])
             self.assertEqual(kp.takvim_bildirimleri(pid), [])
 
-    def test_gunluk_uc_paket_ayri_notlar_ve_eszamanli_tek_gun_duzeltmesi(self):
+    def test_gunluk_bes_paket_ayri_notlar_ve_eszamanli_tek_gun_duzeltmesi(self):
         pid, satirlar, ip, simdi = self._paket()
         ilk = self._yaz(pid, [satirlar[1]], ip, simdi)[0]
-        for metin in ("Bir", "İki"):
+        metinler = ("Bir", "İki", "Üç", "Dört")
+        for metin in metinler:
             notu = {**satirlar[1], "gunler": [], "not": metin}
             ikinci = self._yaz(pid, [notu], ip, simdi)[0]
             self.assertFalse(ikinci["tekrar"])
@@ -373,7 +375,8 @@ class PortalEmulatorTest(unittest.TestCase):
         with self.assertRaises(kp.BildirimEngeli) as hata:
             self._yaz(pid, [satirlar[0]], ip, simdi)
         self.assertEqual(hata.exception.durum, 429)
-        self.assertEqual(kp.hiz_sayac(pid, "20261215"), 3)
+        self.assertIn("Günlük 5 yeni gönderim", str(hata.exception))
+        self.assertEqual(kp.hiz_sayac(pid, "20261215"), 5)
         yeni = {"tur": "nobetizni", "gunler": [3], "yil": 2026, "ay": 12}
         kaynak = kp.duzeltme_dogrula(ilk, 2026, 12)
         yanitlar = _iki_istek(lambda: self._yaz(pid, [yeni], ip, simdi, kaynak, tek_gun=True)[0])
@@ -381,8 +384,13 @@ class PortalEmulatorTest(unittest.TestCase):
         self.assertEqual(yanitlar[0]["kalan"], yanitlar[1]["kalan"])
         self.assertNotIn("not", yanitlar[0]["kalan"])
         self.assertEqual(kp.hiz_sayac("duzeltme:test", "202612151000"), 1)
+        self.assertEqual(kp.hiz_sayac(pid, "20261215"), 5)
         self.assertCountEqual([(k["gunler"], k.get("not")) for k in kp.takvim_bildirimleri(pid)],
-                              [([], "Bir"), ([], "İki"), ([5], "not"), ([3], None)])
+                              [([], metin) for metin in metinler] + [([5], "not"), ([3], None)])
+        self.db.collection("mazeret_donemleri").document("2027-01").update({"bitis": simdi + timedelta(days=1)})
+        gece = (simdi + timedelta(days=1)).replace(hour=0)
+        self.assertFalse(self._yaz(pid, [satirlar[0]], ip, gece)[0]["tekrar"])
+        self.assertEqual(kp.hiz_sayac(pid, "20261216"), 1)
 
     def test_takvim_yenileme_yalniz_gecerli_hesaba_ait_bildirimleri_dondurur(self):
         pid, satirlar, ip, simdi = self._paket()
@@ -396,7 +404,8 @@ class PortalEmulatorTest(unittest.TestCase):
             **satirlar[1], "kadroDocId": kimlik, "durum": "onaylandi", "referans": "ABC234", "not": "Başka kişi"})
         token = kp.token_uret(kimlik, "f" * 32)
         takvim = kp.takvimi_yenile(token)
-        self.assertEqual(set(takvim), {"ok", "aylar", "bildirimler", "sunucuZamani"})
+        self.assertEqual(set(takvim), {"ok", "aylar", "bildirimler", "yoneticiEklemeleri", "sunucuZamani"})
+        self.assertEqual(takvim["yoneticiEklemeleri"], [])
         self.assertEqual(takvim["bildirimler"], kp.takvim_bildirimleri(pid))
         self.assertEqual(len(takvim["aylar"]), 3)
         self.assertNotIn("Başka kişi", str(takvim))
@@ -404,6 +413,63 @@ class PortalEmulatorTest(unittest.TestCase):
         with self.assertRaises(kp.BildirimEngeli) as hata:
             kp.takvimi_yenile(token)
         self.assertEqual(hata.exception.durum, 401)
+
+    def test_yonetici_gunleri_yalniz_dogru_kisiye_gorunur_ve_eski_taslakla_ezilemez(self):
+        pid, satirlar, ip, simdi = self._paket()
+        self._yaz(pid, [satirlar[1]], ip, simdi)
+        kimlik = "a" * 64
+        kadro = {"ad": "P1", "sicil": "007", "aktif": True}
+        self.db.collection("kadro").document(kimlik).set(kadro)
+        self.db.collection(ph.HESAPLAR).document(kimlik).set({
+            "sifre": True, "surum": "f" * 32, "bag": kp.kadro_bagi(kadro), "bildirimId": pid,
+        })
+        token = kp.token_uret(kimlik, "f" * 32)
+        uid = next(iter(kp.ADMIN_UIDLER))
+        donem = self.db.collection("mazeret_donemleri").document("2026-12")
+        donem.update({"guncelleyen": uid})
+        ay = self.db.collection("users").document(uid).collection("months").document("2026_12")
+        self.addCleanup(ay.delete)
+        kisi = {"id": 1, "ad": "P1", "sicil": "007", "mazeretler": [3, 5, 7, 9],
+                "nobetIzinleri": [8], "yillikIzinler": [10], "sabitler": [18]}
+        diger = {"id": 2, "ad": "P1", "sicil": "008", "mazeretler": [19]}
+        ay.set({"ayarlar": {"yil": "2026", "ay": "12"}, "personelListesi": [kisi, diger],
+                "portalIzleri": [{"pid": "1", "ref": "ESKI99", "gunler": [9]}]})
+        ekler = [{"yil": 2026, "ay": 12, "gunler": [gun], "tur": tur}
+                 for gun, tur in [(7, "mazeret"), (8, "nobetizni"), (10, "yillik")]]
+        cizelgeler = {}
+        donemler = kp.bildirim_donemleri(cizelgeler)
+        self.assertEqual(cizelgeler, {(2026, 12): uid})
+        self.assertNotIn(uid, str(donemler))
+        kayitlar = kp.takvim_bildirimleri(pid)
+        self.assertEqual(kp.yonetici_eklemeleri(token, pid, cizelgeler, kayitlar), ekler)
+        takvim = kp.takvimi_yenile(token)
+        self.assertEqual(takvim["yoneticiEklemeleri"], ekler)
+        self.assertEqual(takvim["bildirimler"], kayitlar)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz(kimlik, [dict(satirlar[1], gunler=[6, 8])], ip, simdi)
+        self.assertEqual((hata.exception.durum, hata.exception.kod), (409, "YONETICI_GUNU"))
+        self.assertEqual(kp.takvim_bildirimleri(pid), kayitlar)
+        self._yaz(kimlik, [dict(satirlar[1], gunler=[], **{"not": "8 için açıklama"})], ip, simdi)
+        self.assertEqual(len(kp.takvimi_yenile(token)["bildirimler"]), 2)
+
+        # Defter kapalıyken de değişiklikler ay kaydından tekrar okunur.
+        donem.update({"baslangic": simdi - timedelta(hours=2), "bitis": simdi - timedelta(hours=1)})
+        ay.update({"personelListesi": [dict(kisi, mazeretler=[], nobetIzinleri=[], yillikIzinler=[7])]})
+        def guncel():
+            return kp.takvimi_yenile(token)["yoneticiEklemeleri"]
+        self.assertEqual(guncel(), [dict(ekler[0], tur="yillik")])
+        cakisan = self.db.collection("kadro").document("b" * 64)
+        cakisan.set(kadro)
+        self.assertEqual(guncel(), [])
+        cakisan.update({"aktif": False})
+        self.assertEqual(guncel(), [dict(ekler[0], tur="yillik")])
+        for liste in ([dict(kisi, ad="Başka Kişi")], [dict(kisi, sicil="")],
+                      [kisi, dict(diger, sicil="007")], [kisi, dict(diger, id="1")], []):
+            ay.update({"personelListesi": liste})
+            self.assertEqual(guncel(), [])
+        ay.update({"personelListesi": [kisi]})
+        donem.update({"guncelleyen": "tanimsiz"})
+        self.assertEqual(guncel(), [])
 
     def _yonetici_secimi(self):
         pid, satirlar, ip, simdi = self._paket()

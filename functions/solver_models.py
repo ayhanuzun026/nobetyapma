@@ -57,6 +57,29 @@ class SolverPersonel:
     # Örnek: {"AMATEM": {"hici": 2, "cum": 1, ...}}
     gorev_gun_tipi_dagilimlari: Dict[str, Dict[str, int]] = field(default_factory=dict)
     kisitli_exclusive: bool = False
+    # Kısıtlar ekranında seçilen aylık toplam. Manuel ve taşma nöbetleri dahildir.
+    kisit_nobet_sayisi: Optional[tuple[int, int]] = None
+    # Her yedek görev kendi sayılır. Aynı kişinin diğer görevlerini sınırlamaz.
+    yedek_sinirlari: Dict[str, tuple[int, int]] = field(default_factory=dict)
+    ikinci_tasma_gorevi: Optional[str] = None
+    # None = kapalı. Açık ekipte her tercih (rol, isteğe bağlı fiziksel sütun).
+    ekip_destegi: Optional[tuple[tuple[str, Optional[int]], ...]] = None
+
+
+def kisit_nobet_araligi(kisit):
+    """Gün tipi vermeden belirlenen kesin sayıyı veya kapalı aralığı doğrula."""
+    if not isinstance(kisit, dict) or kisit.get("nobetSayisi") is None:
+        return None
+    sayi = kisit["nobetSayisi"]
+    if (not isinstance(sayi, dict) or set(sayi) != {"min", "max"}
+            or any(type(n) is not int for n in sayi.values())
+            or not 1 <= sayi["min"] <= sayi["max"] <= 31):
+        raise ValueError("Nöbet sayısı 1 ile 31 arasında tam sayı olmalı. Üst sınır alt sınırdan küçük olamaz.")
+    if kisit.get("gunTipiDagilimi") is not None:
+        raise ValueError("Nöbet sayısı ile gün tipi dağılımından yalnızca birini seçin.")
+    if not isinstance(kisit.get("gorevAdi"), str) or not kisit["gorevAdi"].strip():
+        raise ValueError("Nöbet sayısı girmek için görev seçin.")
+    return sayi["min"], sayi["max"]
 
 
 def gorev_rol_adi(rol) -> str:
@@ -82,12 +105,12 @@ def kapali_roller(personeller, kisitlamalar=None) -> Set[str]:
     return roller
 
 
-def kisitli_goreve_uygun(rol, ana, tasma, istisnalar):
-    return not ana or rol in (ana, tasma) or rol in istisnalar
+def kisitli_goreve_uygun(rol, ana, tasma, istisnalar, ikinci_tasma=None):
+    return not ana or rol in (ana, tasma, ikinci_tasma) or rol in istisnalar
 
 
-def exclusive_goreve_uygun(rol, ana, tasma, kapali, exclusive, yetkiler, havuz_uyesi):
-    if rol in (ana, tasma):
+def exclusive_goreve_uygun(rol, ana, tasma, kapali, exclusive, yetkiler, havuz_uyesi, ikinci_tasma=None):
+    if rol in (ana, tasma, ikinci_tasma):
         return True
     if rol in kapali:
         return False

@@ -118,6 +118,8 @@ def _kapasite_hedefleri(
         ust_sinir = gun_sayisi
         if personel.max_nobet is not None:
             ust_sinir = min(ust_sinir, max(0, int(personel.max_nobet)))
+        if personel.kisit_nobet_sayisi:
+            ust_sinir = min(ust_sinir, personel.kisit_nobet_sayisi[1])
         hedef = {
             'hedef_toplam': ust_sinir,
             'hedef_tipler': {},

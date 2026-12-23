@@ -43,11 +43,16 @@ BILDIRIM_DURUMLARI = ("bekliyor", "onaylandi", "reddedildi")
 MAX_BILDIRIM_SAYISI = 93
 BILDIRIM_TTL_GUN = 400       # Firestore TTL alanı
 
+# firestore.rules içindeki isAdmin() listesiyle aynı tutulmalıdır.
+ADMIN_UIDLER = frozenset({"TJg6pfV9NdU4exBfRrqeaYRWigC3"})
+_DONEM_ALANLARI = ["yil", "ay", "baslangic", "bitis", "guncelleyen"]
+_GUN_ALANLARI = {"mazeret": "mazeretler", "yillik": "yillikIzinler", "nobetizni": "nobetIzinleri"}
+
 # Hız sınırları. Doğrulamada yalnız BAŞARISIZ denemeler sayılır (kendi şifresini
 # yanlış hatırlayan kişi kilitlenmesin). Yeni bildirim içeren her paket bir hak tüketir.
 DOGRULA_HATA_LIMIT = 6       # telefon başına / saat
 DOGRULA_IP_HATA_LIMIT = 20   # IP başına / saat
-BILDIR_TELEFON_LIMIT = 3     # telefon başına / gün
+BILDIR_TELEFON_LIMIT = 5     # kişi başına / Türkiye takvim günü
 BILDIR_IP_LIMIT = 10         # IP başına / saat
 DUZELTME_DAKIKA_LIMIT = 12   # düzeltmeler için kişi başına / dakika
 
@@ -206,17 +211,19 @@ def donem_acik_mi(belge_id: str, veri: dict, simdi: datetime) -> bool:
     return _donem_gecerli(belge_id, veri) and veri["baslangic"] <= simdi < veri["bitis"]
 
 
-def bildirim_donemleri() -> list[dict]:
+def bildirim_donemleri(cizelgeler=None) -> list[dict]:
     """Yönetici ve değişiklik kaydı bilgilerini döndürmeden tarihleri listele."""
-    sorgu = _db().collection("mazeret_donemleri").select(["yil", "ay", "baslangic", "bitis"])
-    return _donem_ozetleri(sorgu.stream(retry=None, timeout=3.0))
+    sorgu = _db().collection("mazeret_donemleri").select(_DONEM_ALANLARI)
+    return _donem_ozetleri(sorgu.stream(retry=None, timeout=3.0), cizelgeler)
 
 
-def _donem_ozetleri(belgeler):
+def _donem_ozetleri(belgeler, cizelgeler=None):
     sonuc = []
     for doc in belgeler:
         veri = doc.to_dict()
         if _donem_gecerli(doc.id, veri):
+            if cizelgeler is not None and veri.get("guncelleyen") in ADMIN_UIDLER:
+                cizelgeler[veri["yil"], veri["ay"]] = veri["guncelleyen"]
             sonuc.append({
                 "yil": veri["yil"], "ay": veri["ay"],
                 "baslangic": int(veri["baslangic"].timestamp() * 1000),
@@ -465,28 +472,135 @@ def _takvim_ozetleri(belgeler, kadro_doc_id):
     return sorted(ozetler, key=lambda b: (b["yil"], b["ay"], b["gunler"], b["referans"]))
 
 
+def _takvim_oturumu(token):
+    oturum = token_dogrula(token)
+    if not oturum:
+        raise BildirimEngeli(401, "Oturumunuz sona erdi. Lütfen tekrar giriş yapın.")
+    return oturum
+
+
+def _takvim_kimligi(db, tx, oturum):
+    pid, surum = oturum
+    kadro_ref = db.collection("kadro").document(pid)
+    hesap_ref = db.collection("portal_hesaplari").document(pid)
+    kimlik = {d.reference.path: d.to_dict() or {} for d in tx.get_all([kadro_ref, hesap_ref])}
+    kadro, hesap = kimlik[kadro_ref.path], kimlik[hesap_ref.path]
+    sahip = hesap.get("bildirimId")
+    if not oturum_gecerli(kadro, hesap, surum) or not isinstance(sahip, str) or not sahip:
+        raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
+    return pid, kadro, sahip
+
+
+def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
+    """Yalnız tekil kimlikli satırdaki manuel günleri çıkar, personel verisi döndürme."""
+    ayarlar = veri.get("ayarlar")
+    satirlar = veri.get("personelListesi")
+    izler = veri.get("portalIzleri", [])
+    sicil = str(kadro.get("sicil") or "").strip()
+    if (not sicil or not isinstance(ayarlar, dict) or not isinstance(satirlar, list)
+            or not isinstance(izler, list)
+            or (str(ayarlar.get("yil")), str(ayarlar.get("ay"))) != (str(yil), str(ay))):
+        return []
+    adaylar = [p for p in satirlar if isinstance(p, dict) and str(p.get("sicil") or "").strip() == sicil]
+    if len(adaylar) != 1:
+        return []
+    kisi = adaylar[0]
+    pid = str(kisi.get("id", ""))
+    if (type(kisi.get("id")) not in (int, str) or not pid.strip()
+            or sum(isinstance(p, dict) and str(p.get("id")) == pid for p in satirlar) != 1
+            or not isinstance(kadro.get("ad"), str)
+            or not isinstance(kisi.get("ad"), str) or not normal_ad(kisi["ad"])
+            or normal_ad(kisi["ad"]) != normal_ad(kadro.get("ad"))):
+        return []
+    son = calendar.monthrange(yil, ay)[1]
+
+    def gunler(dizi):
+        if not isinstance(dizi, list):
+            return set()
+        return {int(g) for g in dizi if type(g) in (int, str)
+                and re.fullmatch(r"[0-9]{1,2}", str(g)) and 1 <= int(g) <= son}
+
+    # Düzeltme/silmeden sonra eski ay kopyasında kalan portal izleri de hariçtir.
+    aktarilan = {tur: set() for tur in _GUN_ALANLARI}
+    for iz in izler:
+        if not isinstance(iz, dict) or str(iz.get("pid")) != pid:
+            continue
+        tur = iz.get("tur") or "mazeret"
+        if not isinstance(tur, str) or tur not in _GUN_ALANLARI or not isinstance(iz.get("gunler"), list):
+            return []
+        aktarilan[tur].update(gunler(iz["gunler"]))
+    sonuc = []
+    for tur, alan in _GUN_ALANLARI.items():
+        secim = sorted(g for g in gunler(kisi.get(alan)) - aktarilan[tur] if (yil, ay, g) not in dolu)
+        if secim:
+            sonuc.append({"yil": yil, "ay": ay, "tur": tur, "gunler": secim})
+    return sonuc
+
+
+def _yonetici_eklerini_oku(db, tx, pid, kadro, cizelgeler, dolu):
+    """Yalnız yöneticinin tanımladığı defter aylarını ve oturumun sicilini kullan."""
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    sicil = kadro.get("sicil")
+    if not cizelgeler or not isinstance(sicil, str) or not sicil.strip():
+        return []
+    # Aynı sicille birden çok etkin hesap varsa günleri hiçbirine gösterme.
+    sorgu = db.collection("kadro").where(filter=FieldFilter("sicil", "==", sicil)).select(["aktif"])
+    if [d.id for d in tx.get(sorgu) if d.to_dict().get("aktif", True)] != [pid]:
+        return []
+    aylar = {}
+    refler = []
+    for (yil, ay), uid in cizelgeler.items():
+        if uid not in ADMIN_UIDLER or not 2000 <= yil <= 2200:
+            continue
+        ref = db.collection("users").document(uid).collection("months").document(f"{yil}_{ay}")
+        aylar[ref.path] = (yil, ay)
+        refler.append(ref)
+    if not refler:
+        return []
+    ekler = []
+    for belge in db.get_all(refler, transaction=tx, timeout=5.0,
+                            field_paths=["ayarlar.yil", "ayarlar.ay", "personelListesi", "portalIzleri"]):
+        if belge.exists and belge.reference.path in aylar:
+            yil, ay = aylar[belge.reference.path]
+            ekler.extend(_yonetici_gunleri(belge.to_dict(), kadro, yil, ay, dolu))
+    return sorted(ekler, key=lambda k: (k["yil"], k["ay"], k["gunler"]))
+
+
+def yonetici_eklemeleri(token, bildirim_id, cizelgeler, bildirimler):
+    from firebase_admin import firestore as fs
+
+    oturum = _takvim_oturumu(token)
+    db = _db()
+
+    @fs.transactional
+    def oku(tx):
+        pid, kadro, sahip = _takvim_kimligi(db, tx, oturum)
+        if sahip != bildirim_id:
+            raise BildirimEngeli(401, "Oturumunuz değişti. Lütfen tekrar giriş yapın.")
+        dolu = {t for b in bildirimler for t in _aktif_tarihler(b)}
+        return _yonetici_eklerini_oku(db, tx, pid, kadro, cizelgeler, dolu)
+
+    return oku(db.transaction(read_only=True))
+
+
 def takvimi_yenile(token):
     """Aynı anlık görüntüde oturumu ve yalnız hesap sahibinin takvimini oku."""
     from firebase_admin import firestore as fs
 
-    oturum = token_dogrula(token)
-    if not oturum:
-        raise BildirimEngeli(401, "Oturumunuz sona erdi. Lütfen tekrar giriş yapın.")
-    pid, surum = oturum
+    oturum = _takvim_oturumu(token)
     db = _db()
-    kadro_ref = db.collection("kadro").document(pid)
-    hesap_ref = db.collection("portal_hesaplari").document(pid)
 
     @fs.transactional
     def oku(tx):
-        kimlik = {d.reference.path: d.to_dict() or {} for d in tx.get_all([kadro_ref, hesap_ref])}
-        kadro, hesap = kimlik[kadro_ref.path], kimlik[hesap_ref.path]
-        sahip = hesap.get("bildirimId")
-        if not oturum_gecerli(kadro, hesap, surum) or not isinstance(sahip, str) or not sahip:
-            raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
-        donemler = db.collection("mazeret_donemleri").select(["yil", "ay", "baslangic", "bitis"])
-        return {"ok": True, "aylar": _donem_ozetleri(tx.get(donemler)),
-                "bildirimler": _takvim_ozetleri(tx.get(_takvim_sorgusu(db, sahip)), sahip),
+        pid, kadro, sahip = _takvim_kimligi(db, tx, oturum)
+        donemler = db.collection("mazeret_donemleri").select(_DONEM_ALANLARI)
+        cizelgeler = {}
+        aylar = _donem_ozetleri(tx.get(donemler), cizelgeler)
+        bildirimler = _takvim_ozetleri(tx.get(_takvim_sorgusu(db, sahip)), sahip)
+        dolu = {t for b in bildirimler for t in _aktif_tarihler(b)}
+        ekler = _yonetici_eklerini_oku(db, tx, pid, kadro, cizelgeler, dolu)
+        return {"ok": True, "aylar": aylar, "bildirimler": bildirimler, "yoneticiEklemeleri": ekler,
                 "sunucuZamani": int(_simdi().timestamp() * 1000)}
 
     return oku(db.transaction(read_only=True))
@@ -748,6 +862,7 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
             kadro, hesap = kimlik[kadro_ref.path], kimlik[hesap_ref.path]
             if not oturum_gecerli(kadro, hesap, oturum_surumu):
                 raise BildirimEngeli(401, "Oturumunuz geçersiz. Lütfen tekrar giriş yapın.")
+            kadro_pid = kadro_doc_id
             kadro_doc_id = hesap["bildirimId"]
         dolu = {}
         notlar = {}
@@ -792,12 +907,25 @@ def bildirimleri_yaz(kadro_doc_id: str | None, bildirimler: list[dict], ip_h: st
         if yonetici:
             okunan[asil.reference.path] = asil
         zaman = simdi or _simdi()
+        cizelgeler = {}
         for belge_id, ref in donemler.items():
-            if not donem_acik_mi(belge_id, okunan[ref.path].to_dict(), zaman):
+            donem = okunan[ref.path].to_dict()
+            if not donem_acik_mi(belge_id, donem, zaman):
                 raise BildirimEngeli(
                     409, f"{belge_id} dönemi için işlem süresi kapalı. Lütfen doğrudan yöneticinize başvurun.",
                     "DONEM_KAPALI", donem=belge_id,
                 )
+            if donem.get("guncelleyen") in ADMIN_UIDLER:
+                cizelgeler[donem["yil"], donem["ay"]] = donem["guncelleyen"]
+
+        # Ekran açıkken eklenen bir yönetici gününü eski bir taslakla ezme.
+        if cizelgeler and not yonetici and not sil and any(b["gunler"] for b in bildirimler):
+            ekler = _yonetici_eklerini_oku(db, tx, kadro_pid, kadro, cizelgeler, dolu)
+            sabit = {(k["yil"], k["ay"], g) for k in ekler for g in k["gunler"]}
+            for b in bildirimler:
+                if any((b["yil"], b["ay"], g) in sabit for g in b["gunler"]):
+                    raise BildirimEngeli(409, "Seçilen günlerden biri yönetici tarafından eklendi. "
+                                         "Bildirimlerinizi yenileyip seçimi kontrol edin.", "YONETICI_GUNU")
 
         sonuc = []
         yazilacak = []

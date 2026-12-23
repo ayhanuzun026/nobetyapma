@@ -952,6 +952,73 @@
     .denge-kart select { padding:7px; border:1px solid #b2c7d7; border-radius:6px; max-width:100%; background:white; color:#173449; }
     .denge-kart .custom-table th[scope="row"] { text-align:left; color:#173449; background:#e8f1f6; }
     .denge-kart p { margin:8px 0; }
+    .kisit-modlar, .kisit-sayilar, .kisit-sira, .kisit-baslik, .kisit-araclar {
+      display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+    }
+    .kisit-modlar { border:0; padding:0; margin:0 0 10px; min-width:0; }
+    .kisit-modlar legend { font-size:13px; font-weight:700; color:#5b21b6; margin-bottom:8px; }
+    .kisit-modlar label, .kisit-sira button {
+      color:#5b21b6; background:white; border:1px solid #d8c7fc; border-radius:8px;
+      display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px 10px;
+      cursor:pointer; font-size:13px; font-weight:600; min-height:34px;
+    }
+    .kisit-modlar label:has(:checked) { border-color:#7c3aed; background:#ede9fe; }
+    .kisit-modlar input { accent-color:#6d28d9; }
+    .kisit-sayilar { margin:8px 0; gap:16px; }
+    .kisit-sayilar label { display:grid; gap:4px; color:#4c1d95; font-size:12px; font-weight:600; }
+    .kisit-sayilar input { width:94px; padding:8px; background:white; border:1px solid #a78bfa; border-radius:7px; font-size:16px; }
+    .havuz-editor { background:#faf5ff; padding:14px; border:1px solid #d8b4fe; border-radius:10px; margin-top:16px; }
+    .havuz-editor h5 { font-size:14px; color:#702098; margin:0 0 6px; }
+    .havuz-form { display:flex; gap:12px; flex-wrap:wrap; align-items:start; margin:12px 0; }
+    .havuz-form > label { display:grid; gap:5px; font-size:12px; color:#4c1d95; font-weight:600; flex:1 1 160px; min-width:0; }
+    .havuz-form > label:nth-child(2) { flex-basis:230px; }
+    .havuz-form select { width:100%; padding:8px; border:1px solid #a78bfa; border-radius:8px; font-size:14px; }
+    .havuz-form fieldset { flex:1 1 220px; min-width:0; border:none; padding:0; }
+    .havuz-form legend { font-size:12px; font-weight:700; color:#4c1d95; }
+    .havuz-ozet { color:#5b21b6; font-size:13px; line-height:1.5; margin:8px 0; }
+    .havuz-ozet.uyari { color:#9a3412; }
+    .havuz-kayit { background:white; border:1px solid #e9d5ff; border-radius:7px; padding:8px 10px; margin:6px 0;
+      display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; overflow-wrap:anywhere; }
+    #ekip-destek { background:#f0fdfa; border-color:#99d6d0; }
+    #ekip-destek h5, #ekip-destek label, #ekip-destek strong { color:#115e59; }
+    #ekip-destek select, #ekip-destek .havuz-kayit { border-color:#99d6d0; min-width:0; }
+    #ekip-destek .havuz-form > label { flex:1 1 200px; }
+    #ekip-ozet { color:#115e59; overflow-wrap:anywhere; }
+    #ekip-ozet.uyari { color:#9a3412; }
+    #ekip-kaydet { background:#0f766e; color:white; }
+    #ekip-kaydet:disabled { opacity:.55; cursor:default; }
+    #ekip-liste { font-size:13px; line-height:1.5; }
+    .ekip-rapor { margin:10px 0; padding:12px; background:#f0fdfa; border-left:4px solid #0f766e;
+      border-radius:8px; color:#134e4a; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+    .ekip-rapor .eksik { color:#9a3412; }
+    #kisitlama-gun-tipi-panel [hidden], #kisitlama-araclar[hidden] { display:none; }
+    #kisitlama-tip:not([hidden]) { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+    #kisitlama-sayi-ozet { font-weight:600; margin:6px 0; }
+    #kisitlama-gun-tipi-panel .flex { margin-top:10px; }
+    .kisit-baslik, .kisit-araclar { justify-content:space-between; }
+    .kisit-baslik { cursor:grab; }
+    .kisit-baslik strong { overflow-wrap:anywhere; }
+    .kisit-araclar { margin-top:16px; }
+    .kisit-sira { gap:5px; }
+    .kisit-sira button { min-width:34px; padding:6px 9px; }
+    .kisit-sira button:disabled { opacity:.38; cursor:default; }
+    .kisit-sira button:enabled:hover { background:#ede9fe; border-color:#7c3aed; }
+    .kisit-sira .kisit-sil { color:#b91c1c; border-color:#fecaca; }
+    .kisit-tut { display:inline-block; touch-action:none; cursor:grab; color:#6d28d9; font-size:22px; line-height:1; padding:6px 8px; }
+    #gorev-kisitlama-liste:has(.kisit-kart + .kisit-kart) .kisit-kart { cursor:grab; }
+    #gorev-kisitlama-liste:has(.tasiniyor) .kisit-kart { cursor:grabbing; }
+    .kisit-kart { position:relative; padding:12px; margin:10px 0; border:1px solid #c4b5fd; border-radius:10px;
+      background:#f5f3ff; color:#4c1d95; user-select:none; }
+    .kisit-kart.tasiniyor { opacity:.48; }
+    .kisit-kart[data-birak]::after { content:""; height:4px; background:#7c3aed; border-radius:6px;
+      position:absolute; left:0; right:0; top:-8px; }
+    .kisit-kart[data-birak="sonra"]::after { top:auto; bottom:-8px; }
+    .kisit-surukleme { pointer-events:none; position:fixed; z-index:9999; padding:10px 14px; color:white;
+      background:#5b21b6; box-shadow:0 5px 18px #312e8140; border-radius:9px; font-size:14px; font-weight:600;
+      max-width:85vw; overflow-wrap:anywhere; }
+    .kisit-ozet { background:white; border:1px solid #ddd6fe; border-radius:8px; padding:9px 12px;
+      font-size:13px; line-height:1.6; margin:6px 0; color:#4c1d95; overflow-wrap:anywhere; }
+    .kisit-ozet.uyari { color:#92400e; background:#fffbeb; border-color:#fbbf24; }
   </style>
 </head>
 
@@ -1262,42 +1329,59 @@
       <!-- Kişi-Görev Kısıtlaması -->
       <div class="rule-box mt-3" style="border-left:4px solid #8b5cf6;">
         <h4>🎯 Kişi-Görev Kısıtlaması</h4>
-        <div class="help mb-3">Bir kişiyi sadece belirli bir göreve atayın. Gün tipi bazında nöbet dağılımı yapın.</div>
+        <div class="help mb-3">Kişiyi ve görevini seçin. İsterseniz aylık nöbet sayısını ya da gün tiplerini belirleyin.</div>
 
         <!-- A) Kişi + Görev Seçimi -->
         <div class="flex gap-2 flex-wrap items-center">
           <div style="display:flex; flex-direction:column; gap:2px;">
-            <label style="font-size:10px; color:#6b7280; font-weight:600;">KİŞİ</label>
-            <select id="kisitlama-personel" class="p-select" onchange="kisitlamaFormGuncelle()"
+            <label for="kisitlama-personel" style="font-size:10px; color:#6b7280; font-weight:600;">KİŞİ</label>
+            <select id="kisitlama-personel" class="p-select" onchange="kisitlamaKisiSecildi()"
               style="min-width:150px; padding:8px; border:2px solid #e2e8f0; border-radius:8px;"></select>
           </div>
-          <span style="font-weight:700; margin-top:14px;">→ sadece →</span>
           <div style="display:flex; flex-direction:column; gap:2px;">
-            <label style="font-size:10px; color:#6b7280; font-weight:600;">GÖREV</label>
+            <label for="kisitlama-gorev" style="font-size:10px; color:#6b7280; font-weight:600;">ANA GÖREV</label>
             <select id="kisitlama-gorev" onchange="kisitlamaFormGuncelle()"
               style="min-width:150px; padding:8px; border:2px solid #e2e8f0; border-radius:8px;"></select>
           </div>
           <div style="display:flex; flex-direction:column; gap:2px;">
-            <label style="font-size:10px; color:#6b7280; font-weight:600;">TAŞMA GÖREVİ <span
+            <label for="kisitlama-tasma" style="font-size:10px; color:#6b7280; font-weight:600;">TAŞMA GÖREVİ <span
                 style="color:#f59e0b;">(opsiyonel)</span></label>
             <select id="kisitlama-tasma"
               style="min-width:150px; padding:8px; border:2px solid #fbbf24; border-radius:8px; background:#fffbeb;">
               <option value="">Yok</option>
             </select>
           </div>
-          <button class="btn btn-sm" style="background:#8b5cf6; color:#fff; margin-top:14px;"
-            onclick="gorevKisitlamasiEkle()"><i class="fa-solid fa-plus"></i> Ekle</button>
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <label for="kisitlama-tasma-ikinci" style="font-size:10px; color:#6b7280; font-weight:600;">2. TAŞMA GÖREVİ (isteğe bağlı)</label>
+            <select id="kisitlama-tasma-ikinci"
+              style="min-width:150px; padding:8px; border:2px solid #fbbf24; border-radius:8px; background:#fffbeb;">
+              <option value="">Yok</option>
+            </select>
+          </div>
         </div>
+        <div class="help mt-2">Taşma alanlarına yalnızca kişinin üstlenebildiği ek görevleri yazın.
+          Öncelik sırasını aşağıdaki “Aynı gün ekip desteği” bölümünden belirleyebilirsiniz.</div>
 
         <!-- B) Gün Tipi Dağılımı Paneli (kişi+görev seçilince görünür) -->
         <div id="kisitlama-gun-tipi-panel"
           style="display:none; background:linear-gradient(135deg, #f5f3ff, #ede9fe); padding:14px; border-radius:10px; margin-top:12px; border:1px solid #c4b5fd;">
-          <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
-            <span style="font-weight:700; color:#6d28d9; font-size:14px;">📊 Gün Tipi Dağılımı</span>
-            <span class="help" style="margin:0; font-size:11px;">(opsiyonel — boş bırakırsanız tüm hedef göreve
-              gider)</span>
+          <fieldset class="kisit-modlar" onchange="kisitlamaModGuncelle()">
+            <legend>Nöbet dağılımı</legend>
+            <label><input type="radio" name="kisit-mod" value="otomatik" checked> Otomatik</label>
+            <label><input type="radio" name="kisit-mod" value="sayi"> Nöbet sayısı</label>
+            <label><input type="radio" name="kisit-mod" value="tip"> Gün tipine göre</label>
+          </fieldset>
+          <div id="kisitlama-otomatik" class="help">Nöbet sayısını ve günleri planlayıcı belirler.</div>
+          <div id="kisitlama-sayi" hidden>
+            <div class="kisit-sayilar">
+              <label>Nöbet sayısı<input type="number" id="kisitlama-min" min="1" max="31" step="1" placeholder="4" inputmode="numeric"></label>
+              <label>En fazla (isteğe bağlı)<input type="number" id="kisitlama-max" min="1" max="31" step="1" placeholder="5" inputmode="numeric"></label>
+            </div>
+            <div class="help">Tam 4 nöbet için ilk alana 4 yazın. 4 veya 5 nöbet için ikinci alana da 5 yazın.
+              Manuel atamalar ve taşma görevleri bu aylık toplama dahildir. Günleri planlayıcı seçer.</div>
+            <div id="kisitlama-sayi-ozet" aria-live="polite" class="help"></div>
           </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+          <div id="kisitlama-tip" hidden>
             <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
               <label style="font-size:10px; color:#6b7280; font-weight:600;">H.İçi</label>
               <input type="number" id="kisitlama-gt-hici" min="0" max="31" value="" placeholder="-"
@@ -1328,14 +1412,13 @@
               Toplam: 0 nöbet
             </div>
           </div>
-          <div id="kisitlama-gt-bilgi" class="help" style="margin-top:8px; color:#7c3aed; font-size:11px;"></div>
-        </div>
-
-        <!-- Nasıl kullanılır -->
-        <div class="help mt-2"
-          style="background:#ede9fe; padding:6px 10px; border-radius:6px; font-size:11px; color:#5b21b6;">
-          💡 <strong>Nasıl kullanılır:</strong> 1) Kişi seçin → 2) Görev seçin → 3) İsterseniz gün tipi dağılımını
-          ayarlayın → 4) <strong>"Ekle"</strong> butonuna tıklayın. Gün tipi boşsa tüm hedef göreve gider.
+          <div id="kisitlama-gt-bilgi" class="help" style="margin-top:8px; color:#5b21b6; font-size:12px;"></div>
+          <div class="flex flex-wrap gap-2 mt-2">
+            <button type="button" id="kisitlama-kaydet" class="btn btn-sm" style="background:#6d28d9;color:white"
+              onclick="gorevKisitlamasiEkle()">Ekle</button>
+            <button type="button" id="kisitlama-vazgec" class="btn btn-secondary btn-sm" hidden
+              onclick="kisitlamaFormTemizle()">Vazgeç</button>
+          </div>
         </div>
         <div class="mt-3" style="background:#f5f3ff; padding:10px; border-radius:8px;">
           <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
@@ -1345,31 +1428,60 @@
           <div class="help" style="margin-left:24px;">Aktifse: Kısıtlamalı kişiler görevin TÜM kapasitesini paylaşır,
             diğer kişiler bu göreve atanamaz.</div>
         </div>
-        <div id="gorev-kisitlama-liste" class="mt-3"></div>
+        <div id="kisitlama-araclar" class="kisit-araclar" hidden>
+          <span class="help">Fareyle kartı, telefonda ⠿ simgesini basılı tutup sürükleyin. Sıra, nöbet dağılımını etkilemez.</span>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="kisitlamalariGrupla()">Göreve göre grupla</button>
+        </div>
+        <div id="kisitlama-grup-ozet" class="mt-2"></div>
+        <div id="kisitlama-sira-durum" role="status" class="help"></div>
+        <div id="gorev-kisitlama-liste" class="mt-3" role="list" aria-label="Kişi görev kısıtlamaları"></div>
 
         <!-- C) Görev Yedek Havuzu Editörü (ayri bölüm) -->
-        <div
-          style="background:linear-gradient(135deg, #faf5ff, #f3e8ff); padding:14px; border-radius:10px; margin-top:16px; border:1px solid #d8b4fe;">
-          <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
-            <span style="font-weight:700; color:#7e22ce; font-size:14px;">👥 Görev Yedek Havuzu</span>
-            <span class="help" style="margin:0; font-size:11px;">Kalan nöbetler bu kişilere dağıtılacaktır</span>
+        <div class="havuz-editor" id="yedek-havuz">
+          <h5>👥 Görev Yedek Havuzu</h5>
+          <div class="help">Asıl gruptan kalan nöbetleri paylaşacak kişileri seçin. Yedek kullanmak için bu görevde
+            “Sadece kendi aralarında dönsün” seçimini kapalı bırakın.</div>
+          <div class="havuz-form">
+            <label>Görev
+              <select id="havuz-gorev-select" onchange="havuzGorevSecildi()"></select>
+            </label>
+            <label>Yedek personel (Ctrl + tık)
+              <select id="havuz-personel-select" multiple size="6" onchange="havuzOzetGuncelle()"></select>
+            </label>
+            <fieldset>
+              <legend>Bu görevde kişi başına aylık nöbet</legend>
+              <div class="kisit-sayilar">
+                <label>En az<input id="havuz-min" type="number" min="0" max="31" step="1" inputmode="numeric" placeholder="1" oninput="havuzOzetGuncelle()"></label>
+                <label>En fazla<input id="havuz-max" type="number" min="0" max="31" step="1" inputmode="numeric" placeholder="2" oninput="havuzOzetGuncelle()"></label>
+              </div>
+              <div class="help">Elle atananlar dahildir. Diğer görevler bu sayıya girmez.
+                Boş bıraktığınız alan sınır koymaz. Tam 2 nöbet için iki alana da 2 yazın.</div>
+            </fieldset>
           </div>
-          <div class="flex gap-2 flex-wrap items-end">
-            <div style="display:flex; flex-direction:column; gap:2px;">
-              <label style="font-size:10px; color:#6b7280; font-weight:600;">GÖREV</label>
-              <select id="havuz-gorev-select" onchange="havuzGorevSecildi()"
-                style="min-width:180px; padding:8px; border:2px solid #d8b4fe; border-radius:8px;"></select>
-            </div>
-            <div style="display:flex; flex-direction:column; gap:2px;">
-              <label style="font-size:10px; color:#6b7280; font-weight:600;">YEDEK PERSONEL <span
-                  style="color:#a78bfa;">(Ctrl+tık)</span></label>
-              <select id="havuz-personel-select" multiple size="5"
-                style="min-width:280px; padding:8px; border:2px solid #d8b4fe; border-radius:8px; font-size:13px;"></select>
-            </div>
-            <button class="btn btn-sm" style="background:#7e22ce; color:#fff;" onclick="gorevHavuzuKaydet()"><i
-                class="fa-solid fa-save"></i> Havuz Kaydet</button>
-          </div>
+          <div id="havuz-ozet" role="status" class="havuz-ozet"></div>
+          <button id="havuz-kaydet" type="button" class="btn btn-sm" style="background:#7e22ce; color:#fff;" onclick="gorevHavuzuKaydet()"><i
+              class="fa-solid fa-save"></i> Havuz Kaydet</button>
           <div id="havuz-mevcut-liste" class="mt-3" style="font-size:12px;"></div>
+        </div>
+        <div class="havuz-editor" id="ekip-destek">
+          <h5>Aynı gün ekip desteği</h5>
+          <div class="help">Ana görevde ekipten biri varken aynı gün ikinci bir ekip üyesi de nöbet tutsun.
+            Planlayıcı aylık nöbet toplamlarını artırmadan mümkün olduğunca çok günü eşleştirir.
+            Tercihler kişilere yeni görev yetkisi vermez.</div>
+          <div class="havuz-form">
+            <label>Ana görev
+              <select id="ekip-ana" onchange="ekipSecildi()"></select>
+            </label>
+            <label>1. tercih
+              <select id="ekip-ilk" onchange="ekipOzetGuncelle()"></select>
+            </label>
+            <label>2. tercih
+              <select id="ekip-ikinci" onchange="ekipOzetGuncelle()"></select>
+            </label>
+          </div>
+          <div id="ekip-ozet" role="status" class="havuz-ozet"></div>
+          <button id="ekip-kaydet" type="button" class="btn btn-sm" onclick="ekipDesteginiKaydet()">Desteği kaydet</button>
+          <div id="ekip-liste"></div>
         </div>
       </div>
 
@@ -1696,8 +1808,11 @@
     let kurallar = [];
     let gorevler = [];
     let manuelAtamalar = []; // { personelId, gun, gorevId, gorevIdx, gorevAdi, mazeretOnayli }
-    let gorevKisitlamalari = []; // { personelId, gorevAdi, exclusive?, gunTipiDagilimi?: {hici,prs,cum,cmt,pzr} | null }
+    let gorevKisitlamalari = []; // Bir kişi için gün tipi dağılımı veya nobetSayisi {min, max}
+    let kisitlamaSirasi = []; // Yalnız görünüm sırası. Plan girdisine katılmaz.
     let gorevHavuzlari = {}; // { gorevAdi: [personelId1, personelId2, ...] } — görev bazlı yedek havuz
+    let gorevHavuzSinirlari = {}; // { gorevAdi: { min?, max? } } — her yedek için yalnız bu görev
+    let ekipDestekleri = {}; // Ana görev → sıralı { gorevAdi, slotIdx? } tercihleri. Boş dizi sütunu serbest bırakır.
     let gorevKapasiteAyar = {}; // { gorevAdi: { toplam: X, hici: X, prs: X, cum: X, cmt: X, pzr: X } }
     // Yalnızca kullanıcının elle düzenlediği kişi-görev kotaları.
     // Otomatik dağıtılan p.gorevKotalari backend'e override olarak gönderilmez.
@@ -2314,6 +2429,8 @@
         manuelAtamalar,
         gorevKisitlamalari,
         gorevHavuzlari,
+        ...(Object.keys(gorevHavuzSinirlari).length ? { gorevHavuzSinirlari } : {}),
+        ...(Object.keys(ekipDestekleri).length ? { ekipDestekleri } : {}),
         kisitlamaIstisnalari,
         birlikteIstisnalari,
         araGunIstisnalari,
@@ -2598,6 +2715,8 @@
         const rol = normalizeGorevAdi(k.gorevAdi || '');
         return aktifRoller.has(rol);
       });
+      ekipKayitlariniGuncelle();
+      kisitlamaSirasi = gecerliKisitlamaSirasi(kisitlamaSirasi);
       (kisitlamaIstisnalari || []).forEach(k => {
         if (k.kisitliGorev && !aktifRoller.has(normalizeGorevAdi(k.kisitliGorev))) k.kisitliGorev = null;
         if (k.istisnaGorev && !aktifRoller.has(normalizeGorevAdi(k.istisnaGorev))) k.istisnaGorev = null;
@@ -2607,7 +2726,10 @@
           .filter(role => aktifRoller.has(normalizeGorevAdi(role)));
       });
       Object.keys(gorevHavuzlari || {}).forEach(role => {
-        if (!aktifRoller.has(normalizeGorevAdi(role))) delete gorevHavuzlari[role];
+        if (!aktifRoller.has(normalizeGorevAdi(role))) {
+          delete gorevHavuzlari[role];
+          delete gorevHavuzSinirlari[role];
+        }
       });
 
       if (gorevSayisiDegisti) hedefleriBayatIsaretle('Günlük görev sayısı değişti.');
@@ -2695,11 +2817,21 @@
         const eskiRol = eskiGorevAdlari[idx];
         const yeniRol = normalizeGorevAdi(g.baseName || g.ad || '');
         if (!eskiRol || !yeniRol || eskiRol === yeniRol) return;
+        // Çok sütunlu bir görevde tek sütunun ayrılması kalan rolün adını değiştirmez.
+        if (gorevler.some(diger => gorevRolAnahtari(diger) === eskiRol)) return;
 
         (gorevKisitlamalari || []).forEach(k => {
           if (normalizeGorevAdi(k.gorevAdi || '') === eskiRol) k.gorevAdi = yeniRol;
           if (normalizeGorevAdi(k.tasmaGorevi || '') === eskiRol) k.tasmaGorevi = yeniRol;
+          if (normalizeGorevAdi(k.ikinciTasmaGorevi) === eskiRol) k.ikinciTasmaGorevi = yeniRol;
         });
+        if (Object.hasOwn(ekipDestekleri, eskiRol)) {
+          ekipDestekleri[yeniRol] ??= ekipDestekleri[eskiRol];
+          delete ekipDestekleri[eskiRol];
+        }
+        for (const tercihler of Object.values(ekipDestekleri)) {
+          for (const tercih of tercihler) if (tercih.gorevAdi === eskiRol) tercih.gorevAdi = yeniRol;
+        }
         (kisitlamaIstisnalari || []).forEach(k => {
           if (normalizeGorevAdi(k.kisitliGorev || '') === eskiRol) k.kisitliGorev = yeniRol;
           if (normalizeGorevAdi(k.istisnaGorev || '') === eskiRol) k.istisnaGorev = yeniRol;
@@ -2717,8 +2849,13 @@
           const yeniHavuz = gorevHavuzlari[yeniRol] || [];
           gorevHavuzlari[yeniRol] = [...new Set([...yeniHavuz, ...eskiHavuz])];
           delete gorevHavuzlari[eskiRol];
+          if (Object.hasOwn(gorevHavuzSinirlari, eskiRol)) {
+            gorevHavuzSinirlari[yeniRol] ??= gorevHavuzSinirlari[eskiRol];
+            delete gorevHavuzSinirlari[eskiRol];
+          }
         }
       });
+      ekipKayitlariniGuncelle();
       hedefleriBayatIsaretle('Görev tanımı değişti.');
       kaydetDebounced();
     }
@@ -2824,6 +2961,17 @@
 
     function personelSil(id) {
       personelListesi = personelListesi.filter(p => String(p.id) !== String(id));
+      for (const [rol, uyeler] of Object.entries(gorevHavuzlari)) {
+        const kalan = uyeler.filter(uye => String(uye) !== String(id));
+        if (kalan.length === uyeler.length) continue;
+        // Son yedeğin silinmesi görevi tüm personele açmasın.
+        gorevHavuzlari[rol] = kalan;
+        if (!kalan.length) delete gorevHavuzSinirlari[rol];
+      }
+      gorevKisitlamalari = gorevKisitlamalari.filter(k => String(k.personelId) !== String(id));
+      ekipKayitlariniGuncelle();
+      kisitlamaIstisnalari = kisitlamaIstisnalari.filter(k => String(k.personelId) !== String(id));
+      kisitlamaSirasi = kisitlamaSirasi.filter(k => k !== String(id));
       hedefleriBayatIsaretle('Personel silindi.');
       personelTablosuGuncelle();
       ozetTablosuGuncelle();
@@ -3736,20 +3884,21 @@
           benzersizGorevler.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
 
         // Taşma görevi select'ini de doldur
-        const tasmaSelect = document.getElementById('kisitlama-tasma');
-        if (tasmaSelect) {
+        for (const tasmaSelect of document.querySelectorAll('#kisitlama-tasma, #kisitlama-tasma-ikinci')) {
           tasmaSelect.innerHTML = '<option value="">Yok</option>' +
             benzersizGorevler.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
         }
       }
-      kisitlamaHavuzSecenekleriniGuncelle();
+      kisitlamaFormTemizle();
 
       // Havuz görev select (benzersiz görevler)
+      document.getElementById('ekip-ana').value = '';
       const havuzGorevSelect = document.getElementById('havuz-gorev-select');
       if (havuzGorevSelect) {
         const benzersizGorevler = getOzelGorevler();
         havuzGorevSelect.innerHTML = '<option value="">Görev seçin...</option>' +
           benzersizGorevler.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+        havuzGorevSecildi();
       }
       havuzMevcutListeGuncelle();
 
@@ -3758,9 +3907,91 @@
       gorevKisitlamaListesiGuncelle();
     }
 
-    function kisitlamaHavuzSecenekleriniGuncelle() {
-      // Geriye uyumluluk — eski çağrıları yakala
+    function kisitlamaFormTemizle() {
+      document.getElementById('kisitlama-personel').value = '';
+      document.getElementById('kisitlama-gorev').value = '';
+      kisitlamaKisiSecildi();
+    }
+
+    function kisitlamaKisiSecildi() {
+      const id = document.getElementById('kisitlama-personel').value;
+      const kayit = gorevKisitlamalari.find(k => String(k.personelId) === id);
+      const gorev = document.getElementById('kisitlama-gorev');
+      if (kayit || gorev.disabled) gorev.value = kayit?.gorevAdi || '';
+      // Ana görevle bağlantılı manuel istisnalar silinmeden başka göreve geçilmesin.
+      gorev.disabled = Boolean(kayit);
+      document.getElementById('kisitlama-tasma').value = kayit?.tasmaGorevi || '';
+      document.getElementById('kisitlama-tasma-ikinci').value = kayit?.ikinciTasmaGorevi || '';
+      document.getElementById('kisitlama-min').value = kayit?.nobetSayisi?.min ?? '';
+      document.getElementById('kisitlama-max').value = kayit?.nobetSayisi?.max !== kayit?.nobetSayisi?.min
+        ? kayit.nobetSayisi.max : '';
+      GUN_TIPLERI.forEach(t => {
+        document.getElementById('kisitlama-gt-' + t).value = kayit?.gunTipiDagilimi?.[t] || '';
+      });
+      const mod = kayit?.nobetSayisi ? 'sayi' : kayit?.gunTipiDagilimi ? 'tip' : 'otomatik';
+      document.querySelector(`input[name="kisit-mod"][value="${mod}"]`).checked = true;
+      document.getElementById('kisitlama-kaydet').textContent = kayit ? 'Değişiklikleri kaydet' : 'Ekle';
+      document.getElementById('kisitlama-vazgec').hidden = !kayit;
       kisitlamaFormGuncelle();
+    }
+
+    function kisitlamaDuzenle(idx) {
+      const secim = document.getElementById('kisitlama-personel');
+      secim.value = String(gorevKisitlamalari[idx].personelId);
+      kisitlamaKisiSecildi();
+      secim.scrollIntoView({ block: 'center' });
+      secim.focus({ preventScroll: true });
+    }
+
+    function kisitlamaModu() {
+      return document.querySelector('input[name="kisit-mod"]:checked').value;
+    }
+
+    function kisitlamaModGuncelle() {
+      const mod = kisitlamaModu();
+      for (const alan of ['otomatik', 'sayi', 'tip']) {
+        document.getElementById('kisitlama-' + alan).hidden = alan !== mod;
+      }
+      if (mod === 'sayi') kisitlamaSayiOku();
+      if (mod === 'tip') kisitlamaGunTipiOzetGuncelle();
+    }
+
+    function kisitlamaSayiMetni({ min, max }) {
+      return (min === max ? String(min) : `${min}–${max}`) + ' nöbet';
+    }
+
+    function kisitlamaSayiOku() {
+      const alt = document.getElementById('kisitlama-min');
+      const ust = document.getElementById('kisitlama-max');
+      const min = alt.valueAsNumber;
+      const max = ust.value === '' ? min : ust.valueAsNumber;
+      const id = document.getElementById('kisitlama-personel').value;
+      const kisi = personelListesi.find(p => String(p.id) === id);
+      if (!kisi) return null;
+      const { yil, ay } = getYilAy();
+      const ara = parseInt(document.getElementById('inp-aragun').value, 10);
+      const musait = kisiMusaitlikHesapla(kisi, getGunSayisi(yil, ay), yil, ay, Number.isNaN(ara) ? 2 : ara);
+      const sabit = manuelAtamalar.filter(m => String(m.personelId) === id).length;
+      let hata = '';
+      if (!alt.validity.valid || !ust.validity.valid || !Number.isInteger(min) || !Number.isInteger(max)) {
+        hata = '1 ile 31 arasında tam sayı girin.';
+      } else if (max < min) {
+        hata = 'En fazla değeri ilk sayıdan küçük olamaz.';
+      } else if (musait.manuelCakisma) {
+        hata = 'Manuel atamalardaki çakışmayı kontrol edin.';
+      } else if (max < sabit) {
+        hata = `Zaten ${sabit} manuel nöbet var. Üst sınırı yükseltin.`;
+      } else if ((kisi.minNobet || 0) > max && getKurumProfili() !== '112') {
+        hata = `Personel kartında en az ${kisi.minNobet} nöbet seçili.`;
+      } else if (musait.maxNobet < min) {
+        hata = `İzin, mazeret, ara gün ve kişi sınırlarıyla en fazla ${musait.maxNobet} nöbet mümkün.`;
+      }
+      const ozet = document.getElementById('kisitlama-sayi-ozet');
+      ozet.style.color = hata ? '#9a3412' : '#5b21b6';
+      ozet.textContent = !alt.value && !alt.validity.badInput
+        ? `Bu kişi için hesaplanan üst sınır ${musait.maxNobet} nöbet. İlk alana sayı girin.`
+        : hata || `Aylık toplam ${kisitlamaSayiMetni({ min, max })}.${sabit ? ` ${sabit} manuel nöbet dahil.` : ''}`;
+      return hata ? null : { min, max };
     }
 
     function kisitlamaFormGuncelle() {
@@ -3807,8 +4038,7 @@
         bilgiEl.innerHTML = `📋 <strong>${escapeHtml(personel.ad)}</strong> toplam müsait: <strong>${toplamMusait} gün</strong> — ${musaitParcalari.join(', ')}${toplamHedef > 0 ? ` (mevcut hedef: ${toplamHedef})` : ''}`;
       }
 
-      // Gün tipi input'larını ön-doldur ve özet güncelle
-      kisitlamaGunTipiOzetGuncelle();
+      kisitlamaModGuncelle();
     }
 
     function kisitlamaGunTipiOzetGuncelle() {
@@ -3834,11 +4064,180 @@
 
     // Gün tipi input'larına oninput event bağla (sayfa yüklendiğinde)
     document.addEventListener('DOMContentLoaded', () => {
+      for (const alan of ['min', 'max']) {
+        document.getElementById('kisitlama-' + alan).addEventListener('input', kisitlamaSayiOku);
+      }
       GUN_TIPLERI.forEach(t => {
         const inp = document.getElementById(`kisitlama-gt-${t}`);
         if (inp) inp.addEventListener('input', kisitlamaGunTipiOzetGuncelle);
       });
     });
+
+    function tasmaGorevleri(k) {
+      return [k?.tasmaGorevi, k?.ikinciTasmaGorevi].filter(Boolean);
+    }
+
+    function tasmaGoreviMi(k, gorev) {
+      return tasmaGorevleri(k).some(rol => gorevRolleriAyni(rol, gorev));
+    }
+
+    function ekipKayitlariniGuncelle() {
+      const roller = new Set(gorevler.map(gorevRolAnahtari));
+      for (const k of gorevKisitlamalari) {
+        const kalan = [...new Set(tasmaGorevleri(k).map(gorevRolAnahtari))]
+          .filter(rol => roller.has(rol) && !gorevRolleriAyni(rol, k.gorevAdi));
+        if (k.tasmaGorevi) k.tasmaGorevi = kalan[0] || null;
+        if (kalan[1]) k.ikinciTasmaGorevi = kalan[1];
+        else delete k.ikinciTasmaGorevi;
+      }
+      for (const [ana, tercihler] of Object.entries(ekipDestekleri)) {
+        const grup = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, ana));
+        if (!grup.length) {
+          delete ekipDestekleri[ana];
+          continue;
+        }
+        // Silinen fiziksel sütunun sıra numarasını başka bir göreve aktarma.
+        ekipDestekleri[ana] = tercihler.filter(({gorevAdi, slotIdx}, i) =>
+          grup.some(k => tasmaGoreviMi(k, gorevAdi)) &&
+          (slotIdx == null || gorevRolleriAyni(gorevler[slotIdx], gorevAdi)) &&
+          tercihler.findIndex(t => t.gorevAdi === gorevAdi) === i);
+      }
+    }
+
+    function ekipTercihMetni({gorevAdi, slotIdx}, sutunlar = gorevler) {
+      if (slotIdx == null) return gorevAdi;
+      const sira = sutunlar.slice(0, slotIdx + 1).filter(g => gorevRolleriAyni(g, gorevAdi)).length;
+      return `${gorevAdi} · ${sira}. sütun`;
+    }
+
+    function ekipTercihleriOku() {
+      return ['ekip-ilk', 'ekip-ikinci'].map(id => document.getElementById(id).value)
+        .filter(Boolean).map(deger => JSON.parse(deger));
+    }
+
+    function ekipSecildi(korunacak = null) {
+      const ana = document.getElementById('ekip-ana').value;
+      const grup = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, ana));
+      const roller = new Set(grup.flatMap(tasmaGorevleri).map(gorevRolAnahtari));
+      const tercihler = korunacak || ekipDestekleri[ana] || [];
+      const secenekler = [];
+      for (const gorevAdi of roller) {
+        const indisler = gorevler.map((g, i) => gorevRolleriAyni(g, gorevAdi) ? i : -1).filter(i => i >= 0);
+        if (!indisler.length || gorevAdi === ana) continue;
+        secenekler.push({gorevAdi});
+        if (indisler.length > 1) indisler.forEach(slotIdx => secenekler.push({gorevAdi, slotIdx}));
+      }
+      ['ekip-ilk', 'ekip-ikinci'].forEach((id, i) => {
+        const kutu = document.getElementById(id);
+        kutu.replaceChildren(new Option(i ? 'Yok' : 'Sütun fark etmez', ''));
+        for (const tercih of secenekler) {
+          const {gorevAdi, slotIdx} = tercih;
+          const secili = tercihler[i]?.gorevAdi === gorevAdi && tercihler[i]?.slotIdx === slotIdx;
+          kutu.add(new Option(ekipTercihMetni(tercih), JSON.stringify(tercih), false, secili));
+        }
+        kutu.disabled = !secenekler.length;
+      });
+      ekipOzetGuncelle();
+    }
+
+    function ekipOzetGuncelle() {
+      const ana = document.getElementById('ekip-ana').value;
+      const ozet = document.getElementById('ekip-ozet');
+      const dugme = document.getElementById('ekip-kaydet');
+      const ilk = document.getElementById('ekip-ilk');
+      const ikinci = document.getElementById('ekip-ikinci');
+      if (!ilk.value) ikinci.value = '';
+      ikinci.disabled = !ilk.value;
+      const grup = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, ana));
+      const tercihler = ekipTercihleriOku();
+      const goster = (metin, hata = false) => {
+        ozet.textContent = metin;
+        ozet.classList.toggle('uyari', hata);
+        dugme.disabled = hata;
+        return !hata;
+      };
+      dugme.textContent = Object.hasOwn(ekipDestekleri, ana) ? 'Desteği güncelle' : 'Desteği kaydet';
+      if (!ana) return goster(grup.length || gorevKisitlamalari.length
+        ? 'Ekibi seçmek için ana görevi belirleyin.' : 'Önce yukarıdan aynı ana göreve en az iki kişi ekleyin.', true);
+      if (grup.length < 2) return goster(`${ana} için en az iki kişi ekleyin.`, true);
+      if (ilk.disabled && gorevSutunSayisi(ana) === 1) {
+        return goster('İkinci kişi için en az bir ekip üyesinin kartında taşma görevi seçin.', true);
+      }
+      if (tercihler.length === 2 && tercihler[0].gorevAdi === tercihler[1].gorevAdi) {
+        return goster('İki farklı görev seçin veya ikinci tercihi boş bırakın.', true);
+      }
+      const personel = new Map(personelListesi.map(p => [String(p.id), p]));
+      const kisiler = grup.map(k => personel.get(String(k.personelId))?.ad || '?');
+      let metin = `${grup.length} kişi · ${kisiler.join(', ')}.`;
+      const {yil, ay} = getYilAy();
+      const gun = getGunSayisi(yil, ay);
+      const tavanlar = grup.map(k => k.nobetSayisi?.max ?? personel.get(String(k.personelId))?.maxNobet);
+      if (gun && tavanlar.every(n => Number.isInteger(n) && n > 0)) {
+        const toplam = tavanlar.reduce((s, n) => s + n, 0);
+        metin += ` Her gün iki kişi için ${gun * 2} nöbet gerekir. Ekibin üst sınırı ${toplam} nöbet.`;
+        if (toplam >= gun && toplam < gun * 2) {
+          metin += ` Ana görev her gün ekiple dolarsa en çok ${toplam - gun} gün ikinci kişi olabilir.`;
+        }
+      }
+      for (const {gorevAdi} of tercihler) {
+        const uygun = grup.filter(k => {
+          const yetkiler = normalizeYetkiliGorevler(personel.get(String(k.personelId))?.yetkiliGorevler);
+          return tasmaGoreviMi(k, gorevAdi)
+            && (!yetkiler.length || yetkiler.some(rol => gorevRolleriAyni(rol, gorevAdi)))
+            && (!Object.hasOwn(gorevHavuzlari, gorevAdi)
+                || (gorevHavuzlari[gorevAdi].map(String).includes(String(k.personelId))
+                  && gorevHavuzSinirlari[gorevAdi]?.max !== 0));
+        });
+        if (!uygun.length) return goster(`${gorevAdi} için uygun ekip üyesi yok. Taşma görevlerini, yetkileri ve yedek havuzunu kontrol edin.`, true);
+        metin += ` ${gorevAdi} için ${uygun.length} kişi seçilebilir.`;
+      }
+      return goster(metin);
+    }
+
+    function ekipDesteginiKaydet() {
+      const ana = document.getElementById('ekip-ana').value;
+      if (!ekipOzetGuncelle()) return;
+      const tercihler = ekipTercihleriOku();
+      if (JSON.stringify(tercihler) === JSON.stringify(ekipDestekleri[ana])) return;
+      ekipDestekleri = {...ekipDestekleri, [ana]: tercihler};
+      hedefleriBayatIsaretle('Aynı gün ekip desteği değişti.');
+      ekipDestekleriniGoster();
+      kaydetDebounced();
+    }
+
+    function ekipDestekleriniGoster() {
+      const secim = document.getElementById('ekip-ana');
+      const onceki = secim.value;
+      const tercihler = ekipTercihleriOku();
+      const gruplar = kisitlamaGruplari(siraliKisitlamalar());
+      secim.replaceChildren(new Option('Ana görev seçin…', ''));
+      for (const [rol, grup] of gruplar) {
+        secim.add(new Option(`${rol} · ${grup.length} kişi`, rol, false, rol === onceki));
+      }
+      const liste = document.getElementById('ekip-liste');
+      liste.innerHTML = Object.entries(ekipDestekleri).map(([ana, sira]) => {
+        const metin = sira.map(t => ekipTercihMetni(t)).join(' → ') || 'Sütun fark etmez';
+        return `<div class="havuz-kayit">
+          <div><strong>${escapeHtml(ana)} · ${gruplar.get(ana)?.length || 0} kişi</strong> · ${escapeHtml(metin)}</div>
+          <div class="flex gap-1">
+            <button type="button" class="btn btn-secondary btn-sm ekip-duzenle" data-rol="${escapeHtml(ana)}">Düzenle</button>
+            <button type="button" class="btn btn-danger btn-sm ekip-sil" data-rol="${escapeHtml(ana)}">Kaldır</button>
+          </div></div>`;
+      }).join('');
+      liste.querySelectorAll('.ekip-duzenle').forEach(btn => btn.onclick = () => {
+        secim.value = btn.dataset.rol;
+        ekipSecildi();
+        document.getElementById('ekip-ilk').focus();
+      });
+      liste.querySelectorAll('.ekip-sil').forEach(btn => btn.onclick = () => {
+        delete ekipDestekleri[btn.dataset.rol];
+        hedefleriBayatIsaretle('Ekip desteği kaldırıldı.');
+        if (secim.value === btn.dataset.rol) secim.value = '';
+        ekipDestekleriniGoster();
+        kaydetDebounced();
+      });
+      ekipSecildi(onceki && secim.value === onceki ? tercihler : null);
+    }
 
     function havuzGorevSecildi() {
       const gorevSelect = document.getElementById('havuz-gorev-select');
@@ -3846,8 +4245,12 @@
       if (!gorevSelect || !personelSelect) return;
 
       const gorevAdi = gorevSelect.value;
+      const sinir = gorevHavuzSinirlari[gorevAdi];
+      document.getElementById('havuz-min').value = sinir?.min ?? '';
+      document.getElementById('havuz-max').value = sinir?.max ?? '';
       if (!gorevAdi) {
         personelSelect.innerHTML = '';
+        document.getElementById('havuz-ozet').textContent = '';
         return;
       }
 
@@ -3855,10 +4258,73 @@
       const mevcutHavuz = (gorevHavuzlari[gorevAdi] || []).map(String);
       personelSelect.innerHTML = personelListesi
         .map(p => {
-          const secili = mevcutHavuz.includes(String(p.id));
-          return `<option value="${escapeHtml(String(p.id))}" ${secili ? 'selected' : ''}>${escapeHtml(p.ad || '(isimsiz)')}</option>`;
+          const asil = asilGoreviMi(p.id, gorevAdi);
+          const secili = !asil && mevcutHavuz.includes(String(p.id));
+          return `<option value="${escapeHtml(String(p.id))}" ${asil ? 'disabled' : secili ? 'selected' : ''}>${escapeHtml(p.ad || '(isimsiz)')}${asil ? ' (asıl)' : ''}</option>`;
         })
         .join('');
+      havuzOzetGuncelle();
+    }
+
+    function asilGoreviMi(id, rol) {
+      return gorevKisitlamalari.some(k => String(k.personelId) === String(id) && gorevRolleriAyni(k.gorevAdi, rol));
+    }
+
+    function yedekSinirMetni(sinir) {
+      if (sinir?.min != null && sinir?.max != null) return kisitlamaSayiMetni(sinir);
+      if (sinir?.min != null) return `en az ${sinir.min} nöbet`;
+      if (sinir?.max != null) return `en fazla ${sinir.max} nöbet`;
+      return 'otomatik dağılım';
+    }
+
+    function havuzOzetGuncelle() {
+      const rol = document.getElementById('havuz-gorev-select').value;
+      const ozet = document.getElementById('havuz-ozet');
+      const secim = document.getElementById('havuz-personel-select');
+      const ids = Array.from(secim.selectedOptions || [], o => o.value).filter(id => !asilGoreviMi(id, rol));
+      const sinir = {};
+      const goster = (metin, hata = false) => {
+        ozet.textContent = metin;
+        ozet.className = 'havuz-ozet' + (hata ? ' uyari' : '');
+        return hata ? null : { ids, sinir };
+      };
+      if (!rol) return goster('');
+      for (const alan of ['min', 'max']) {
+        const kutu = document.getElementById('havuz-' + alan);
+        if (!kutu.validity.valid) return goster('0 ile 31 arasında tam sayı girin.', true);
+        if (kutu.value !== '') sinir[alan] = kutu.valueAsNumber;
+      }
+      const {min = 0, max = 31} = sinir;
+      if (min > max) return goster('En fazla değeri en az değerinden küçük olamaz.', true);
+      if (!ids.length) return goster('Yedek personel seçin. Kayıtlı havuzu kaldırmak için Sil düğmesini kullanın.', true);
+      const asil = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, rol));
+      if (min > 0 && asil.some(k => kisitlamaExclusive || k.exclusive !== false)) {
+        return goster(`${rol} yalnızca asıl gruba ayrılmış. Yedeklere nöbet vermek için “Sadece kendi aralarında dönsün” seçimini kapatın.`, true);
+      }
+      const {yil, ay} = getYilAy();
+      const toplam = getGunSayisi(yil, ay) * gorevSutunSayisi(rol);
+      let metin = `${rol} · ${ids.length} yedek · Kişi başına ${yedekSinirMetni(sinir)}.`;
+      // Taşma, istisna veya esnek aylık toplam varsa kesin dağılım çıkarılamaz.
+      if (toplam && asil.every(k => !k.tasmaGorevi && k.nobetSayisi && k.nobetSayisi.min === k.nobetSayisi.max)
+          && !kisitlamaIstisnalari.some(k => gorevRolleriAyni(k.kisitliGorev, rol))) {
+        const asilToplam = asil.reduce((s, k) => s + k.nobetSayisi.min, 0);
+        const kalan = toplam - asilToplam;
+        metin += ` Toplam ${toplam} nöbet. Asıl grup ${asilToplam} nöbet tutar.`;
+        if (kalan < ids.length * min || kalan > ids.length * max) {
+          const fark = kalan < ids.length * min ? `${ids.length * min - kalan} nöbet fazla` : `${kalan - ids.length * max} nöbet eksik`;
+          metin += ` Bu sınırlarla ${fark}.`;
+          ozet.className = 'havuz-ozet uyari';
+          ozet.textContent = metin;
+          return {ids, sinir};
+        }
+        metin += ` Yedeklere ${kalan} nöbet kalır.`;
+        if (max === min + 1) {
+          const fazla = kalan - ids.length * min;
+          metin += ' ' + [[fazla, max], [ids.length - fazla, min]].filter(([n]) => n)
+            .map(([n, adet]) => `${n} kişiye ${adet}`).join(', ') + ' nöbet düşer.';
+        }
+      }
+      return goster(metin);
     }
 
     function gorevHavuzuKaydet() {
@@ -3869,14 +4335,11 @@
       const gorevAdi = gorevSelect.value;
       if (!gorevAdi) return alert('Görev seçiniz!');
 
-      const seciliIdler = Array.from(personelSelect.selectedOptions).map(opt => opt.value);
-
-      if (seciliIdler.length === 0) {
-        // Havuzu temizle
-        delete gorevHavuzlari[gorevAdi];
-      } else {
-        gorevHavuzlari[gorevAdi] = seciliIdler;
-      }
+      const veri = havuzOzetGuncelle();
+      if (!veri) return;
+      gorevHavuzlari[gorevAdi] = veri.ids;
+      if (Object.keys(veri.sinir).length) gorevHavuzSinirlari[gorevAdi] = veri.sinir;
+      else delete gorevHavuzSinirlari[gorevAdi];
 
       hedefleriBayatIsaretle('Görev havuzu değişti.');
       gorevKisitlamaListesiGuncelle();
@@ -3888,31 +4351,39 @@
       const container = document.getElementById('havuz-mevcut-liste');
       if (!container) return;
 
-      const entries = Object.entries(gorevHavuzlari).filter(([_, ids]) => ids && ids.length > 0);
+      const entries = Object.entries(gorevHavuzlari).filter(([_, ids]) => Array.isArray(ids));
       if (entries.length === 0) {
         container.innerHTML = '<span class="help">Henüz havuz tanımlanmadı</span>';
         return;
       }
 
       container.innerHTML = entries.map(([gorevAdi, ids]) => {
-        const adlar = ids
+        const adlar = ids.filter(id => !asilGoreviMi(id, gorevAdi))
           .map(id => personelListesi.find(p => String(p.id) === String(id))?.ad)
           .filter(Boolean)
           .map(ad => escapeHtml(ad));
         return `
-      <div style="background:#fff; border:1px solid #e9d5ff; border-radius:6px; padding:6px 10px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+      <div class="havuz-kayit">
         <div>
           <strong style="color:#7e22ce;">${escapeHtml(gorevAdi)}</strong>
           <span style="color:#6b7280;"> → </span>
-          <span style="color:#374151;">${adlar.join(', ')}</span>
-          <span class="badge badge-info" style="margin-left:6px;">${ids.length} kişi</span>
+          <span style="color:#374151;">${adlar.join(', ') || 'Yedek yok. Yeni yedek seçin veya havuzu silin.'}</span>
+          <span class="badge badge-info">${adlar.length} yedek · Kişi başına ${escapeHtml(yedekSinirMetni(gorevHavuzSinirlari[gorevAdi]))}</span>
         </div>
-        <button class="btn btn-danger btn-sm gorev-havuzu-sil" data-gorev="${escapeHtml(gorevAdi)}" title="Havuzu sil">
-          <i class="fa-solid fa-trash"></i>
-        </button>
+        <div class="flex gap-1">
+          <button type="button" class="btn btn-secondary btn-sm gorev-havuzu-duzenle" data-gorev="${escapeHtml(gorevAdi)}">Düzenle</button>
+          <button type="button" class="btn btn-danger btn-sm gorev-havuzu-sil" data-gorev="${escapeHtml(gorevAdi)}">Sil</button>
+        </div>
       </div>
     `;
       }).join('');
+      container.querySelectorAll('.gorev-havuzu-duzenle').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('havuz-gorev-select').value = btn.dataset.gorev;
+          havuzGorevSecildi();
+          document.getElementById('havuz-min').focus();
+        });
+      });
       container.querySelectorAll('.gorev-havuzu-sil').forEach(btn => {
         btn.addEventListener('click', () => gorevHavuzuSil(btn.dataset.gorev));
       });
@@ -3920,6 +4391,7 @@
 
     function gorevHavuzuSil(gorevAdi) {
       delete gorevHavuzlari[gorevAdi];
+      delete gorevHavuzSinirlari[gorevAdi];
       hedefleriBayatIsaretle('Görev havuzu silindi.');
       havuzGorevSecildi();
       havuzMevcutListeGuncelle();
@@ -4011,8 +4483,7 @@
       const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
       const hedefRole = normalizeGorevAdi(gorev.baseName || gorev.ad);
       const kisitliRole = kisitlama ? normalizeGorevAdi(kisitlama.gorevAdi) : null;
-      const tasmaRole = kisitlama?.tasmaGorevi ? normalizeGorevAdi(kisitlama.tasmaGorevi) : null;
-      if (kisitlama && hedefRole !== kisitliRole && hedefRole !== tasmaRole) {
+      if (kisitlama && hedefRole !== kisitliRole && !tasmaGoreviMi(kisitlama, hedefRole)) {
         // Çelişki var! Kullanıcıya sor
         const onay = confirm(
           `⚠️ Kısıtlama Çelişkisi!\n\n` +
@@ -4203,9 +4674,8 @@
         // Kısıtlama çelişkisi kontrolü
         const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(m.personelId));
         const kisitliRole = kisitlama ? normalizeGorevAdi(kisitlama.gorevAdi) : null;
-        const tasmaRole = kisitlama?.tasmaGorevi ? normalizeGorevAdi(kisitlama.tasmaGorevi) : null;
         const manuelRole = normalizeGorevAdi(m.gorevBaseAdi || m.gorevAdi);
-        const celiskiVar = !!(kisitlama && manuelRole !== kisitliRole && manuelRole !== tasmaRole);
+        const celiskiVar = !!(kisitlama && manuelRole !== kisitliRole && !tasmaGoreviMi(kisitlama, manuelRole));
         const mazeretIstisnasi = m.mazeretOnayli === true;
 
         const badgeStyle = (celiskiVar || mazeretIstisnasi)
@@ -4240,24 +4710,42 @@
       if (!personelId) return alert('Personel seçiniz!');
       if (!gorevAdi) return alert('Görev seçiniz!');
 
-      // Zaten var mı?
       const mevcut = gorevKisitlamalari.find(k => String(k.personelId) === String(personelId));
-      if (mevcut) {
-        return alert('Bu kişi için zaten bir kısıtlama var! Önce silin.');
+      if (mevcut && mevcut.gorevAdi !== gorevAdi) {
+        return alert('Ana görevi değiştirmek için mevcut kısıtlamayı silin.');
       }
 
       const personel = personelListesi.find(p => String(p.id) === String(personelId));
       if (!personel) return alert('Personel bulunamadı!');
+      const tasma = document.getElementById('kisitlama-tasma').value;
+      const ikinci = document.getElementById('kisitlama-tasma-ikinci').value;
+      if (ikinci && !tasma) return alert('Önce birinci taşma görevini seçin.');
+      if (gorevRolleriAyni(tasma, ikinci)) return alert('İki farklı taşma görevi seçin.');
+      if (gorevRolleriAyni(gorevAdi, tasma) || gorevRolleriAyni(gorevAdi, ikinci)) {
+        return alert('Taşma görevi ana görevden farklı olmalı.');
+      }
+      const mod = kisitlamaModu();
+      if (mod === 'sayi') {
+        const sayi = kisitlamaSayiOku();
+        if (!sayi) {
+          document.getElementById('kisitlama-min').focus();
+          return;
+        }
+        return gorevKisitlamasiKaydet(personel, gorevAdi, null, sayi);
+      }
+      if (mod === 'otomatik') return gorevKisitlamasiKaydet(personel, gorevAdi, null);
 
       // Gün tipi dağılımını oku
       let gunTipiDagilimi = null;
       let toplamGunTipi = 0;
       const geciciDagilim = {};
-      GUN_TIPLERI.forEach(t => {
-        const val = parseInt(document.getElementById(`kisitlama-gt-${t}`)?.value) || 0;
+      for (const t of GUN_TIPLERI) {
+        const alan = document.getElementById(`kisitlama-gt-${t}`);
+        if (!alan.reportValidity()) return;
+        const val = alan.valueAsNumber || 0;
         geciciDagilim[t] = val;
         toplamGunTipi += val;
-      });
+      }
 
       if (toplamGunTipi > 0) {
         // Müsait gün sayısı kontrolü — sadece fiziksel üst sınır
@@ -4341,27 +4829,30 @@
     }
 
     // Kısıtlama kaydetme ortak fonksiyonu
-    function gorevKisitlamasiKaydet(personel, gorevAdi, gunTipiDagilimi) {
+    function gorevKisitlamasiKaydet(personel, gorevAdi, gunTipiDagilimi, nobetSayisi = null) {
       const tasmaSelect = document.getElementById('kisitlama-tasma');
       const tasmaGorevi = tasmaSelect?.value || null;
 
-      gorevKisitlamalari = [...gorevKisitlamalari, {
-        personelId: personel.id,
-        gorevAdi: gorevAdi,
-        exclusive: false,
-        gunTipiDagilimi,
-        tasmaGorevi
-      }];
-      hedefleriBayatIsaretle('Görev kısıtlaması eklendi.');
+      const mevcut = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
+      const yeni = { ...(mevcut || { personelId: personel.id, exclusive: false }), gorevAdi, gunTipiDagilimi, tasmaGorevi };
+      const ikinci = document.getElementById('kisitlama-tasma-ikinci').value;
+      if (ikinci) yeni.ikinciTasmaGorevi = ikinci;
+      else delete yeni.ikinciTasmaGorevi;
+      if (nobetSayisi) yeni.nobetSayisi = nobetSayisi;
+      else delete yeni.nobetSayisi;
+      if (mevcut) {
+        if (JSON.stringify(yeni) === JSON.stringify(mevcut)) return kisitlamaFormTemizle();
+        gorevKisitlamalari = gorevKisitlamalari.map(k => k === mevcut ? yeni : k);
+        hedefleriBayatIsaretle('Görev kısıtlaması değişti.');
+      } else {
+        gorevKisitlamalari = [...gorevKisitlamalari, yeni];
+        hedefleriBayatIsaretle('Görev kısıtlaması eklendi.');
+      }
 
-      // Gün tipi inputlarını temizle
-      GUN_TIPLERI.forEach(t => {
-        const inp = document.getElementById(`kisitlama-gt-${t}`);
-        if (inp) inp.value = '';
-      });
-      kisitlamaGunTipiOzetGuncelle();
-
+      ekipKayitlariniGuncelle();
+      kisitlamaFormTemizle();
       gorevKisitlamaListesiGuncelle();
+      manuelAtamaListesiGuncelle();
       havuzMevcutListeGuncelle();
       kaydetDebounced();
     }
@@ -4369,10 +4860,14 @@
     function gorevKisitlamaSil(idx) {
       const silinen = gorevKisitlamalari[idx];
       gorevKisitlamalari = gorevKisitlamalari.filter((_, i) => i !== idx);
+      ekipKayitlariniGuncelle();
+      havuzMevcutListeGuncelle();
       hedefleriBayatIsaretle('Görev kısıtlaması silindi.');
 
       // İlgili istisnaları da temizle
       if (silinen) {
+        kisitlamaSirasi = kisitlamaSirasi.filter(id => id !== String(silinen.personelId));
+        if (document.getElementById('kisitlama-personel').value === String(silinen.personelId)) kisitlamaFormTemizle();
         kisitlamaIstisnalari = kisitlamaIstisnalari.filter(ist =>
           !(String(ist.personelId) === String(silinen.personelId) &&
             ist.kisitliGorev === silinen.gorevAdi)
@@ -4398,6 +4893,7 @@
           i === idx ? { ...k, exclusive: checked, _legacyExclusiveMissing: false } : k
         );
         hedefleriBayatIsaretle('Görev kısıtlama modu değişti.');
+        gorevKisitlamaListesiGuncelle();
         kaydetDebounced();
       }
     }
@@ -4424,9 +4920,194 @@
       return kural;
     }
 
+    function gecerliKisitlamaSirasi(sira) {
+      if (!Array.isArray(sira)) return [];
+      const kisiler = new Set(gorevKisitlamalari.map(k => String(k.personelId)));
+      return [...new Set(sira.map(String))].filter(id => kisiler.has(id));
+    }
+
+    // Görsel sıralama girdi imzasından ve çözümde kullanılan dizi sırasından bağımsızdır.
+    function siraliKisitlamalar() {
+      const sira = new Map(kisitlamaSirasi.map((id, i) => [id, i]));
+      return gorevKisitlamalari.map((k, idx) => ({
+        k, idx, id: String(k.personelId), sira: sira.get(String(k.personelId)) ?? sira.size
+      })).sort((a, b) => a.sira - b.sira);
+    }
+
+    function kisitlamaGruplari(kartlar) {
+      const gruplar = new Map();
+      for (const kart of kartlar) {
+        const rol = gorevRolAnahtari(kart.k.gorevAdi);
+        if (!gruplar.has(rol)) gruplar.set(rol, []);
+        gruplar.get(rol).push(kart);
+      }
+      return gruplar;
+    }
+
+    function kisitlamalariGrupla() {
+      const kartlar = siraliKisitlamalar();
+      const yeni = [...kisitlamaGruplari(kartlar).values()].flat().map(kart => kart.id);
+      const degisti = yeni.some((id, i) => id !== kartlar[i].id);
+      if (degisti) {
+        kisitlamaSirasi = yeni;
+        gorevKisitlamaListesiGuncelle();
+        kaydetDebounced();
+      }
+      document.getElementById('kisitlama-sira-durum').textContent = degisti
+        ? 'Aynı görevdeki kişiler alt alta sıralandı.' : 'Aynı görevdeki kişiler zaten alt alta.';
+    }
+
+    function kisitlamaTasi(kaynak, hedef, yon) {
+      const kartlar = siraliKisitlamalar();
+      if (hedef < 0 || hedef >= kartlar.length || kaynak === hedef || !kartlar[kaynak]) return;
+      const [kart] = kartlar.splice(kaynak, 1);
+      kartlar.splice(hedef, 0, kart);
+      kisitlamaSirasi = kartlar.map(item => item.id);
+      gorevKisitlamaListesiGuncelle();
+      kaydetDebounced();
+      const yeni = document.querySelector(`.kisit-kart[data-sira="${hedef}"]`);
+      const ad = yeni.querySelector('.kisit-ad').textContent;
+      document.getElementById('kisitlama-sira-durum').textContent = `${ad} ${hedef + 1}. sıraya taşındı.`;
+      if (yon) {
+        const dugme = yeni.querySelector(`[data-yon="${yon}"]:enabled`) || yeni.querySelector('[data-yon]:enabled');
+        dugme?.focus({ preventScroll: true });
+      }
+      yeni.scrollIntoView({ block: 'nearest' });
+    }
+
+    function kisitlamaGrupOzeti(kartlar, gunSayisi) {
+      const ozetler = [];
+      for (const [rol, grup] of kisitlamaGruplari(kartlar)) {
+        const sayilar = grup.map(item => item.k.nobetSayisi).filter(Boolean);
+        if (!sayilar.length) continue;
+        const gereken = gunSayisi * gorevSutunSayisi(rol);
+        const alt = sayilar.reduce((s, n) => s + n.min, 0);
+        const ust = sayilar.reduce((s, n) => s + n.max, 0);
+        const kapali = kisitlamaExclusive || grup.some(item => item.k.exclusive !== false);
+        const yalnizGrup = kapali && sayilar.length === grup.length
+          && !grup.some(item => item.k.tasmaGorevi)
+          && !kartlar.some(item => tasmaGoreviMi(item.k, rol))
+          && !kisitlamaIstisnalari.some(ist => gorevRolleriAyni(ist.kisitliGorev, rol) || gorevRolleriAyni(ist.istisnaGorev, rol))
+          && !manuelAtamalar.some(m => grup.some(item => item.id === String(m.personelId)) !== gorevRolleriAyni(m.gorevBaseAdi || m.gorevAdi, rol));
+        let metin = `${grup.length} kişi · Görevde ${gereken} nöbet · Sayı girilen ${sayilar.length} kişinin aylık toplamı ${kisitlamaSayiMetni({ min: alt, max: ust })}.`;
+        let uyari = false;
+        if (yalnizGrup && gereken > 0) {
+          if (gereken > ust) {
+            metin += ` ${gereken - ust} nöbet açıkta kalır. Kişi ekleyin veya üst sınırı artırın.`;
+            uyari = true;
+          } else if (gereken < alt) {
+            metin += ` ${alt - gereken} nöbet fazla. Alt sınırı azaltın veya taşma görevi seçin.`;
+            uyari = true;
+          } else if (sayilar.every(n => n.min === sayilar[0].min && n.max === n.min + 1)) {
+            const dagilim = [[gereken - alt, sayilar[0].max], [ust - gereken, sayilar[0].min]];
+            metin += ' Gerekli dağılım ' + dagilim.filter(([adet]) => adet)
+              .map(([adet, n]) => `${adet} kişiye ${n}`).join(', ') + ' nöbet.';
+          }
+        }
+        ozetler.push(`<div class="kisit-ozet${uyari ? ' uyari' : ''}"><strong>${escapeHtml(rol)}</strong> · ${escapeHtml(metin)}</div>`);
+      }
+      return ozetler.join('');
+    }
+
+    // Fareyle kartın boş alanından, dokunmatik ekranda tutamaçtan taşı.
+    let kisitlamaSuruklemeyiIptalEt = null;
+    function kisitlamaSurukle(event) {
+      if (event.button !== 0 || !event.isPrimary || event.target.closest('button, input, label, a')) return;
+      if (event.pointerType !== 'mouse' && !event.target.closest('.kisit-tut')) return;
+      const kart = event.target.closest('.kisit-kart');
+      const liste = event.currentTarget;
+      if (!kart || liste.children.length < 2) return;
+      kisitlamaSuruklemeyiIptalEt?.();
+      const kaynak = Number(kart.dataset.sira);
+      const digerleri = [...liste.children].filter(el => el !== kart);
+      const pointer = event.pointerId;
+      let x = event.clientX, y = event.clientY, hedef = kaynak;
+      let etiket, isaret, kare;
+      const dinleyiciler = new AbortController();
+      const ayar = { signal: dinleyiciler.signal };
+      function konum() {
+        etiket.style.left = Math.max(4, Math.min(x + 12, innerWidth - etiket.offsetWidth - 5)) + 'px';
+        etiket.style.top = Math.max(4, Math.min(y + 12, innerHeight - etiket.offsetHeight - 5)) + 'px';
+        const alan = liste.getBoundingClientRect();
+        const icerde = x >= alan.left - 12 && x <= alan.right + 12 && y >= alan.top - 18 && y <= alan.bottom + 18;
+        hedef = icerde ? digerleri.findIndex(el => {
+          const sinir = el.getBoundingClientRect();
+          return y < sinir.top + sinir.height / 2;
+        }) : kaynak;
+        if (hedef < 0) hedef = digerleri.length;
+        if (isaret) delete isaret.dataset.birak;
+        isaret = hedef !== kaynak ? (digerleri[hedef] || digerleri.at(-1)) : null;
+        if (isaret) isaret.dataset.birak = hedef === digerleri.length ? 'sonra' : 'once';
+      }
+      function kaydir() {
+        const hiz = y < 65 ? -1 : y > innerHeight - 65 ? 1 : 0;
+        if (hiz) {
+          const onceki = window.scrollY;
+          const alan = liste.getBoundingClientRect();
+          // Son karta ulaştıktan sonra listeyi ekranın dışına kaydırma.
+          const kalan = hiz > 0 ? alan.bottom - y : y - alan.top;
+          const adim = Math.min(22, Math.ceil((65 - Math.min(y, innerHeight - y)) / 3), Math.ceil(kalan));
+          if (adim > 0) window.scrollBy(0, hiz * adim);
+          if (onceki !== window.scrollY) konum();
+        }
+        kare = requestAnimationFrame(kaydir);
+      }
+      function hareket(e) {
+        if (e.pointerId !== pointer) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (!etiket) {
+          if (Math.hypot(x - event.clientX, y - event.clientY) < 5) return;
+          etiket = document.createElement('div');
+          etiket.className = 'kisit-surukleme';
+          etiket.textContent = kart.querySelector('.kisit-ad').textContent + ' → ' + kart.querySelector('.kisit-gorev').textContent;
+          document.body.append(etiket);
+          kart.classList.add('tasiniyor');
+          kare = requestAnimationFrame(kaydir);
+        }
+        konum();
+      }
+      function bitir(e) {
+        if (e?.pointerId != null && e.pointerId !== pointer) return;
+        dinleyiciler.abort();
+        kisitlamaSuruklemeyiIptalEt = null;
+        if (liste.hasPointerCapture(pointer)) liste.releasePointerCapture(pointer);
+        if (!etiket) return;
+        cancelAnimationFrame(kare);
+        if (e?.type === 'pointerup') hareket(e);
+        etiket.remove();
+        kart.classList.remove('tasiniyor');
+        if (isaret) delete isaret.dataset.birak;
+        if (e?.type === 'pointerup') kisitlamaTasi(kaynak, hedef);
+      }
+      kisitlamaSuruklemeyiIptalEt = bitir;
+      liste.setPointerCapture(pointer);
+      liste.addEventListener('pointermove', hareket, ayar);
+      for (const olay of ['pointerup', 'pointercancel', 'lostpointercapture']) liste.addEventListener(olay, bitir, ayar);
+      window.addEventListener('blur', bitir, ayar);
+      window.addEventListener('keydown', e => { if (e.key === 'Escape') bitir(); }, ayar);
+    }
+
     function gorevKisitlamaListesiGuncelle() {
       const container = document.getElementById('gorev-kisitlama-liste');
       if (!container) return;
+      kisitlamaSuruklemeyiIptalEt?.();
+      container.onpointerdown = kisitlamaSurukle;
+      const kartlar = siraliKisitlamalar();
+      ekipDestekleriniGoster();
+      const havuzRol = document.getElementById('havuz-gorev-select').value;
+      if (havuzRol) {
+        for (const secenek of document.getElementById('havuz-personel-select').options) {
+          secenek.disabled = asilGoreviMi(secenek.value, havuzRol);
+          if (secenek.disabled) secenek.selected = false;
+          const ad = personelListesi.find(p => String(p.id) === secenek.value)?.ad || '(isimsiz)';
+          secenek.textContent = ad + (secenek.disabled ? ' (asıl)' : '');
+        }
+        havuzOzetGuncelle();
+      }
+      document.getElementById('kisitlama-araclar').hidden = kartlar.length < 2;
+      document.getElementById('kisitlama-grup-ozet').innerHTML = '';
+      document.getElementById('kisitlama-sira-durum').textContent = '';
 
       if (gorevKisitlamalari.length === 0) {
         container.innerHTML = '<span class="help">Kısıtlama yok - tüm personel tüm görevlere atanabilir</span>';
@@ -4436,18 +5117,10 @@
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
 
-      container.innerHTML = gorevKisitlamalari.map((k, idx) => {
+      document.getElementById('kisitlama-grup-ozet').innerHTML = kisitlamaGrupOzeti(kartlar, gunSayisi);
+      const guncelHedef = !hedeflerBayatMi();
+      container.innerHTML = kartlar.map(({ k, idx }, sira) => {
         const personel = personelListesi.find(p => String(p.id) === String(k.personelId));
-
-        // Kişinin müsait gün tiplerini hesapla
-        const musaitGunler = { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0 };
-        for (let d = 1; d <= gunSayisi; d++) {
-          const mazeretli = personelIzinliMi(personel, d);
-          if (!mazeretli) {
-            const tip = getGunTipi(yil, ay, d);
-            musaitGunler[tip]++;
-          }
-        }
 
         // Kişinin hedeflerini al
         const hedefler = personel?.hedef || { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0 };
@@ -4455,7 +5128,13 @@
 
         // Gün tipi dağılımı bilgisi
         let gunTipiHTML = '';
-        if (k.gunTipiDagilimi) {
+        if (k.nobetSayisi) {
+          const dagilim = guncelHedef ? GUN_TIPLERI.filter(t => hedefler[t] > 0)
+            .map(t => `${hedefler[t]} × ${GUN_TIPI_LABEL[t]}`).join(' + ') : '';
+          gunTipiHTML = `<div class="help" style="margin-top:6px;color:#5b21b6;">
+            Gün tipleri otomatik. ${dagilim ? `Hesaplanan hedef ${dagilim} = ${toplamHedef} nöbet.` : 'Mazeret, izin, ara gün ve saat kuralları dikkate alınır.'}
+          </div>`;
+        } else if (k.gunTipiDagilimi) {
           const parcalar = [];
           let dagitimToplam = 0;
           GUN_TIPLERI.forEach(t => {
@@ -4480,23 +5159,21 @@
           const bilgi = bilgiParcalari.length > 0 ? bilgiParcalari.join(' + ') : 'Hedef yok';
           gunTipiHTML = `
         <div class="help" style="margin-top:6px; color:#6d28d9;">
-          📊 ${escapeHtml(k.gorevAdi)} görevine atanacak: ${bilgi}
+          📊 ${k.tasmaGorevi ? 'Aylık hedef' : escapeHtml(k.gorevAdi)} · ${bilgi}
         </div>
       `;
         }
 
         // Havuz bilgisi — gorevHavuzlari[gorevAdi]'dan oku (görev bazlı)
-        const havuzIds = gorevHavuzlari[k.gorevAdi] || [];
+        const havuzIds = (gorevHavuzlari[k.gorevAdi] || []).filter(id => !asilGoreviMi(id, k.gorevAdi));
         const havuzAdlari = havuzIds
           .map(id => personelListesi.find(p => String(p.id) === String(id))?.ad)
           .filter(Boolean);
 
         let havuzHTML = '';
-        if (havuzAdlari.length > 0) {
-          // Tahmini dağılım hesapla
-          const atananToplamKisi = k.gunTipiDagilimi
-            ? GUN_TIPLERI.reduce((s, t) => s + (k.gunTipiDagilimi[t] || 0), 0)
-            : toplamHedef;
+        if (havuzAdlari.length && gorevHavuzSinirlari[k.gorevAdi]) {
+          havuzHTML = `<div class="help">${havuzAdlari.length} yedek · Bu görevde kişi başına ${escapeHtml(yedekSinirMetni(gorevHavuzSinirlari[k.gorevAdi]))}</div>`;
+        } else if (havuzAdlari.length > 0) {
           // Bu göreve kısıtlı toplam kişi sayısını bul
           const gorevKisitliKisiler = gorevKisitlamalari.filter(kk => gorevRolleriAyni(kk.gorevAdi, k.gorevAdi));
           const toplamKisitliAtanan = gorevKisitliKisiler.reduce((s, kk) => {
@@ -4532,13 +5209,12 @@
         if (k.tasmaGorevi) {
           tasmaHTML = `
         <div style="margin-top:6px; background:#fff7ed; padding:8px 10px; border-radius:6px; border:1px solid #fed7aa;">
-          <div style="font-size:12px; color:#c2410c; font-weight:600;">🔀 Taşma Görevi: <strong>${escapeHtml(k.tasmaGorevi)}</strong></div>
-          <div style="font-size:11px; color:#9a3412; margin-top:2px; font-style:italic;">${escapeHtml(k.gorevAdi)} sütunu dolunca aynı gündeki 2. kişi ${escapeHtml(k.tasmaGorevi)} sütununa yazılır</div>
+          <div style="font-size:12px; color:#9a3412;">Taşma · <strong>${tasmaGorevleri(k).map(escapeHtml).join(' veya ')}</strong></div>
         </div>
       `;
         }
 
-        const isExclusive = k.exclusive !== false;
+        const isExclusive = kisitlamaExclusive || k.exclusive !== false;
 
         // İSTİSNA KONTROLÜ: Bu kişinin kısıtlamasına aykırı manuel atamaları var mı?
         const kisiIstisnalari = kisitlamaIstisnalari.filter(ist =>
@@ -4546,7 +5222,8 @@
         );
         // Ayrıca manuelAtamalar'dan da kontrol et (istisna kaydedilmeden eski veriler için)
         const manuelCeliskiler = manuelAtamalar.filter(m =>
-          String(m.personelId) === String(k.personelId) && !gorevRolleriAyni(m.gorevAdi, k.gorevAdi)
+          String(m.personelId) === String(k.personelId) && !gorevRolleriAyni(m.gorevBaseAdi || m.gorevAdi, k.gorevAdi)
+            && !tasmaGoreviMi(k, m.gorevBaseAdi || m.gorevAdi)
         );
 
         let istisnaHTML = '';
@@ -4576,23 +5253,34 @@
           }
         }
 
+        const ad = escapeHtml(personel?.ad || '?');
+        const etiket = k.nobetSayisi ? kisitlamaSayiMetni(k.nobetSayisi)
+          : k.gunTipiDagilimi ? 'Gün tipine göre' : guncelHedef ? `${toplamHedef} nöbet` : 'Otomatik';
         return `
-      <div style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:10px; padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(124,58,237,0.1);">
-        <div class="flex justify-between items-center">
+      <div class="kisit-kart" role="listitem" data-sira="${sira}">
+        <div class="kisit-baslik">
           <div>
-            <strong style="color:#7c3aed;">${escapeHtml(personel?.ad || '?')}</strong>
-            <span style="color:#6b7280;"> → sadece </span>
-            <strong style="color:#7c3aed;">${escapeHtml(k.gorevAdi)}</strong>
-            <span class="badge badge-info" style="margin-left:8px;">${toplamHedef} nöbet</span>
+            <span class="kisit-tut" title="Sürükleyerek taşı" aria-hidden="true">⠿</span>
+            <strong class="kisit-ad">${ad}</strong>
+            <span style="color:#6b7280;"> → ${k.tasmaGorevi ? 'ana görev' : 'sadece'} </span>
+            <strong class="kisit-gorev">${escapeHtml(k.gorevAdi)}</strong>
+            <span class="badge badge-info" style="margin-left:8px;">${escapeHtml(etiket)}</span>
           </div>
-          <button class="btn btn-danger btn-sm" onclick="gorevKisitlamaSil(${idx})"><i class="fa-solid fa-trash"></i></button>
+          <div class="kisit-sira">
+            <button type="button" data-yon="yukari" aria-label="${ad} yukarı taşı" title="Yukarı taşı"
+              ${sira === 0 ? 'disabled' : ''} onclick="kisitlamaTasi(${sira}, ${sira - 1}, 'yukari')">↑</button>
+            <button type="button" data-yon="asagi" aria-label="${ad} aşağı taşı" title="Aşağı taşı"
+              ${sira === kartlar.length - 1 ? 'disabled' : ''} onclick="kisitlamaTasi(${sira}, ${sira + 1}, 'asagi')">↓</button>
+            <button type="button" onclick="kisitlamaDuzenle(${idx})" aria-label="${ad} kısıtlamasını düzenle">Düzenle</button>
+            <button type="button" class="kisit-sil" onclick="gorevKisitlamaSil(${idx})" aria-label="${ad} kısıtlamasını sil">Sil</button>
+          </div>
         </div>
         <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
           <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:#5b21b6;">
-            <input type="checkbox" ${isExclusive ? 'checked' : ''}
+            <input type="checkbox" ${isExclusive ? 'checked' : ''} ${kisitlamaExclusive ? 'disabled' : ''}
                    onchange="kisitlamaExclusiveDegistir(${idx}, this.checked)"
                    style="width:16px; height:16px; accent-color:#7c3aed;">
-            <span style="font-size:13px;">🔒 Sadece kendi aralarında dönsün</span>
+            <span style="font-size:13px;">🔒 Sadece kendi aralarında dönsün${kisitlamaExclusive ? ' (tüm liste için açık)' : ''}</span>
           </label>
         </div>
         ${gunTipiHTML}
@@ -5618,15 +6306,7 @@
         }
         // Portal günlerini sunucudan güncel haliyle al. Eski bir çizelge
         // kopyasındaki aktarılmış günler silinen talepleri geri getirmesin.
-        const satirlar = kisiler.map(p => {
-          const satir = {ad:p.ad, sicil:String(p.sicil || '').trim()};
-          const iz = izler.filter(i => p.id != null && String(i.pid) === String(p.id));
-          for (const [tur, {alan}] of Object.entries(PORTAL_TURLERI)) {
-            const aktarilan = new Set(iz.filter(i => (i.tur || 'mazeret') === tur).flatMap(i => i.gunler.map(Number)));
-            satir[tur] = (p[alan] || []).map(Number).filter(g => !aktarilan.has(g));
-          }
-          return satir;
-        });
+        const satirlar = kisiler.map(p => portalElleEklenenSatir(p, izler));
         return {yil:y, ay:a, satirlar};
       }
       function dosyayiTemizle() {
@@ -6426,6 +7106,32 @@
       pencere.querySelector('#portal-temizle').hidden = !arama && !tur;
     }
 
+    function portalElleEklenenSatir(p, izler) {
+      const satir = {ad:p.ad, sicil:String(p.sicil || '').trim()};
+      const iz = izler.filter(i => p.id != null && String(i.pid) === String(p.id));
+      for (const [tur, {alan}] of Object.entries(PORTAL_TURLERI)) {
+        const aktarilan = new Set(iz.filter(i => (i.tur || 'mazeret') === tur).flatMap(i => i.gunler.map(Number)));
+        satir[tur] = (p[alan] || []).map(Number).filter(g => !aktarilan.has(g));
+      }
+      return satir;
+    }
+
+    function portalElleEklenenUyarisi() {
+      const sayilar = new Map();
+      for (const p of personelListesi) {
+        const sicil = String(p.sicil || '').trim();
+        if (sicil) sayilar.set(sicil, (sayilar.get(sicil) || 0) + 1);
+      }
+      const eksik = personelListesi.filter(p => {
+        if (sayilar.get(String(p.sicil || '').trim()) === 1) return false;
+        const satir = portalElleEklenenSatir(p, portalIzleri);
+        return Object.keys(PORTAL_TURLERI).some(tur => satir[tur].length);
+      });
+      if (!eksik.length) return '';
+      const adlar = eksik.slice(0, 5).map(p => p.ad).join(', ') + (eksik.length > 5 ? '…' : '');
+      return `Sicil eksik veya tekrarlı olduğu için ${eksik.length} kişinin elle eklenen günleri portalda görünmez (${adlar}). Personel tablosundaki sicilleri kontrol edin.`;
+    }
+
     function portalModalCiz(yil, ay, hata = '') {
       if (!_portalPencere) {
         const modal = document.createElement('dialog');
@@ -6521,6 +7227,8 @@
             <section class="portal-arsiv">
               <strong>${donem} · Mazeret ve yıllık izin yönetimi</strong>
               <div class="portal-bilgi">Mazeret, yıllık izin ve nöbet izni günleri nöbet takvimine otomatik işlenir. Bu işlem resmî izin onayı yerine geçmez. Defter kapandıktan sonra da kayıtları düzenleyebilir veya iptal edebilirsiniz.</div>
+              <div class="portal-bilgi">Defteri tanımlı bir ayda elle eklediğiniz MZ, Yİ ve Nİ günleri buluta kaydedilince personelin takviminde “Yönetici tarafından eklendi” başlığıyla görünür. Ad soyad ve tekil sicil kadroyla eşleşmelidir.</div>
+              <div id="portal-elle-uyari" class="portal-dikkat" role="status" hidden></div>
               <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Mazeret, izin ve geçmişte ara">
               <div id="portal-arsiv-mesaj" role="status"></div>
               <details id="portal-notlar"><summary id="portal-not-baslik">Personel notları</summary><div id="portal-not-liste"></div></details>
@@ -6588,6 +7296,9 @@
         if (portalIzleme?.kayitlar) portalHazirlikGuncelle(portalIzleme.gecmis, portalIzleme.kapandi);
       }
       const modal = _portalPencere;
+      const uyari = modal.querySelector('#portal-elle-uyari');
+      uyari.textContent = portalElleEklenenUyarisi();
+      uyari.hidden = !uyari.textContent;
       const bekle = _portalYukleniyor || !!hata;
       modal.querySelector('#portal-sayi').textContent = bekle
         ? (_portalYukleniyor ? 'Yükleniyor…' : 'Yüklenemedi') : _portalBildirimler.length + ' bekleyen bildirim';
@@ -6938,7 +7649,9 @@
                 if (h?.id == null || !kisiler.has(id) || gorulen.has(id)) return true;
                 gorulen.add(id);
                 const degerler = GUN_TIPLERI.map(t => h['hedef_' + t]);
+                const sayi = gorevKisitlamalari.find(k => String(k.personelId) === id)?.nobetSayisi;
                 return degerler.some(n => !Number.isSafeInteger(n) || n < 0)
+                  || (sayi && (h.hedef_toplam < sayi.min || h.hedef_toplam > sayi.max))
                   || degerler.reduce((s, n) => s + n, 0) !== h.hedef_toplam;
               })) {
             throw new Error('Hedef yanıtı eksik veya tutarsız. Hedefler değiştirilmedi. Lütfen yeniden hesaplayın.');
@@ -7255,11 +7968,11 @@
         // Kısıtlamalı kişilerin görev haritası
         const kisitlamaMap = {};
         const kisitlamaDagilimMap = {}; // { personelId: { hici, prs, cum, cmt, pzr } | null }
-        const kisitlamaTasmaMap = {}; // { personelId: "Mavi Kod" | null } — ana görev dolunca taşma görevi
+        const kisitlamaTasmaMap = {};
         gorevKisitlamalari.forEach(k => {
           kisitlamaMap[String(k.personelId)] = k.gorevAdi;
           kisitlamaDagilimMap[String(k.personelId)] = k.gunTipiDagilimi || null;
-          kisitlamaTasmaMap[String(k.personelId)] = k.tasmaGorevi || null;
+          kisitlamaTasmaMap[String(k.personelId)] = tasmaGorevleri(k);
         });
         const birlikteKurallar = kurallar.filter(k => k.tur === 'birlikte');
         const birlikteMap = {};
@@ -7524,12 +8237,11 @@
             const gorevInfo = kisitlamaGorevKapasite[kisitliRol];
 
             // Taşma görevi varsa, taşma görevinin kapasitesini de ekle
-            const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-            const tasmaGorevInfo = tasmaGorevi
-              ? kisitlamaGorevKapasite[gorevRolAnahtari(tasmaGorevi)]
-              : null;
-            const toplamWeSlot = gorevInfo.weSlot + (tasmaGorevInfo?.weSlot || 0);
-            const toplamWdSlot = gorevInfo.wdSlot + (tasmaGorevInfo?.wdSlot || 0);
+            const tasmaRolleri = kisitlamaTasmaMap[String(p.id)] || [];
+            const tasmaGorevi = tasmaRolleri.join('+');
+            const ekKapasite = tasmaRolleri.map(rol => kisitlamaGorevKapasite[gorevRolAnahtari(rol)]);
+            const toplamWeSlot = ekKapasite.reduce((s, ek) => s + (ek?.weSlot || 0), gorevInfo.weSlot);
+            const toplamWdSlot = ekKapasite.reduce((s, ek) => s + (ek?.wdSlot || 0), gorevInfo.wdSlot);
 
             if (dagilim) {
               // gunTipiDagilimi VAR: Sadece belirtilen gün tiplerinde atama yap
@@ -7709,7 +8421,7 @@
             const kisitliGorev = kisitlamaMap[String(p.id)];
             const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
             if (!gorevRolleriAyni(kisitliGorev, gorev)
-              && !gorevRolleriAyni(tasmaGorevi, gorev)) return false;
+              && !tasmaGorevi?.some(rol => gorevRolleriAyni(rol, gorev))) return false;
           }
 
           // DENGE: Soft limit
@@ -7729,7 +8441,7 @@
           if (kisitliGorev && !gorevRolleriAyni(kisitliGorev, gorev)) {
             // Taşma görevi kontrolü: ana görev değilse taşma görevine atanabilir mi?
             const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-            if (!gorevRolleriAyni(tasmaGorevi, gorev)) {
+            if (!tasmaGorevi?.some(rol => gorevRolleriAyni(rol, gorev))) {
               return false;
             }
             // Taşma görevine atanabilir — devam et
@@ -7852,8 +8564,8 @@
             const bHedefWE = bInfo.hedefWE;
 
             // 0. KISITLAMALI KİŞİ ÖNCELİĞİ: Bu göreve kısıtlı kişiler önce (taşma dahil)
-            const aKisitli = kisitlamaMap[String(a.id)] === gorev.ad ? 1 : (kisitlamaTasmaMap[String(a.id)] === gorev.ad ? 1 : 0);
-            const bKisitli = kisitlamaMap[String(b.id)] === gorev.ad ? 1 : (kisitlamaTasmaMap[String(b.id)] === gorev.ad ? 1 : 0);
+            const aKisitli = kisitlamaMap[String(a.id)] === gorev.ad || kisitlamaTasmaMap[String(a.id)]?.includes(gorev.ad) ? 1 : 0;
+            const bKisitli = kisitlamaMap[String(b.id)] === gorev.ad || kisitlamaTasmaMap[String(b.id)]?.includes(gorev.ad) ? 1 : 0;
             if (bKisitli !== aKisitli) return bKisitli - aKisitli;
 
             // 1. BİRLİKTE TUTULACAK ÖNCELİĞİ: Partneri bu güne atanmışsa öncelik ver
@@ -7907,8 +8619,8 @@
             const bHedefWD = bInfo.hedefWD;
 
             // 0. KISITLAMALI KİŞİ ÖNCELİĞİ: Bu göreve kısıtlı kişiler önce (taşma dahil)
-            const aKisitli = kisitlamaMap[String(a.id)] === gorev.ad ? 1 : (kisitlamaTasmaMap[String(a.id)] === gorev.ad ? 1 : 0);
-            const bKisitli = kisitlamaMap[String(b.id)] === gorev.ad ? 1 : (kisitlamaTasmaMap[String(b.id)] === gorev.ad ? 1 : 0);
+            const aKisitli = kisitlamaMap[String(a.id)] === gorev.ad || kisitlamaTasmaMap[String(a.id)]?.includes(gorev.ad) ? 1 : 0;
+            const bKisitli = kisitlamaMap[String(b.id)] === gorev.ad || kisitlamaTasmaMap[String(b.id)]?.includes(gorev.ad) ? 1 : 0;
             if (bKisitli !== aKisitli) return bKisitli - aKisitli;
 
             // 1. BİRLİKTE TUTULACAK ÖNCELİĞİ: Partneri bu güne atanmışsa öncelik ver
@@ -8311,7 +9023,6 @@
 
         const gorevAdi = ozelGorevler.find(rol => gorevRolleriAyni(rol, k.gorevAdi));
         if (!gorevAdi) return;
-        const tasmaGorevi = ozelGorevler.find(rol => gorevRolleriAyni(rol, k.tasmaGorevi));
 
         // Backend kotası kişi bazında verildiyse Step 1 bunu yeniden yazamaz.
         if (kotaRolunuKoru(personel.id, gorevAdi)) return;
@@ -8354,16 +9065,15 @@
         gorevKapasite[gorevAdi] -= (atanicakKota - manuelSayisi);
 
         // TAŞMA GÖREVİ: Ana görev kapasitesi yetmediyse, taşan kotayı taşma görevine ata
-        if (tasmaGorevi) {
-          const hedeflenenToplam = typeof istenenKota === 'number' ? istenenKota : kisiIcinAzamiGorevToplami;
-          const gercekAtanan = atanicakKota - manuelSayisi; // Manuel hariç gerçek atanan
-          const tasanMiktar = Math.max(0, istenenKota - atanicakKota);
-
+        let tasanMiktar = Math.max(0, istenenKota - atanicakKota);
+        for (const rol of tasmaGorevleri(k)) {
+          const tasmaGorevi = ozelGorevler.find(ad => gorevRolleriAyni(ad, rol));
+          if (!tasmaGorevi || kotaRolunuKoru(personel.id, tasmaGorevi)) continue;
           if (tasanMiktar > 0 && gorevKapasite[tasmaGorevi] > 0) {
             const tasmaAtama = Math.min(tasanMiktar, gorevKapasite[tasmaGorevi]);
             gorevKotaYaz(personel, tasmaGorevi, gorevKotaOku(personel, tasmaGorevi) + tasmaAtama);
             gorevKapasite[tasmaGorevi] -= tasmaAtama;
-            console.log(`Taşma: ${personel.ad} → ${gorevAdi} dolu, ${tasmaAtama} nöbet ${k.tasmaGorevi}'a taştı`);
+            tasanMiktar -= tasmaAtama;
           }
         }
       });
@@ -8455,7 +9165,7 @@
               const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
               if (kisitlama) {
                 const anaGorev = gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi);
-                const tasmaGorev = gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi);
+                const tasmaGorev = tasmaGoreviMi(kisitlama, gorevAdi);
                 if (!anaGorev && !tasmaGorev && kisitlama.gunTipiDagilimi) {
                   const dagitimToplam = GUN_TIPLERI.reduce((s, t) => s + (kisitlama.gunTipiDagilimi[t] || 0), 0);
                   const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
@@ -8534,7 +9244,7 @@
         ozelGorevMeta[gorevAdi] = {
           ayriBina: gorevObj?.ayriBina === true,
           havuzlu: (gorevHavuzlari[gorevAdi] || []).length > 0,
-          kisitli: gorevKisitlamalari.some(k => gorevRolleriAyni(k.gorevAdi, gorevAdi) || gorevRolleriAyni(k.tasmaGorevi, gorevAdi))
+          kisitli: gorevKisitlamalari.some(k => gorevRolleriAyni(k.gorevAdi, gorevAdi) || tasmaGoreviMi(k, gorevAdi))
         };
       });
 
@@ -8545,17 +9255,17 @@
         const normalizeRole = ad => normalizeGorevAdi(ad || '');
         const hedefRol = normalizeRole(gorevAdi);
         const kisitliRol = normalizeRole(kisitlama?.gorevAdi);
-        const tasmaRol = normalizeRole(kisitlama?.tasmaGorevi);
+        const tasma = tasmaGoreviMi(kisitlama, hedefRol);
 
         if (meta.ayriBina) return true;
 
-        if (kisitlama && hedefRol !== kisitliRol && hedefRol !== tasmaRol) {
+        if (kisitlama && hedefRol !== kisitliRol && !tasma) {
           return true;
         }
 
         const havuz = gorevHavuzlari[gorevAdi] || [];
         if (havuz.length > 0 && !havuz.some(id => String(id) === String(personel.id))) {
-          if (hedefRol !== kisitliRol && hedefRol !== tasmaRol) {
+          if (hedefRol !== kisitliRol && !tasma) {
             return true;
           }
         }
@@ -8624,7 +9334,7 @@
                   const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
                   if (kisitlama
                     && !gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi)
-                    && !gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi)) return false;
+                    && !tasmaGoreviMi(kisitlama, gorevAdi)) return false;
                   // Havuz kontrolü: Bu görevin havuzu varsa, sadece havuz üyeleri aday olabilir
                   const havuz = gorevHavuzlari[gorevAdi];
                   if (havuz && havuz.length > 0) {
@@ -8700,7 +9410,7 @@
               const hedefKisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
               if (hedefKisitlama
                 && !gorevRolleriAyni(hedefKisitlama.gorevAdi, hedefGorev)
-                && !gorevRolleriAyni(hedefKisitlama.tasmaGorevi, hedefGorev)) {
+                && !tasmaGoreviMi(hedefKisitlama, hedefGorev)) {
                 continue;
               }
               const hedefHavuz = gorevHavuzlari[hedefGorev];
@@ -8772,7 +9482,7 @@
               const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
               if (kisitlama) {
                 const anaGorev = gorevRolleriAyni(kisitlama.gorevAdi, gorevAdi);
-                const tasmaGorev = gorevRolleriAyni(kisitlama.tasmaGorevi, gorevAdi);
+                const tasmaGorev = tasmaGoreviMi(kisitlama, gorevAdi);
                 if (!anaGorev && !tasmaGorev && kisitlama.gunTipiDagilimi) {
                   const dagitimToplam = GUN_TIPLERI.reduce((s, t) => s + (kisitlama.gunTipiDagilimi[t] || 0), 0);
                   const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
@@ -10002,7 +10712,7 @@
 
     let kotaDagitimAktif = false; // Çoklu tıklama önleme
 
-    function ozelGorevKotalariniYenidenDagit() {
+    async function ozelGorevKotalariniYenidenDagit() {
       if (kotaDagitimAktif) {
         console.warn('[LOCK] Kota dağıtımı zaten çalışıyor, atlanıyor...');
         return;
@@ -10030,6 +10740,13 @@
       }
 
       try {
+        // Yedek aralıkları ve ekip tercihleri için günleri ve görevleri birlikte çöz.
+        if (Object.keys(gorevHavuzSinirlari).length || Object.keys(ekipDestekleri).length
+            || gorevKisitlamalari.some(k => k.ikinciTasmaGorevi)) {
+          hedefleriBayatIsaretle('Görev kotaları yeniden hesaplanıyor.');
+          await hedefleriHesapla();
+          return;
+        }
         const ozelGorevler = getOzelGorevler();
         const { yil, ay } = getYilAy();
         const gunSayisi = getGunSayisi(yil, ay);
@@ -10053,6 +10770,14 @@
     function gorevKotasiDegistir(idx, gorevAdi, deger) {
       const yeniDeger = parseInt(deger) || 0;
       const p = personelListesi[idx];
+      const sinir = gorevHavuzSinirlari[gorevAdi];
+      if (sinir && !asilGoreviMi(p.id, gorevAdi)
+          && gorevHavuzlari[gorevAdi]?.some(id => String(id) === String(p.id))
+          && (yeniDeger < (sinir.min ?? 0) || yeniDeger > (sinir.max ?? 31))) {
+        alert(`${p.ad} için ${gorevAdi} yedek sınırı ${yedekSinirMetni(sinir)}. Sınırı Kısıtlar adımındaki Görev Yedek Havuzu bölümünden değiştirebilirsiniz.`);
+        ozelGorevSectionGuncelle();
+        return;
+      }
 
       // Görev kısıtlama kontrolü
       const kisitlamaIdx = gorevKisitlamalari.findIndex(k => String(k.personelId) === String(p.id));
@@ -10060,7 +10785,7 @@
       if (kisitlama) {
         const kisitliGorev = kisitlama.gorevAdi;
         // Kısıtlı olduğu görevden farklı bir göreve kota atanıyorsa
-        if (!gorevRolleriAyni(gorevAdi, kisitliGorev) && yeniDeger > 0) {
+        if (!gorevRolleriAyni(gorevAdi, kisitliGorev) && !tasmaGoreviMi(kisitlama, gorevAdi) && yeniDeger > 0) {
           const uyari = `⚠️ ${p.ad} sadece "${kisitliGorev}" görevine kısıtlı.\n\n` +
             `"${gorevAdi}" görevine ${yeniDeger} kota atamak istiyorsunuz.\n\n` +
             `Onaylarsanız bu kişi için görev kısıtlaması KALDIRILACAK.\n` +
@@ -10073,6 +10798,8 @@
           }
           // Kullanıcı onayladı - görev kısıtlamasını tamamen kaldır
           gorevKisitlamalari.splice(kisitlamaIdx, 1);
+          ekipKayitlariniGuncelle();
+          kisitlamaSirasi = kisitlamaSirasi.filter(id => id !== String(p.id));
           hedefleriBayatIsaretle('Görev kısıtlaması kota değişikliğiyle kaldırıldı.');
           console.log(`${p.ad} için görev kısıtlaması tamamen kaldırıldı`);
           gorevKisitlamaListesiGuncelle();
@@ -10826,26 +11553,20 @@
 
         const kisitliRole = kisitMap[pid];
         const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === pid);
-        const tasmaRole = kisitlama?.tasmaGorevi ? normalizeGorevAdi(kisitlama.tasmaGorevi) : null;
-        if (kisitliRole && role !== kisitliRole && role !== tasmaRole) {
+        const tasma = tasmaGoreviMi(kisitlama, role);
+        if (kisitliRole && role !== kisitliRole && !tasma) {
           const istisnaKey = `${pid}|${gun}|${role}`;
           if (!istisnaSet.has(istisnaKey)) {
             kritik.push(`[M${idx}] ${p.ad}: kisitli gorev disi manuel atama (${role} != ${kisitliRole})`);
           }
         }
 
-        if (exclusiveRoles.has(role) && kisitliRole !== role && tasmaRole !== role) {
+        if (exclusiveRoles.has(role) && kisitliRole !== role && !tasma) {
           kritik.push(`[M${idx}] ${p.ad}: exclusive goreve manuel atama (${role})`);
         }
 
-        if (roleAllowedMap[role] && !roleAllowedMap[role].has(pid)) {
-          // Bug fix: kısıtlı kişiler veya taşma görevi olan kişiler havuz dışı sayılmaz
-          const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === pid);
-          const kisitliRole = kisitlama ? normalizeGorevAdi(kisitlama.gorevAdi) : null;
-          const tasmaRole = kisitlama?.tasmaGorevi ? normalizeGorevAdi(kisitlama.tasmaGorevi) : null;
-          if (kisitliRole !== role && tasmaRole !== role) {
-            kritik.push(`[M${idx}] ${p.ad}: gorev havuzu disinda manuel atama (${role})`);
-          }
+        if (roleAllowedMap[role] && !roleAllowedMap[role].has(pid) && kisitliRole !== role) {
+          kritik.push(`[M${idx}] ${p.ad}: gorev havuzu disinda manuel atama (${role})`);
         }
 
       });
@@ -12105,6 +12826,20 @@
     }
 
     // OR-Tools ile hedef hesapla
+    // Görünüm sırasını dışarıda tut. Hedef, kapasite ve son liste aynı kısıtları almalı.
+    function planGorevKisitlamalari() {
+      return gorevKisitlamalari.map(k => ({
+        personelId: k.personelId,
+        gorevAdi: k.gorevAdi,
+        exclusive: k.exclusive !== false || kisitlamaExclusive,
+        havuzIds: gorevHavuzlari[k.gorevAdi] || [],
+        ...(k.nobetSayisi ? { nobetSayisi: k.nobetSayisi } : {}),
+        ...(k.ikinciTasmaGorevi ? { ikinciTasmaGorevi: k.ikinciTasmaGorevi } : {}),
+        gunTipiDagilimi: k.gunTipiDagilimi || null,
+        tasmaGorevi: k.tasmaGorevi || null
+      }));
+    }
+
     async function hedefHesaplaOrtools() {
       const istekImzasi = cozumGirdiImzasiOlustur();
       // Hedef yeniden üretildiğinde önceki tam-kapasite kanıtı bu yeni
@@ -12187,16 +12922,6 @@
         }
       });
 
-      // Görev kısıtlamalarını hazırla (kişi bazlı exclusive dahil)
-      const gorevKisitData = gorevKisitlamalari.map(k => ({
-        personelId: k.personelId,
-        gorevAdi: k.gorevAdi,
-        exclusive: (k.exclusive !== false || kisitlamaExclusive),  // Kişi bazlı veya global
-        havuzIds: gorevHavuzlari[k.gorevAdi] || [],  // gorevHavuzlari'dan oku (görev bazlı)
-        gunTipiDagilimi: k.gunTipiDagilimi || null,
-        tasmaGorevi: k.tasmaGorevi || null
-      }));
-
       // Manuel atamaları hazırla
       const manuelData = manuelAtamalar.map(m => {
         const slotByStored = Number.isFinite(Number(m.gorevIdx)) ? parseInt(m.gorevIdx, 10) : null;
@@ -12227,8 +12952,10 @@
         personeller: personelData,
         gorevler: gorevData,
         kurallar: kuralData,
-        gorevKisitlamalari: gorevKisitData,
+        gorevKisitlamalari: planGorevKisitlamalari(),
         gorevHavuzlari: gorevHavuzlari,
+        gorevHavuzSinirlari,
+        ekipDestekleri,
         // Editör yedek havuzu tutar; backend bunu tam allow-list sanmamalı.
         gorevHavuzlariModu: 'YEDEK',
         gorevKotaOverrides,
@@ -12646,14 +13373,6 @@
         };
       });
 
-      const gorevKisitlamalariData = gorevKisitlamalari.map(k => ({
-        personelId: k.personelId,
-        gorevAdi: k.gorevAdi,
-        exclusive: (k.exclusive !== false || kisitlamaExclusive),
-        havuzIds: gorevHavuzlari[k.gorevAdi] || [],  // gorevHavuzlari'dan oku
-        gunTipiDagilimi: k.gunTipiDagilimi || null,
-        tasmaGorevi: k.tasmaGorevi || null
-      }));
       const kisitlamaIstisnalariData = (kisitlamaIstisnalari || []).map(ist => ({
         personelId: ist.personelId,
         kisitliGorev: ist.kisitliGorev,
@@ -12687,8 +13406,10 @@
         personeller: personelVerileri,
         kurallar: kurallarData,
         manuelAtamalar: manuelAtamalarData,
-        gorevKisitlamalari: gorevKisitlamalariData,
+        gorevKisitlamalari: planGorevKisitlamalari(),
         gorevHavuzlari: gorevHavuzlari,
+        gorevHavuzSinirlari,
+        ekipDestekleri,
         gorevHavuzlariModu: 'YEDEK',
         gorevKotaOverrides,
         gorevKapasiteAyar,
@@ -13157,15 +13878,6 @@
         };
       });
 
-      // Görev kısıtlamaları
-      const gorevKisitlamalariData = gorevKisitlamalari.map(k => ({
-        personelId: k.personelId,
-        gorevAdi: k.gorevAdi,
-        exclusive: (k.exclusive !== false || kisitlamaExclusive),
-        havuzIds: gorevHavuzlari[k.gorevAdi] || [],  // gorevHavuzlari'dan oku
-        gunTipiDagilimi: k.gunTipiDagilimi || null,
-        tasmaGorevi: k.tasmaGorevi || null
-      }));
       const kisitlamaIstisnalariData = (kisitlamaIstisnalari || []).map(ist => ({
         personelId: ist.personelId,
         kisitliGorev: ist.kisitliGorev,
@@ -13183,8 +13895,10 @@
         personeller: personelVerileri,
         kurallar: kurallarData,
         manuelAtamalar: manuelAtamalarData,
-        gorevKisitlamalari: gorevKisitlamalariData,
+        gorevKisitlamalari: planGorevKisitlamalari(),
         gorevHavuzlari: gorevHavuzlari,
+        gorevHavuzSinirlari,
+        ekipDestekleri,
         gorevHavuzlariModu: 'YEDEK',
         gorevKotaOverrides,
         kisitlamaIstisnalari: kisitlamaIstisnalariData,
@@ -13302,11 +14016,11 @@
       // Kısıtlamalı kişilerin görev haritası
       const kisitlamaMap = {};
       const kisitlamaDagilimMap = {}; // { personelId: { hici, prs, cum, cmt, pzr } | null }
-      const kisitlamaTasmaMap = {}; // { personelId: "Mavi Kod" | null }
+      const kisitlamaTasmaMap = {};
       gorevKisitlamalari.forEach(k => {
         kisitlamaMap[String(k.personelId)] = k.gorevAdi;
         kisitlamaDagilimMap[String(k.personelId)] = k.gunTipiDagilimi || null;
-        kisitlamaTasmaMap[String(k.personelId)] = k.tasmaGorevi || null;
+        kisitlamaTasmaMap[String(k.personelId)] = tasmaGorevleri(k);
       });
 
       // BİRLİKTE TUTULACAKLAR HARİTASI
@@ -13472,7 +14186,7 @@
         if (kisitliGorev && !gorevRolleriAyni(kisitliGorev, gorev)) {
           // Taşma görevi kontrolü
           const tasmaGorevi = kisitlamaTasmaMap[String(p.id)];
-          if (!gorevRolleriAyni(tasmaGorevi, gorev)) {
+          if (!tasmaGorevi?.some(rol => gorevRolleriAyni(rol, gorev))) {
             return false;
           }
         }
@@ -13907,6 +14621,39 @@
       };
     }
 
+    // Kayıtlı veya elle düzenlenmiş çizelgelerde de güncel hücrelerden say.
+    function ekipOzetHtml(atanan, sutunlar, gunSayisi) {
+      return Object.entries(ekipDestekleri).map(([ana, tercihler]) => {
+        const uyeler = new Set(gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, ana))
+          .map(k => String(k.personelId)));
+        const tek = [], eksik = [], cift = [];
+        const sayilar = tercihler.map(() => 0);
+        for (let gun = 1; gun <= gunSayisi; gun++) {
+          const hucreler = Object.entries(atanan[gun] || {}).filter(([, id]) => uyeler.has(String(id)));
+          if (!hucreler.some(([slot]) => gorevRolleriAyni(sutunlar[slot], ana))) {
+            eksik.push(gun);
+          } else if (new Set(hucreler.map(([, id]) => String(id))).size < 2) {
+            tek.push(gun);
+          } else {
+            cift.push(gun);
+            const sira = tercihler.findIndex(t => hucreler.some(([slot]) =>
+              gorevRolleriAyni(sutunlar[slot], t.gorevAdi) && (t.slotIdx == null || Number(slot) === t.slotIdx)));
+            if (sira >= 0) sayilar[sira]++;
+          }
+        }
+        const detay = tercihler.map((t, i) => `${escapeHtml(ekipTercihMetni(t, sutunlar))} · ${sayilar[i]} gün`);
+        const diger = cift.length - sayilar.reduce((s, n) => s + n, 0);
+        if (tercihler.length && diger) detay.push(`Diğer sütunlar · ${diger} gün`);
+        return `<div class="ekip-rapor">
+          <strong>${escapeHtml(ana)} · ${cift.length}/${gunSayisi} gün ekipten en az iki kişi nöbette</strong>
+          ${detay.length ? `<div>${detay.join(' / ')}</div>` : ''}
+          ${tek.length ? `<div class="eksik">Tek kişi kalan günler (${tek.length}) · ${tek.join(', ')}</div>` : ''}
+          ${eksik.length ? `<div class="eksik">Ana görevde ekip üyesi olmayan günler (${eksik.length}) · ${eksik.join(', ')}</div>` : ''}
+          ${cift.length ? `<details><summary>Eşleşen günler</summary>${cift.join(', ')}</details>` : ''}
+        </div>`;
+      }).join('');
+    }
+
     function onizlemeGuncelle() {
       if (!hesaplananListe) return;
       if (!cozumGecerliMi()) {
@@ -13968,7 +14715,8 @@
       document.getElementById('stat-devir').textContent = bosSlotSayisi;
       window.birlikteGunMap = hesaplaGercekBirlikteGunMap(atanan, siraliGorevler);
       document.getElementById('dagilim-ozeti').innerHTML =
-        dagilimOzetHtml(kisiAtama) + birlikteOzetHtml(window.birlikteGunMap);
+        ekipOzetHtml(atanan, siraliGorevler, gunSayisi)
+        + dagilimOzetHtml(kisiAtama) + birlikteOzetHtml(window.birlikteGunMap);
 
       // Eksik atama ve değişim kayıtları
       const devirDiv = document.getElementById('devir-listesi');
@@ -14595,7 +15343,10 @@
         gorevler,
         manuelAtamalar,
         gorevKisitlamalari,
+        kisitlamaSirasi,
         gorevHavuzlari,
+        gorevHavuzSinirlari,
+        ekipDestekleri,
         kisitlamaIstisnalari,
         birlikteIstisnalari,
         araGunIstisnalari,
@@ -14754,7 +15505,10 @@
       gorevler = [];
       manuelAtamalar = [];
       gorevKisitlamalari = [];
+      kisitlamaSirasi = [];
       gorevHavuzlari = {};
+      gorevHavuzSinirlari = {};
+      ekipDestekleri = {};
       gorevKapasiteAyar = {};
       gorevKotaOverrides = {};
       kisitlamaIstisnalari = [];
@@ -14952,9 +15706,12 @@
           gorevler = (data.gorevler || []).map(normalizeLoadedGorev);
           manuelAtamalar = data.manuelAtamalar || [];
           gorevKisitlamalari = (data.gorevKisitlamalari || []).map(normalizeLoadedGorevKisitlamasi);
+          kisitlamaSirasi = gecerliKisitlamaSirasi(data.kisitlamaSirasi);
 
           // gorevHavuzlari yükle — yoksa eski havuzIds'lerden migrate et
           gorevHavuzlari = data.gorevHavuzlari || {};
+          gorevHavuzSinirlari = data.gorevHavuzSinirlari || {};
+          ekipDestekleri = data.ekipDestekleri || {};
 
           // Eski verilerden migration: her kisitlamadaki havuzIds → gorevHavuzlari[gorevAdi]
           gorevKisitlamalari.forEach(k => {
@@ -15217,8 +15974,11 @@
         kurallar = (data.kurallar || []).map(normalizeLoadedKural);
 
         gorevKisitlamalari = (data.gorevKisitlamalari || []).map(normalizeLoadedGorevKisitlamasi);
+        kisitlamaSirasi = gecerliKisitlamaSirasi(data.kisitlamaSirasi);
 
         gorevHavuzlari = data.gorevHavuzlari || {};
+        gorevHavuzSinirlari = data.gorevHavuzSinirlari || {};
+        ekipDestekleri = data.ekipDestekleri || {};
         kisitlamaExclusive = data.kisitlamaExclusive || false;
         gorevKapasiteAyar = data.gorevKapasiteAyar || {};
         gorevKotaOverrides = {};

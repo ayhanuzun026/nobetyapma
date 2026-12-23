@@ -274,6 +274,7 @@ def verify_schedule(request, result):
     closed = {_role(k["gorevAdi"]) for k in restrictions.values() if k.get("exclusive")}
     privileged = {r for r, g in zip(roles, jobs) if g.get("exclusive") or g.get("kritik")}
     pools = {_role(r): set(map(normalize_id, ids)) for r, ids in req.get("gorevHavuzlari", {}).items()}
+    backup_limits = {_role(r): v for r, v in req.get("gorevHavuzSinirlari", {}).items()}
     if "gorevHavuzlari" not in req:
         for k in restrictions.values():
             if k.get("havuzIds"):
@@ -314,7 +315,7 @@ def verify_schedule(request, result):
             return False
         k = restrictions.get(pid, {})
         main = _role(k.get("gorevAdi"))
-        if role in (main, _role(k.get("tasmaGorevi"))):
+        if role in (main, _role(k.get("tasmaGorevi")), _role(k.get("ikinciTasmaGorevi"))):
             return True
         if main and (pid, d, role) not in exemptions:
             return False
@@ -392,6 +393,12 @@ def verify_schedule(request, result):
         for r, value in quotas.get(pid, {}).items():
             violations["kota"] += by_role[_role(r)] != int(value)
         k = restrictions.get(pid, {})
+        if k.get("nobetSayisi"):
+            limits = k["nobetSayisi"]
+            violations["min_max"] += not limits["min"] <= n <= limits["max"]
+        for role, limits in backup_limits.items():
+            if pid in pools.get(role, ()) and role != _role(k.get("gorevAdi")):
+                violations["kota"] += not limits.get("min", 0) <= by_role[role] <= limits.get("max", 31)
         dist = k.get("gunTipiDagilimi") or {}
         if any(int(v) for v in dist.values()):
             actual = Counter(types[d] for d, s in days[pid].items() if roles[s] == _role(k["gorevAdi"]))

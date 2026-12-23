@@ -412,6 +412,14 @@ def plan_girdi_hash(data: Dict) -> str:
         # Kullanıcının kota düzenlemesi frontend'de planı geçersizleştirir.
         for alan in ('hedef_tipler', 'gorev_kotalari', 'musait_gunler', 'musait_tipler'):
             kayit.pop(alan, None)
+        # Kısıt eklenmemiş eski dönemlerin plan imzasını değiştirme.
+        if kayit.get("kisit_nobet_sayisi") is None:
+            kayit.pop("kisit_nobet_sayisi", None)
+        if not kayit.get("yedek_sinirlari"):
+            kayit.pop("yedek_sinirlari", None)
+        for alan in ("ikinci_tasma_gorevi", "ekip_destegi"):
+            if kayit.get(alan) is None:
+                kayit.pop(alan, None)
         personel_girdileri.append(kayit)
 
     payload = {

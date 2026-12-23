@@ -95,6 +95,17 @@ class VerifyScheduleTests(unittest.TestCase):
         self.req["kurallar"][0]["politika"] = "hard"
         self.check("zorunlu_birlikte")
 
+    def test_yedek_siniri_yalniz_yedekleri_sayar(self):
+        self.req.update(gorevHavuzlariModu="YEDEK", gorevHavuzlari={"KVC": [3, 6, 9]},
+                        gorevKisitlamalari=[dict(personelId=3, gorevAdi="KVC", exclusive=False,
+                                                 nobetSayisi={"min": 11, "max": 11})],
+                        gorevHavuzSinirlari={"KVC": {"min": 10, "max": 10}})
+        self.check()
+        self.req["gorevHavuzSinirlari"]["KVC"] = {"max": 9}
+        self.assertEqual(self.check("kota")["ihlaller"]["kota"], 2)
+        self.req["gorevKisitlamalari"][0]["nobetSayisi"] = {"min": 12, "max": 12}
+        self.check("min_max", "kota")
+
     def test_hard_group_ignores_exceptions_belonging_to_other_groups(self):
         self.req["kurallar"][0]["politika"] = "hard"
         self.assertEqual(self.check()["birlikte"]["gruplar"][0]["gerceklesen"], 11)

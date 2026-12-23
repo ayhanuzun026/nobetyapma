@@ -26,9 +26,17 @@ Defter açıkken **Gönderdiğim bildirimler → Düzelt** ile günleri veya not
 
 Yalnızca not iletmek için gün seçmeden **Yöneticiye not** alanını doldurup **Notu incele** ile devam edin. Önceden gönderilen günler değişmez. Personel kendi notlarını **Gönderdiğim bildirimler** bölümünde, yönetici seçilen ayın **Personel notları** bölümünde görebilir. Notlar Excel dosyasına da eklenir. Sağlık bilgisi paylaşmayın.
 
-Kişi başına günde 3 yeni gönderim, aynı IP adresinden saatte 10 yeni gönderim yapılabilir. Bir liste tek gönderim sayılır. Yalnızca aynı kayıtları tekrar göndermek yeni hak tüketmez. Düzeltme ve silme işlemleri için kişi başına dakikada 12 işlem sınırı vardır.
+Kişi başına günde 5 yeni gönderim, aynı IP adresinden saatte 10 yeni gönderim yapılabilir. Günlük haklar Türkiye saatiyle gece yarısında yenilenir. Bir liste tek gönderim sayılır. Gün seçmeden gönderilen yeni bir not da bir hak kullanır. Aynı kayıtları tekrar göndermek, düzeltmek veya silmek günlük haktan düşmez. Düzeltme ve silme işlemleri için kişi başına dakikada 12 işlem sınırı vardır.
 
-İlgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici bir talebin günlerini çizelgeden değiştirir veya silerse onaydan sonra personelin portalı da güncellenir. Yalnızca çizelgeye eklenen yeni günler Excel’e girer ve personel adına talep açılmaz. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
+İlgili ayın personel listesi hazırsa bildirim **4. Kısıtlar** takvimine otomatik işlenir. Elle girilen bir işaretle veya atamayla çakışan günler korunur ve yönetici uyarılır. Yönetici bir talebin günlerini çizelgeden değiştirir veya silerse onaydan sonra personelin portalı da güncellenir. Yönetici defter kapandıktan sonra da **Portal Bildirimleri → Kabul edilen mazeretler ve izinler** bölümünden günleri düzenleyebilir veya kaydı iptal edebilir.
+
+### Yönetici tarafından eklenen günler
+
+Defter tarihleri tanımlı bir ayda yönetici çizelgeye elle mazeret (MZ), yıllık izin (Yİ) veya nöbet izni (Nİ) ekleyebilir. Buluta kaydedildikten sonra bu günler personelin kendi takviminde **Y** işaretiyle ve **Yönetici tarafından eklendi** başlığı altında görünür. Günleri sadece yönetici değiştirebilir. Personel bir açıklama göndermek isterse gün seçmeden not iletebilir.
+
+Çizelgedeki ad soyad ve sicil, portal kadrosuyla eşleşmelidir. Sicil eksikse veya birden fazla etkin kişide kullanılıyorsa elle eklenen günler paylaşılmaz. **Personel** tablosundaki sicilleri kontrol edin. Başında sıfır bulunan sicilleri iki tarafta da aynı şekilde yazın.
+
+Bu günler personel adına yeni talep oluşturmaz. Defter kapandıktan sonra **Excel indir** ile alınan dosyada portal kayıtlarıyla birlikte yer alır. Bir günün türünü değiştirir veya günü kaldırırsanız bulut kaydı tamamlandığında personel güncel durumu görebilir.
 
 Personel son durumu **Bildirimlerimi yenile** ile görebilir. Takvim açıkken iki dakikada bir ve sekmeye dönüldüğünde kayıtlar yenilenir. Gönderilmemiş seçimler ve notlar korunur.
 
