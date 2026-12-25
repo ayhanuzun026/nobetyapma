@@ -471,6 +471,65 @@ class PortalEmulatorTest(unittest.TestCase):
         donem.update({"guncelleyen": "tanimsiz"})
         self.assertEqual(guncel(), [])
 
+    def test_sicilsiz_yonetici_gunleri_iki_listede_tekil_olmali_ve_hesabi_degistirmemeli(self):
+        sahip, satirlar, ip, simdi = self._paket()
+        self._yaz(sahip, [satirlar[1]], ip, simdi)
+        pid, surum = "a" * 64, "f" * 32
+        kadro = {"ad": "Gül   Işık", "sicil": "", "aktif": True}
+        hesap = {"sifre": True, "surum": surum, "bag": kp.kadro_bagi(kadro), "bildirimId": sahip}
+        kadro_ref = self.db.collection("kadro").document(pid)
+        hesap_ref = self.db.collection(ph.HESAPLAR).document(pid)
+        kadro_ref.set(kadro)
+        hesap_ref.set(hesap)
+        token = kp.token_uret(pid, surum)
+        uid = next(iter(kp.ADMIN_UIDLER))
+        donemler = {(2026, 12): uid, (2027, 1): uid}
+        aylik = self.db.collection("users").document(uid).collection("months")
+        kisi = {"id": 1700000000000.0002, "ad": " GUL ISIK ", "mazeretler": [3, 5, 7, 9],
+                "nobetIzinleri": [8], "yillikIzinler": [10]}
+        diger = {"id": 1700000000000.0005, "ad": "Gül Işıklar", "mazeretler": [19]}
+        aralik, ocak = aylik.document("2026_12"), aylik.document("2027_1")
+        for (yil, ay), belge in zip(donemler, (aralik, ocak)):
+            self.addCleanup(belge.delete)
+            self.db.collection("mazeret_donemleri").document(f"{yil}-{ay:02d}").update({"guncelleyen": uid})
+            belge.set({"ayarlar": {"yil": yil, "ay": ay}, "personelListesi": [diger, kisi],
+                       "portalIzleri": [{"pid": str(kisi["id"]), "ref": "ESKI99", "gunler": [9]}]})
+
+        def guncel():
+            return kp.takvimi_yenile(token)["yoneticiEklemeleri"]
+
+        def surumler():
+            return [ref.get().update_time for ref in (kadro_ref, hesap_ref, aralik, ocak)]
+
+        once = surumler()
+        kayitlar = kp.takvim_bildirimleri(sahip)
+        beklenen = [{"yil": yil, "ay": ay, "tur": tur, "gunler": gunler} for yil, ay in donemler
+                    for tur, gunler in [("mazeret", [7] if ay == 12 else [3, 5, 7]),
+                                        ("nobetizni", [8]), ("yillik", [10])]]
+        self.assertEqual(kp.yonetici_eklemeleri(token, sahip, donemler, kayitlar), beklenen)
+        self.assertEqual(guncel(), beklenen)
+        with self.assertRaises(kp.BildirimEngeli) as hata:
+            self._yaz(pid, [dict(satirlar[1], gunler=[6, 8])], ip, simdi)
+        self.assertEqual((hata.exception.durum, hata.exception.kod), (409, "YONETICI_GUNU"))
+        self.assertEqual(kp.takvim_bildirimleri(sahip), kayitlar)
+        self.assertEqual(surumler(), once)
+
+        # Aynı adı taşıyan eski bir kayıt aktif kabul edilir. Pasifleşince
+        # günler yeniden görünür. Aynı isimli satırlar sadece ilgili ayı etkiler.
+        baska = self.db.collection("kadro").document("b" * 64)
+        baska.set({"ad": "GUL ISIK", "sicil": "42"})
+        self.assertEqual(guncel(), [])
+        baska.update({"aktif": False})
+        self.assertEqual(guncel(), beklenen)
+        ocak.update({"personelListesi": [kisi, dict(diger, ad="GÜL IŞIK")]})
+        self.assertEqual(guncel(), beklenen[:3])
+        ocak.update({"personelListesi": [dict(kisi, sicil="42")]})
+        self.assertEqual(guncel(), beklenen)
+        baska.update({"ad": "Başka Kişi", "aktif": True})
+        self.assertEqual(guncel(), beklenen[:3])
+        self.assertEqual(kadro_ref.get().to_dict(), kadro)
+        self.assertEqual(hesap_ref.get().to_dict(), hesap)
+
     def _yonetici_secimi(self):
         pid, satirlar, ip, simdi = self._paket()
         ilk = self._yaz(pid, [satirlar[1]], ip, simdi)[0]

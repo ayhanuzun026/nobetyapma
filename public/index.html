@@ -7117,19 +7117,27 @@
     }
 
     function portalElleEklenenUyarisi() {
-      const sayilar = new Map();
+      // Burada yalnız çizelgeyi kontrol et. Etkin kadro eşleşmesini sunucu doğrular.
+      const adlar = new Map(), siciller = new Map(), kimlikler = new Map();
+      const say = (tablo, deger) => {
+        if (deger) tablo.set(deger, (tablo.get(deger) || 0) + 1);
+      };
       for (const p of personelListesi) {
-        const sicil = String(p.sicil || '').trim();
-        if (sicil) sayilar.set(sicil, (sayilar.get(sicil) || 0) + 1);
+        say(adlar, portalAdNormalize(p.ad));
+        say(siciller, String(p.sicil || '').trim());
+        say(kimlikler, String(p.id ?? ''));
       }
       const eksik = personelListesi.filter(p => {
-        if (sayilar.get(String(p.sicil || '').trim()) === 1) return false;
+        const ad = portalAdNormalize(p.ad), sicil = String(p.sicil || '').trim();
+        const id = String(p.id ?? '');
+        if (ad && id.trim() && kimlikler.get(id) === 1 &&
+            (sicil ? siciller.get(sicil) : adlar.get(ad)) === 1) return false;
         const satir = portalElleEklenenSatir(p, portalIzleri);
         return Object.keys(PORTAL_TURLERI).some(tur => satir[tur].length);
       });
       if (!eksik.length) return '';
-      const adlar = eksik.slice(0, 5).map(p => p.ad).join(', ') + (eksik.length > 5 ? '…' : '');
-      return `Sicil eksik veya tekrarlı olduğu için ${eksik.length} kişinin elle eklenen günleri portalda görünmez (${adlar}). Personel tablosundaki sicilleri kontrol edin.`;
+      const liste = eksik.slice(0, 5).map(p => p.ad?.trim() || 'Adsız satır').join(', ') + (eksik.length > 5 ? '…' : '');
+      return `${eksik.length} kişinin elle eklenen günleri portalda görünmez (${liste}). Personel tablosunda eksik adları ve tekrarlanan ad, sicil veya satır kimliklerini kontrol edin.`;
     }
 
     function portalModalCiz(yil, ay, hata = '') {
@@ -7227,7 +7235,7 @@
             <section class="portal-arsiv">
               <strong>${donem} · Mazeret ve yıllık izin yönetimi</strong>
               <div class="portal-bilgi">Mazeret, yıllık izin ve nöbet izni günleri nöbet takvimine otomatik işlenir. Bu işlem resmî izin onayı yerine geçmez. Defter kapandıktan sonra da kayıtları düzenleyebilir veya iptal edebilirsiniz.</div>
-              <div class="portal-bilgi">Defteri tanımlı bir ayda elle eklediğiniz MZ, Yİ ve Nİ günleri buluta kaydedilince personelin takviminde “Yönetici tarafından eklendi” başlığıyla görünür. Ad soyad ve tekil sicil kadroyla eşleşmelidir.</div>
+              <div class="portal-bilgi">Defteri tanımlı bir ayda elle eklediğiniz MZ, Yİ ve Nİ günleri buluta kaydedilince personelin takviminde “Yönetici tarafından eklendi” başlığıyla görünür. Sicil eksikse ad soyad hem çizelgede hem de aktif kadroda tek bir kişiye ait olmalıdır. Çelişen sicillerde günler paylaşılmaz.</div>
               <div id="portal-elle-uyari" class="portal-dikkat" role="status" hidden></div>
               <input id="portal-arsiv-ara" type="search" autocomplete="off" placeholder="Kişi, sicil veya referans" aria-label="Mazeret, izin ve geçmişte ara">
               <div id="portal-arsiv-mesaj" role="status"></div>

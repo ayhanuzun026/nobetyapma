@@ -34,7 +34,13 @@ Kişi başına günde 5 yeni gönderim, aynı IP adresinden saatte 10 yeni gönd
 
 Defter tarihleri tanımlı bir ayda yönetici çizelgeye elle mazeret (MZ), yıllık izin (Yİ) veya nöbet izni (Nİ) ekleyebilir. Buluta kaydedildikten sonra bu günler personelin kendi takviminde **Y** işaretiyle ve **Yönetici tarafından eklendi** başlığı altında görünür. Günleri sadece yönetici değiştirebilir. Personel bir açıklama göndermek isterse gün seçmeden not iletebilir.
 
-Çizelgedeki ad soyad ve sicil, portal kadrosuyla eşleşmelidir. Sicil eksikse veya birden fazla etkin kişide kullanılıyorsa elle eklenen günler paylaşılmaz. **Personel** tablosundaki sicilleri kontrol edin. Başında sıfır bulunan sicilleri iki tarafta da aynı şekilde yazın.
+Personelin ad soyadı çizelge ile portal kadrosunda aynı olmalıdır. Sistem büyük/küçük harf, Türkçe karakter ve fazladan boşluk farklarını dikkate almaz. Örneğin “Ayşe Yılmaz” ile “AYSE YILMAZ” eşleşir.
+
+- İki tarafta da sicil varsa aynı olmalı ve her iki listede de tek kişiye ait olmalıdır. Baştaki sıfırları koruyun.
+- Sicil bir tarafta veya her iki tarafta eksikse sistem tam ad soyadı kullanır. Ad soyad hem o ayın çizelgesinde hem de aktif portal kadrosunda tek kişiye ait olmalıdır.
+- Kişi belirlenemiyorsa, siciller çelişiyorsa veya satır kimliği tekrarlanmışsa günler paylaşılmaz. **Personel** tablosunu ve **Personel hesapları** listesini kontrol edin.
+
+Mevcut günler için kadroyu yeniden yüklemek, sicil eklemek veya şifre yenilemek gerekmez. Personel **Bildirimlerimi yenile** ile daha önce kaydedilmiş günleri de görebilir.
 
 Bu günler personel adına yeni talep oluşturmaz. Defter kapandıktan sonra **Excel indir** ile alınan dosyada portal kayıtlarıyla birlikte yer alır. Bir günün türünü değiştirir veya günü kaldırırsanız bulut kaydı tamamlandığında personel güncel durumu görebilir.
 

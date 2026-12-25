@@ -154,6 +154,36 @@ class PortalTest(unittest.TestCase):
         ay["personelListesi"].append({"id": str(pid), "ad": "Başka Kişi", "sicil": "008"})
         self.assertEqual(kp._yonetici_gunleri(ay, kadro, 2027, 1, set()), [])
 
+    def test_yonetici_gunleri_sicilsiz_tekil_tam_adla_eslesir(self):
+        pid = 1700000000000.0002
+        kadro = {"ad": "  Işıl   Çiğdem  Öztürk ", "sicil": " "}
+        kisi = {"ad": "ISIL CIGDEM OZTURK", "id": pid, "mazeretler": [1, 2, 3],
+                "nobetIzinleri": [4], "yillikIzinler": [5, 6]}
+        diger = {"id": 1700000000000.0005, "ad": "Işıl Öztürk", "mazeretler": [11]}
+        ay = {"ayarlar": {"yil": 2027, "ay": 1}, "personelListesi": [diger, kisi],
+              "portalIzleri": [{"pid": str(pid), "gunler": [1]}, {"pid": diger["id"], "gunler": [2]}]}
+        beklenen = [{"yil": 2027, "ay": 1, "tur": tur, "gunler": gunler} for tur, gunler in
+                    [("mazeret", [2]), ("yillik", [5, 6]), ("nobetizni", [4])]]
+        for kadro_no, satir_no in [(" ", ""), ("007", ""), (None, "007")]:
+            veri = dict(ay, personelListesi=[diger, dict(kisi, sicil=satir_no)])
+            self.assertEqual(kp._yonetici_gunleri(veri, dict(kadro, sicil=kadro_no), 2027, 1, {(2027, 1, 3)}),
+                             beklenen)
+        for ad in ("", "  ", "!!!", None, 1, "Işıl Çiğdem", "Işıl Çiğdem Öztürkler"):
+            self.assertEqual(kp._yonetici_gunleri(ay, {"ad": ad}, 2027, 1, set()), [])
+        for baska in (dict(diger, ad=kadro["ad"], sicil="009"), dict(diger, id=str(pid))):
+            veri = dict(ay, personelListesi=[kisi, baska])
+            self.assertEqual(kp._yonetici_gunleri(veri, kadro, 2027, 1, set()), [])
+
+    def test_yonetici_eslesmesi_celisen_sicilde_ada_donmez(self):
+        kadro = {"ad": "Ayşe Işık", "sicil": "007"}
+        kisi = {"ad": "AYSE ISIK", "sicil": "007"}
+        diger = {"ad": "Başka Kişi", "sicil": "007"}
+        self.assertIs(kp._yonetici_eslesmesi(kadro, [kisi, dict(kisi, sicil="008")]), kisi)
+        for liste in ([dict(kisi, sicil="7")], [kisi, diger], [dict(kisi, sicil=""), diger],
+                      [dict(kisi, ad=None)], [dict(kisi, ad="Diğer")], [None, 1]):
+            self.assertIsNone(kp._yonetici_eslesmesi(kadro, liste))
+        self.assertIsNone(kp._yonetici_eslesmesi({"ad": kadro["ad"]}, [kisi, diger]))
+
     def test_yonetici_gunleri_giriste_ayri_doner_ve_kesintide_uyari_verilir(self):
         pid = "a" * 64
         kadro = {"id": pid, "ad": "P1", "birim": ""}

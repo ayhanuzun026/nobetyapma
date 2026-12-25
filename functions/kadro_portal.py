@@ -504,26 +504,46 @@ def cizelge_kisi_anahtari(pid) -> str | None:
     return None
 
 
-def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
+def _yonetici_eslesmesi(kaynak, liste):
+    """Sicil yoksa tekil tam adla eşleştir. Çelişen sicilleri adla birleştirme."""
+    def ad(p):
+        return normal_ad(p["ad"]) if isinstance(p.get("ad"), str) else ""
+
+    def sicil(p):
+        return str(p.get("sicil") or "").strip()
+
+    hedef, no = ad(kaynak), sicil(kaynak)
+    if not hedef:
+        return None
+    kisiler = [p for p in liste if isinstance(p, dict)]
+    if no:
+        ayni_sicil = [p for p in kisiler if sicil(p) == no]
+        if ayni_sicil:
+            return ayni_sicil[0] if len(ayni_sicil) == 1 and ad(ayni_sicil[0]) == hedef else None
+    adaylar = [p for p in kisiler if ad(p) == hedef]
+    if len(adaylar) != 1:
+        return None
+    aday = adaylar[0]
+    diger_no = sicil(aday)
+    if diger_no and (no or sum(sicil(p) == diger_no for p in kisiler) != 1):
+        return None
+    return aday
+
+
+def _yonetici_gunleri(veri, kadro, yil, ay, dolu, *, kadro_kontrol=None):
     """Yalnız tekil kimlikli satırdaki manuel günleri çıkar, personel verisi döndürme."""
     ayarlar = veri.get("ayarlar")
     satirlar = veri.get("personelListesi")
     izler = veri.get("portalIzleri", [])
-    sicil = str(kadro.get("sicil") or "").strip()
-    if (not sicil or not isinstance(ayarlar, dict) or not isinstance(satirlar, list)
+    if (not isinstance(ayarlar, dict) or not isinstance(satirlar, list)
             or not isinstance(izler, list)
             or (str(ayarlar.get("yil")), str(ayarlar.get("ay"))) != (str(yil), str(ay))):
         return []
-    adaylar = [p for p in satirlar if isinstance(p, dict) and str(p.get("sicil") or "").strip() == sicil]
-    if len(adaylar) != 1:
+    kisi = _yonetici_eslesmesi(kadro, satirlar)
+    if kisi is None:
         return []
-    kisi = adaylar[0]
     pid = cizelge_kisi_anahtari(kisi.get("id"))
-    if (pid is None
-            or sum(isinstance(p, dict) and cizelge_kisi_anahtari(p.get("id")) == pid for p in satirlar) != 1
-            or not isinstance(kadro.get("ad"), str)
-            or not isinstance(kisi.get("ad"), str) or not normal_ad(kisi["ad"])
-            or normal_ad(kisi["ad"]) != normal_ad(kadro.get("ad"))):
+    if pid is None or sum(isinstance(p, dict) and cizelge_kisi_anahtari(p.get("id")) == pid for p in satirlar) != 1:
         return []
     son = calendar.monthrange(yil, ay)[1]
 
@@ -547,20 +567,39 @@ def _yonetici_gunleri(veri, kadro, yil, ay, dolu):
         secim = sorted(g for g in gunler(kisi.get(alan)) - aktarilan[tur] if (yil, ay, g) not in dolu)
         if secim:
             sonuc.append({"yil": yil, "ay": ay, "tur": tur, "gunler": secim})
+    # Ek gün yoksa kadroyu okumaya gerek yok.
+    if sonuc and kadro_kontrol is not None and not kadro_kontrol(kisi):
+        return []
     return sonuc
 
 
 def _yonetici_eklerini_oku(db, tx, pid, kadro, cizelgeler, dolu):
-    """Yalnız yöneticinin tanımladığı defter aylarını ve oturumun sicilini kullan."""
+    """Çizelge satırı da aynı işlemde yalnız oturum sahibine geri eşleşmeli."""
     from google.cloud.firestore_v1.base_query import FieldFilter
 
     sicil = kadro.get("sicil")
-    if not cizelgeler or not isinstance(sicil, str) or not sicil.strip():
+    if not cizelgeler or (sicil is not None and not isinstance(sicil, str)):
         return []
-    # Aynı sicille birden çok etkin hesap varsa günleri hiçbirine gösterme.
-    sorgu = db.collection("kadro").where(filter=FieldFilter("sicil", "==", sicil)).select(["aktif"])
-    if [d.id for d in tx.get(sorgu) if d.to_dict().get("aktif", True)] != [pid]:
-        return []
+    etkin = {}
+
+    def kadro_kontrol(kisi):
+        # İki tarafta da sicil varsa mevcut dar sorgu yeterli. Ad eşleşmesi
+        # için eski kayıtlarda normalleştirilmiş ad alanı yok. Her ay için
+        # yeniden okumadan, yalnız bu işlem boyunca gerekli alanları tut.
+        sicille = bool((sicil or "").strip() and str(kisi.get("sicil") or "").strip())
+        if sicille not in etkin:
+            sorgu = db.collection("kadro")
+            if sicille:
+                sorgu = sorgu.where(filter=FieldFilter("sicil", "==", sicil))
+            adaylar = []
+            for belge in tx.get(sorgu.select(["ad", "sicil", "aktif"])):
+                kayit = belge.to_dict() or {}
+                if kayit.get("aktif", True):
+                    adaylar.append({**kayit, "id": belge.id})
+            etkin[sicille] = adaylar
+        eslesen = _yonetici_eslesmesi(kisi, etkin[sicille])
+        return eslesen is not None and eslesen["id"] == pid
+
     aylar = {}
     refler = []
     for (yil, ay), uid in cizelgeler.items():
@@ -576,7 +615,7 @@ def _yonetici_eklerini_oku(db, tx, pid, kadro, cizelgeler, dolu):
                             field_paths=["ayarlar.yil", "ayarlar.ay", "personelListesi", "portalIzleri"]):
         if belge.exists and belge.reference.path in aylar:
             yil, ay = aylar[belge.reference.path]
-            ekler.extend(_yonetici_gunleri(belge.to_dict(), kadro, yil, ay, dolu))
+            ekler.extend(_yonetici_gunleri(belge.to_dict(), kadro, yil, ay, dolu, kadro_kontrol=kadro_kontrol))
     return sorted(ekler, key=lambda k: (k["yil"], k["ay"], k["gunler"]))
 
 

@@ -2000,25 +2000,33 @@ portalTest('Yönetici bildirimleri süzer, eşleşmeyen kişiyi seçer ve mevcut
   assert.equal(await p.locator('#portal-modal').count(), 0);
 });
 
-portalTest('Elle eklenen günlerin eksik ve tekrarlı sicilleri yöneticiye bildirilir', async t => {
+portalTest('Elle eklenen günlerde tekil ad yeterli, belirsiz ad ve tekrarlı sicil uyarılır', async t => {
   const {p} = await sayfa(t,'/index.html');
   await p.evaluate(() => {
     personelListesi = [
-      {id:1,ad:'Eksik Sicil',nobetIzinleri:[4]},
+      {id:1,ad:'Tekil İsim',nobetIzinleri:[4]},
       {id:2,ad:'Çift Sicil',sicil:'03',yillikIzinler:[7]},
       {id:3,ad:'Diğer',sicil:'03'},
-      {id:4,ad:'Personel Bildirimi',mazeretler:[5]},
-      {id:5,ad:'Tekil Sicil',sicil:'05',mazeretler:[6]}
+      {id:4,ad:'Personel Bildirimi',sicil:'03',mazeretler:[5]},
+      {id:5,ad:'Tekil Sicil',sicil:'05',mazeretler:[6]},
+      {id:6,ad:'Ayşe Işık',sicil:' ',mazeretler:[8]},
+      {id:7,ad:' AYSE   ISIK ',sicil:'07'},
+      {id:8,ad:'Aynı Kimlik',mazeretler:[9]},
+      {id:'8',ad:'Farklı Kişi'},
+      {id:9,ad:'',yillikIzinler:[10]}
     ];
     portalIzleri = [{pid:4,ref:'MZ5ABC',gunler:[5]}];
     portalModalCiz(2027,1);
   });
   const uyari = await p.innerText('#portal-elle-uyari');
-  assert.match(uyari,/2 kişinin.*Eksik Sicil, Çift Sicil/);
-  assert.doesNotMatch(uyari,/Personel Bildirimi|Tekil Sicil/);
+  assert.match(uyari,/4 kişinin.*Çift Sicil, Ayşe Işık, Aynı Kimlik, Adsız satır/);
+  assert.doesNotMatch(uyari,/Tekil İsim|Personel Bildirimi|Tekil Sicil/);
+  assert.match(await p.innerText('#portal-modal'), /Sicil eksikse ad soyad/);
   await p.evaluate(() => {
-    personelListesi[0].sicil = '01';
     personelListesi[1].sicil = '02';
+    personelListesi[6].ad = 'Ayşe Işıklar';
+    personelListesi[8].id = 10;
+    personelListesi[9].ad = 'Adı Tamamlandı';
     portalModalCiz(2027,1);
   });
   assert.ok(await p.isHidden('#portal-elle-uyari'));
