@@ -551,6 +551,60 @@ class HedefHesaplayici:
         ])
         return tani
 
+    def _kota_gun_tanisi(self):
+        """Kişi olmadan dolmayan ayrık günleri veya gün çiftlerini göster."""
+        if not self.elle_kotalar:
+            return None
+        adaylar = {rol: {g: set() for g in sorted(self.gun_tipleri)} for rol in self.rol_slot_sayilari}
+        for (kisi, gun), roller in self.gun_rolleri.items():
+            for rol, _ in roller:
+                adaylar[rol][gun].add(kisi)
+        for pid, kotalar in self.elle_kotalar.items():
+            for rol, kota in kotalar.items():
+                if not kota or rol not in self.rol_slot_sayilari:
+                    continue
+                slot = self.rol_slot_sayilari[rol]
+                aday = adaylar[rol]
+                # En erken biten aralıktan başla. Her aralık farklı bir
+                # nöbet gerektirmeli. Örtüşen çiftleri iki kez sayma.
+                zorunlu = []
+                son = 0
+                for gun, bugun in aday.items():
+                    if pid in bugun and len(bugun) == slot:
+                        zorunlu.append(str(gun))
+                        son = gun
+                        continue
+                    if pid not in bugun or len(bugun) > 2 * slot:
+                        continue
+                    for once in range(gun - 1, max(son, gun - self.ara_gun - 1), -1):
+                        onceki = aday.get(once, set())
+                        if len(onceki) < slot or len(bugun) < slot or pid not in onceki:
+                            continue
+                        # Ara gün istisnası olan diğer adaylar iki günü de tutabilir.
+                        diger = (onceki | bugun) - {pid}
+                        kapasite = len(diger) + sum(
+                            (i, once, gun) in self.aragun_istisna_set for i in diger & onceki & bugun)
+                        if kapasite == 2 * slot - 1:
+                            zorunlu.append(f"{once}–{gun}")
+                            son = gun
+                            break
+                if len(zorunlu) <= kota:
+                    continue
+                ad = self.personeller[pid].ad
+                oneri = (f"{rol} için kayıtlı yedekleri kullanacaksanız “Sadece kendi aralarında dönsün” "
+                         "seçimini bu görevin tüm kartlarında kaldırın." if rol in self.kapali_roller
+                         else f"{rol} için bu tarihlerde görev alabilecek diğer kişileri kontrol edin.")
+                return {
+                    "neden": "GOREV_KOTA_GUN_EKSIK", "personel_id": pid, "gorev": rol,
+                    "kota": kota, "gunler": zorunlu, "alt": len(zorunlu),
+                    "baslik": f"{rol} kotası uygun günleri karşılamıyor",
+                    "detay": (f"{ad} için elle girilen {rol} kotası {kota}. Mevcut ekip ve dinlenme "
+                              f"kurallarıyla {', '.join(zorunlu)} günlerini karşılamak için bu kişiye "
+                              f"en az {len(zorunlu)} nöbet düşüyor."),
+                    "oneriler": [oneri, f"5. aşamada {ad} için {rol} kotasını ve diğer görev kotalarını birlikte kontrol edin."],
+                }
+        return None
+
     def _nobet_sayisi_kapasite_hatasi(self, sinirlar, kilitli_ids):
         """Olası rollerden güvenli alt/üst sınırlar çıkar. Taşma ve istisnaları da say."""
         if not self.nobet_sayilari and not self.elle_kotalar and not any(
@@ -1811,6 +1865,8 @@ class HedefHesaplayici:
         solver_status_name = 'FEASIBLE' if status in basarili and not adalet_optimal else solver.StatusName(status)
 
         if status not in [cp.OPTIMAL, cp.FEASIBLE]:
+            if status == cp.INFEASIBLE and (tani := self._kota_gun_tanisi()):
+                return engel(" ".join([tani["detay"], *tani["oneriler"]]), tani)
             debug_msg = build_hedef_infeasible_debug(
                 cp=cp,
                 hesaplayici=self,

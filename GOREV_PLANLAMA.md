@@ -78,4 +78,7 @@ Mavi Kod'a kaydırılabilir. Elle sabitlenen kotalar bu değişime engel oluyors
 - Kapalı bir ekipte kayıtlı yedeğe elle nöbet girdiyseniz **Yedeklerini kullan** seçeneği
   ilgili görev için grup kısıtını onayınızla kaldırır. Her yedeğe birer nöbet vermek istiyorsanız
   onaydan önce ilgili kutuyu işaretleyin. Bu durumda yedek başına alt ve üst sınır 1 olur.
+  Aynı görevin tek bir kartında bile **Sadece kendi aralarında dönsün** seçiliyse tüm
+  sütunlarında yedekler devre dışı kalır. Farklı kartlarda farklı seçimler olduğunda da
+  uygun yedek varsa 5. aşamada bu ayarı kontrol edebilirsiniz.
 - Değişikliklerin ardından **Yeniden Hesapla** ile gün ve görev toplamlarını kontrol edin.

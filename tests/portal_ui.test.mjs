@@ -1987,6 +1987,40 @@ portalTest('Kapalı ekipte yedek kotası yalnız o görev için onayla açılır
   assert.match(await panel.textContent(),/tüm liste/);
 });
 
+portalTest('Aynı görevde açık ve kapalı kartlar bir aradaysa uygun yedek onayla kullanılabilir', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    gorevKisitlamalari = [
+      {personelId:1, gorevAdi:'KVC', exclusive:true},
+      {personelId:2, gorevAdi:'KVC', exclusive:false, tasmaGorevi:'Ameliyathane'}
+    ];
+    gorevHavuzlari = {KVC:[1,2,3]};
+    gorevKotaOverrides = {'2':{KVC:1, Ameliyathane:3}};
+    window.confirm = () => true;
+    ozelGorevSectionGuncelle();
+  });
+  const panel = p.locator('#kota-cakismalari');
+  assert.match(await panel.textContent(),/KVC için 2 karttan 1.*yedeklerini engelliyor/);
+  for (const ayar of ['kapalı', 'yetkisiz', 'sıfır', 'genel']) {
+    await p.evaluate(ayar => {
+      gorevKisitlamalari[1].exclusive = ayar === 'kapalı';
+      personelListesi[2].yetkiliGorevler = ayar === 'yetkisiz' ? ['Ameliyathane'] : [];
+      if (ayar === 'sıfır') gorevKotaOverrides['3'] = {KVC:0};
+      else delete gorevKotaOverrides['3'];
+      kisitlamaExclusive = ayar === 'genel';
+      ozelGorevSectionGuncelle();
+    }, ayar);
+    assert.equal(await panel.textContent(), '', ayar);
+  }
+  await p.evaluate(() => { kisitlamaExclusive = false; ozelGorevSectionGuncelle(); });
+  await panel.getByRole('checkbox',{name:'Yedeğe tam 1 KVC nöbeti ver'}).check();
+  await panel.getByRole('button',{name:'KVC yedeklerini kullan'}).click();
+  assert.equal(await panel.textContent(),'');
+  assert.deepEqual(await p.evaluate(() => [gorevKisitlamalari.map(k => k.exclusive),
+    gorevKisitlamalari[1].tasmaGorevi,gorevHavuzSinirlari,gorevKotaOverrides]),
+    [[false,false],'Ameliyathane',{KVC:{min:1,max:1}},{'2':{KVC:1,Ameliyathane:3}}]);
+});
+
 portalTest('Tek görevde elle girilen 3 kotası için 4 önerilir, özel sınırlar ve kilitler değişmez', async t => {
   const p = await kotaEkrani(t);
   await p.evaluate(() => {

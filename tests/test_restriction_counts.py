@@ -166,6 +166,21 @@ class KisitNobetSayisi(unittest.TestCase):
             k["exclusive"] = False
         self.assertEqual(self.hedef_al()[8]["hedef_toplam"], 1)
 
+    def test_elle_kota_iki_ayri_hafta_sonuna_yetmiyor(self):
+        self.kisitlar[0].pop("nobetSayisi")
+        self.data["gorevKotaOverrides"] = {"1": {"KVC": 1}}
+        for kisi in self.data["personeller"][1:]:
+            kisi["mazeretler"] = ([2, 3] if kisi["id"] != 2 else []) + (
+                [30, 31] if kisi["id"] != 3 else [])
+        tani = self.cagir(main.nobet_hedef_hesapla)["hedefTanisi"]
+        self.assertEqual(tani["neden"], "GOREV_KOTA_GUN_EKSIK")
+        self.assertEqual((tani["kota"], tani["alt"], tani["gunler"]), (1, 2, ["2–3", "30–31"]))
+        self.assertIn("P1", tani["detay"])
+        self.assertIn("yedek", tani["oneriler"][0])
+        # Aynı kişi iki günü de tutabiliyorsa ilk çift artık P1'i gerektirmez.
+        self.data["araGunIstisnalari"] = [dict(personelId=2, gun1=2, gun2=3)]
+        self.assertEqual(self.hedef_al()[1]["hedef_toplam"], 1)
+
     def test_asil_gorevde_izin_veya_yetki_engeli_kapali_ekip_sayilmaz(self):
         self.kisitlar[0].pop("nobetSayisi")
         self.data["gorevKotaOverrides"] = {"1": {"KVC": 1}}

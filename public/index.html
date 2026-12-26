@@ -10688,8 +10688,10 @@
 
     function kapaliYedekKotalariniGoster(panel, rol) {
       const havuz = gorevHavuzlari[rol];
-      if (!havuz?.length || !gorevKisitlamalari.some(k =>
-          gorevRolleriAyni(k.gorevAdi, rol) && (kisitlamaExclusive || k.exclusive !== false))) return;
+      if (!havuz?.length) return;
+      const ekip = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, rol));
+      const kapali = ekip.filter(k => kisitlamaExclusive || k.exclusive !== false).length;
+      if (!kapali) return;
       const yedekler = personelListesi.filter(p =>
         havuz.some(id => String(id) === String(p.id)) && !asilGoreviMi(p.id, rol));
       const kota = p => {
@@ -10700,11 +10702,17 @@
         !gorevKisitlamalari.some(k => String(k.personelId) === String(p.id)) &&
         (!p.yetkiliGorevler?.length || p.yetkiliGorevler.some(g => gorevRolleriAyni(g, rol)));
       const etkilenen = yedekler.filter(p => kota(p) > 0 && uygun(p));
-      if (!etkilenen.length) return;
+      // Aynı rolün tek bir kapalı kartı bile yedekleri bütün sütunlarda engeller.
+      const karma = kapali < ekip.length && gorevHavuzSinirlari[rol]?.max !== 0 &&
+        yedekler.some(p => uygun(p) && kota(p) !== 0);
+      if (!etkilenen.length && !karma) return;
 
       const satir = document.createElement('div');
       satir.className = 'kota-uyari';
-      satir.textContent = `${rol} yalnızca asıl ekibe açık. Bu ayar yedeklere girilen kotaları engelliyor. ${etkilenen.map(p => `${p.ad} için ${kota(p)} nöbet`).join(', ')}.`;
+      satir.textContent = karma
+        ? `${rol} için ${ekip.length} karttan ${kapali} tanesinde “Sadece kendi aralarında dönsün” seçili. Bu seçim tüm görev sütunlarında ${rol} yedeklerini engelliyor.`
+        : `${rol} yalnızca asıl ekibe açık. Bu ayar yedeklere girilen kotaları engelliyor.`;
+      if (etkilenen.length) satir.append(' ' + etkilenen.map(p => `${p.ad} için ${kota(p)} nöbet`).join(', ') + '.');
       panel.appendChild(satir);
       if (kisitlamaExclusive) {
         satir.append(' Kısıtlar adımında tüm liste için açık olan grup ayarını kontrol edin.');
@@ -10718,7 +10726,7 @@
             manuelAtamalar.filter(m => String(m.personelId) === String(p.id) &&
               gorevRolleriAyni(rol, m.gorevBaseAdi || m.gorevAdi)).length <= 1)) {
         const etiket = document.createElement('label');
-        etiket.append(birer, ` Her yedeğe tam 1 ${rol} nöbeti ver`);
+        etiket.append(birer, ` ${yedekler.length === 1 ? 'Yedeğe' : 'Her yedeğe'} tam 1 ${rol} nöbeti ver`);
         satir.appendChild(etiket);
       }
       const btn = document.createElement('button');
