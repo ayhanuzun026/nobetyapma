@@ -11,7 +11,7 @@ def ekip_gruplari(personeller):
 
 
 def ekip_destek_puani(model, gruplar, gunler, kisi_gun, rol_atamalari):
-    """Önce ana görev, sonra iki farklı ekip üyesi olan günler, sonra sütun tercihi.
+    """Önce ana görev, sonra iki farklı ekip üyesi olan günler, sonra görev tercihi.
 
     Her kişi günde en fazla bir görev tutar. Bir günlük destek için aynı
     ekipten hem ana sütunda biri hem de en az bir başka nöbetçi gerekir.
@@ -35,7 +35,7 @@ def ekip_destek_puani(model, gruplar, gunler, kisi_gun, rol_atamalari):
         for gun in gunler:
             etiket = f'ekip_{ana}_{gun}'
             secimler = [a for pid in uyeler for a in rol_atamalari(pid, gun)]
-            ana_var = var_mi([x for rol, _, x in secimler if rol == ana], etiket + '_ana')
+            ana_var = var_mi([x for rol, x in secimler if rol == ana], etiket + '_ana')
             toplam = sum(kisi_gun[pid, gun] for pid in uyeler)
             iki = model.NewBoolVar(etiket + '_iki')
             model.Add(toplam >= 2).OnlyEnforceIf(iki)
@@ -46,8 +46,8 @@ def ekip_destek_puani(model, gruplar, gunler, kisi_gun, rol_atamalari):
             gunluk_puanlar.append(ana_var + destek)
             puanlar.append(ana_var * taban ** 3 + destek * taban ** 2)
             eslesmeler = []
-            for i, (rol, slot) in enumerate(tercihler):
-                eslesmeler.extend(x for r, s, x in secimler if r == rol and (slot is None or slot == s))
+            for i, rol in enumerate(tercihler):
+                eslesmeler.extend(x for r, x in secimler if r == rol)
                 uygun = var_mi(eslesmeler, f'{etiket}_tercih_{i}')
                 tercih = model.NewBoolVar(f'{etiket}_karsilandi_{i}')
                 model.AddMinEquality(tercih, [destek, uygun])
@@ -74,8 +74,8 @@ def ekip_destek_raporu(personeller, atamalar, gun_sayisi):
                 rapor['tek_kisi_gunleri'].append(g)
             else:
                 rapor['destekli_gunler'].append(g)
-                for i, (rol, slot) in enumerate(tercihler):
-                    if any(a['gorev_base'] == rol and (slot is None or slot == a['slot_idx']) for a in atananlar):
+                for i, rol in enumerate(tercihler):
+                    if any(a['gorev_base'] == rol for a in atananlar):
                         rapor['tercih_sayilari'][i] += 1
                         break
         sonuc.append(rapor)

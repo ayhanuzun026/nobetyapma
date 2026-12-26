@@ -403,7 +403,7 @@ test('kısıt görünüm sırası ve aylık nöbet sayısı ayla saklanır, baş
   data.gorevKisitlamalari = ['KVC','Ameliyathane','KVC'].map((gorevAdi,i) =>
     ({personelId:i+1,gorevAdi,exclusive:false,...(i === 0 ? {nobetSayisi:{min:4,max:5}} : {})}));
   Object.assign(data.gorevKisitlamalari[0], {tasmaGorevi:'Mavi Kod',ikinciTasmaGorevi:'Ameliyathane'});
-  data.ekipDestekleri = {KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane',slotIdx:1}]};
+  data.ekipDestekleri = {KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane'}]};
   const sonraki = `users/${UID}/months/2026_10`;
   const server = cloud({
     [MONTH]: data, [WORKSPACE]: {lastPeriod:{yil:2026,ay:9}},
@@ -443,6 +443,49 @@ test('kısıt görünüm sırası ve aylık nöbet sayısı ayla saklanır, baş
   assert.deepEqual(clone(diger.run('kisitlamaSirasi')),['3','2']);
   assert.equal(diger.run('kisitlamaIstisnalari.length'),0);
   assert.deepEqual(clone(diger.run('gecerliKisitlamaSirasi([4,2,"2","3",1])')),['2','3']);
+});
+
+test('eski ekip sütunları görev tercihine dönüşürken kayıtlı çizelge ve manuel sütunlar korunur', async () => {
+  const data = monthData();
+  data.ayarlar.gunluk = '5';
+  data.gorevler = ['KVC','Mavi Kod #1','Mavi Kod #2','Ameliyathane #1','Ameliyathane #2']
+    .map((ad, id) => ({id, ad, ozel:true}));
+  data.personelListesi = [1,2].map(id => ({id,ad:'Kişi ' + id}));
+  data.gorevKisitlamalari = [1,2].map(personelId => ({
+    personelId, gorevAdi:'KVC', exclusive:true, tasmaGorevi:'Ameliyathane',
+    ...(personelId === 1 ? {ikinciTasmaGorevi:'Mavi Kod'} : {})
+  }));
+  data.manuelAtamalar = [{personelId:2,gun:1,gorevIdx:4,gorevAdi:'Ameliyathane #2'}];
+  const tercihler = {KVC:[{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane'}]};
+  const server = cloud({[MONTH]: data});
+  const eski = browser(server);
+  await eski.run('yukle({yil:2026,ay:9})');
+  server.docs.set(MONTH, clone(eski.run(`
+    ekipDestekleri = {KVC:[{gorevAdi:'Mavi Kod',slotIdx:1},{gorevAdi:'Ameliyathane',slotIdx:3}]};
+    hesaplananListe = {atanan:{1:{0:1,4:2},2:{0:2,2:1}},siraliGorevler:gorevler,_girdiImzasi:cozumGirdiImzasiOlustur()};
+    veriPaketiOlustur(2026,9)
+  `)));
+  const pc = browser(server);
+  await pc.run('yukle({yil:2026,ay:9})');
+  assert.deepEqual(clone(pc.run('ekipDestekleri')),tercihler);
+  assert.deepEqual(clone(pc.run('manuelAtamalar')),data.manuelAtamalar);
+  assert.equal(pc.run('cozumGecerliMi()'),true);
+  assert.deepEqual(clone(pc.run('hesaplananListe.atanan[1]')),{0:1,4:2});
+  assert.match(pc.run('ekipOzetHtml(hesaplananListe.atanan,gorevler,2)'), /Mavi Kod · 1 gün.*Ameliyathane · 1 gün/);
+  assert.equal(server.writes.length,0);
+  const imza = server.docs.get(MONTH).sonucSnapshot.girdiImzasi;
+  const esdeger = () => pc.run(`cozumImzasiEsdegerMi(${JSON.stringify(imza)},cozumGirdiImzasiOlustur())`);
+  assert.equal(esdeger(),true);
+  pc.run('manuelAtamalar[0].gorevIdx = 3');
+  assert.equal(esdeger(),false);
+  pc.run('manuelAtamalar[0].gorevIdx = 4; ekipDestekleri.KVC.reverse()');
+  assert.equal(esdeger(),false);
+  const yeni = browser(server);
+  await yeni.run('yukle({yil:2026,ay:10})');
+  await yeni.run('oncekiAydanCek()');
+  assert.deepEqual(clone(yeni.run('ekipDestekleri')),tercihler);
+  assert.equal(yeni.run('gorevKisitlamalari[1].ikinciTasmaGorevi'),undefined);
+  assert.equal(server.docs.get(MONTH).sonucSnapshot.girdiImzasi,imza);
 });
 
 test('previous-month copy prefers a newer cloud record over stale local data', async () => {

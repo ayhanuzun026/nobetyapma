@@ -386,11 +386,8 @@ class HedefHesaplayici:
         # Aynı rol farklı binalarda veya ailelerde bulunabilir.
         bolmeler = {}
         slot_bolme = {}
-        # Yalnız açıkça tercih edilen sütunu eş görevlerden ayrı izle.
-        tercih_slotlari = {s for _, tercihler in self.ekipler.values() for _, s in tercihler if s is not None}
         for g in self.gorevler:
-            key = (self._rol_adi(g), gorev_aile_anahtari(g), str(g.bina_id or 'ANA_BINA'),
-                   g.slot_idx if g.slot_idx in tercih_slotlari else None)
+            key = (self._rol_adi(g), gorev_aile_anahtari(g), str(g.bina_id or 'ANA_BINA'))
             bolmeler[key] = bolmeler.get(key, 0) + 1
             slot_bolme[g.slot_idx] = key
         self.rol_tip_tavanlari = {
@@ -401,7 +398,6 @@ class HedefHesaplayici:
         self.gun_rolleri = {}
         self.gun_aileleri = {}
         self.destek_puani = None
-        ekip_atamalari = {}
         if not bolmeler:
             return {}
         manuel = {}
@@ -433,7 +429,7 @@ class HedefHesaplayici:
                 sabit = manuel.get((pid, gun))
                 if gun in self.personeller[pid].musait_gunler:
                     for key in bolmeler:
-                        rol, aile, bina, _ = key
+                        rol, aile, bina = key
                         if sabit and key != sabit:
                             continue
                         if not _role_allowed(pid, rol, gun):
@@ -441,12 +437,10 @@ class HedefHesaplayici:
                         secenekler.append(key)
                 roller = []
                 for key in secenekler:
-                    rol, aile, bina, sutun = key
+                    rol, aile, bina = key
                     x = (kisi_gun[pid, gun] if len(secenekler) == 1
                          else model.NewBoolVar(f'rol_{pid}_{gun}_{rol}_{bina}'))
                     roller.append((rol, x))
-                    if self.personeller[pid].ekip_destegi is not None:
-                        ekip_atamalari.setdefault((pid, gun), []).append((rol, sutun, x))
                     self.gun_aileleri.setdefault((pid, gun, aile), []).append(x)
                     bina_atamalari.setdefault((pid, bina), []).append(x)
                     kapasite[key].append(x)
@@ -463,7 +457,7 @@ class HedefHesaplayici:
 
         self.destek_puani = ekip_destek_puani(
             model, self.ekipler, self.gun_tipleri, kisi_gun,
-            lambda pid, gun: ekip_atamalari.get((pid, gun), ()),
+            lambda pid, gun: self.gun_rolleri[pid, gun],
         )
         for pid, kisit in kisitli_map.items():
             if kisit['gun_tipleri'] is not None:

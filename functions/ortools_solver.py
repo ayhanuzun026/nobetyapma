@@ -3153,7 +3153,7 @@ class NobetSolver:
         
         destek_puani = ekip_destek_puani(
             model, ekip_gruplari(self.personel_listesi), range(1, self.gun_sayisi + 1), kisi_gun_atama,
-            lambda pid, gun: ((rol, s, x[pid, gun, s]) for rol, slotlar in self.role_slots.items() for s in slotlar),
+            lambda pid, gun: ((rol, x[pid, gun, s]) for rol, slotlar in self.role_slots.items() for s in slotlar),
         )
         if penalties:
             model.Minimize(sum(penalties))

@@ -149,7 +149,7 @@ class EkipDestegi(PlanTesti):
                         dict(tasmaGorevi="Mavi Kod", ikinciTasmaGorevi="Ameliyathane")))
                 for i in range(1, 10)
             ],
-            ekipDestekleri={"KVC": [dict(gorevAdi="Mavi Kod"), dict(gorevAdi="Ameliyathane", slotIdx=2)]}
+            ekipDestekleri={"KVC": [dict(gorevAdi="Mavi Kod"), dict(gorevAdi="Ameliyathane")]}
         )
 
     def test_dokuz_kisi_kisitlar_ve_mazeret_ile_bes_destek(self):
@@ -180,27 +180,42 @@ class EkipDestegi(PlanTesti):
         self.data["ekipDestekleri"]["KVC"].reverse()
         self.assertEqual(self.cagir(main.nobet_coz, 409)["error_type"], "PlanBayat")
 
-    def test_ucuncu_ameliyathane_sutunu_ve_tek_kisilik_gun(self):
-        self.data["gorevler"] = self.data["gorevler"][:2] + [dict(ad=f"Ameliyathane #{s}") for s in range(1, 4)]
-        self.data["ekipDestekleri"]["KVC"][1]["slotIdx"] = 4
-        self.data["gorevKisitlamalari"] = self.data["gorevKisitlamalari"][1:3]
-        self.data["personeller"] = [dict(id=i, ad=f"P{i}") for i in range(1, 7)]
-        self.data["personeller"][2]["mazeretler"] = [3]
+    def test_iki_mavi_kod_ve_iki_ameliyathane_sutunu_ayni_tercihte_sayilir(self):
+        self.data["slotSayisi"] = 5
+        self.data["gorevler"] = [dict(ad=ad) for ad in
+                                ("KVC", "Mavi Kod #1", "Mavi Kod #2", "Ameliyathane #1", "Ameliyathane #2")]
+        self.data["gorevKisitlamalari"] = self.data["gorevKisitlamalari"][:3]
+        self.data["gorevKisitlamalari"][1]["tasmaGorevi"] = "Ameliyathane"
+        self.data["personeller"] = [dict(id=i, ad=f"P{i}") for i in range(1, 8)]
+        self.data["personeller"][1]["mazeretler"] = [1, 2, 5]
+        self.data["personeller"][2]["mazeretler"] = [3, 4, 5]
+        self.data["personeller"][6]["mazeretler"] = [1, 2, 3, 4]
+        # Eski kayıttaki sütun seçimi hangi sütunun tercih sayıldığını değiştirmemeli.
+        imza = plan_girdi_hash(self.data)
+        self.data["ekipDestekleri"]["KVC"][0]["slotIdx"] = 1
+        self.data["ekipDestekleri"]["KVC"][1]["slotIdx"] = 3
+        self.assertEqual(plan_girdi_hash(self.data), imza)
         gorevler = parse_solver_gorevler_nobet_coz(self.data, 5)
         kisiler = parse_solver_personeller_coz(self.data, gorevler)
+        # P4 her gün iki eşdeğer sütundan birini kapatır. KVC ekibindeki P1 ve P2 Mavi Kod tutamaz.
+        sabit = [SolverAtama(4, gun, slot) for gun, slot in enumerate([2, 1, 4, 3], 1)]
         solver = NobetSolver(
-            gun_sayisi=3, gun_tipleri={d: "hici" for d in range(1, 4)}, personeller=kisiler, gorevler=gorevler,
-            ara_gun=0, manuel_atamalar=[SolverAtama(2, 1, 0), SolverAtama(2, 2, 0), SolverAtama(1, 2, 1)],
-            hedefler={p.id: {"hedef_toplam": 3, "hedef_tipler": {"hici": 3}} for p in kisiler},
+            gun_sayisi=5, gun_tipleri={d: "hici" for d in range(1, 6)}, personeller=kisiler, gorevler=gorevler,
+            ara_gun=0, manuel_atamalar=sabit,
+            hedefler={pid: {"hedef_toplam": n, "hedef_tipler": {"hici": n}}
+                      for pid, n in enumerate([5, 2, 2, 5, 5, 5, 1], 1)},
             max_sure_saniye=3)
         sonuc = solver.coz()
         self.assertTrue(sonuc.basarili, sonuc.mesaj)
-        self.assertEqual(len(sonuc.atamalar), 15)
-        self.assertEqual({a["gun"]: a["slot_idx"] for a in sonuc.atamalar if a["personel_id"] == 3}, {1: 1, 2: 4})
+        self.assertEqual(len(sonuc.atamalar), 25)
+        ekip = [a for a in sonuc.atamalar if a["personel_id"] <= 3]
+        self.assertEqual({a["gun"]: a["slot_idx"] for a in ekip if a["gorev_base"] != "KVC"},
+                         {1: 1, 2: 2, 3: 3, 4: 4})
+        self.assertTrue(all(a["personel_id"] == 3 for a in ekip if a["gorev_base"] == "Mavi Kod"))
         rapor, = sonuc.istatistikler["ekip_destekleri"]
-        self.assertEqual(rapor["destekli_gunler"], [1, 2])
-        self.assertEqual(rapor["tek_kisi_gunleri"], [3])
-        self.assertEqual(rapor["tercih_sayilari"], [1, 1])
+        self.assertEqual(rapor["destekli_gunler"], [1, 2, 3, 4])
+        self.assertEqual(rapor["tek_kisi_gunleri"], [5])
+        self.assertEqual(rapor["tercih_sayilari"], [2, 2])
 
     def test_gecersiz_tercihler_ve_eski_imza(self):
         temel = deepcopy(self.data)
@@ -220,6 +235,7 @@ class EkipDestegi(PlanTesti):
             self.assertEqual(self.cagir(main.nobet_hedef_hesapla, 400)["error_type"], "GirdiFormati")
 
     def test_ayni_ayda_iki_eylul_yedekleri_ve_on_iki_kvc(self):
+        self.data["gorevKisitlamalari"][1]["tasmaGorevi"] = "Ameliyathane"
         self.data.update(
             slotSayisi=4, maxSure=16,
             personeller=[dict(id=i, ad=f"P{i}", minNobet=5 if i <= 12 else 4, maxNobet=5 if i <= 12 else 4)
@@ -248,6 +264,10 @@ class EkipDestegi(PlanTesti):
             gunler = sorted(a["gun"] for a in sonuc["atamalar"] if a["personel_id"] == i)
             self.assertEqual(len(gunler), 5 if i <= 12 else 4)
             self.assertTrue(all(b - a > 2 for a, b in zip(gunler, gunler[1:])))
+            if i in (1, 2):
+                self.assertEqual(hedefler[i]["gorev_kotalari"].get("Mavi Kod", 0), 0)
+                self.assertTrue(all(a["gorev_base"] in {"KVC", "Ameliyathane"}
+                                    for a in sonuc["atamalar"] if a["personel_id"] == i))
             if 13 <= i <= 16:
                 self.assertEqual(eylul[i], 4)
             if 17 <= i <= 25:

@@ -62,8 +62,8 @@ class SolverPersonel:
     # Her yedek görev kendi sayılır. Aynı kişinin diğer görevlerini sınırlamaz.
     yedek_sinirlari: Dict[str, tuple[int, int]] = field(default_factory=dict)
     ikinci_tasma_gorevi: Optional[str] = None
-    # None = kapalı. Açık ekipte her tercih (rol, isteğe bağlı fiziksel sütun).
-    ekip_destegi: Optional[tuple[tuple[str, Optional[int]], ...]] = None
+    # None = kapalı. Boş tuple = görev fark etmez. Diğerleri tercih sırasındaki roller.
+    ekip_destegi: Optional[tuple[str, ...]] = None
 
 
 def kisit_nobet_araligi(kisit):

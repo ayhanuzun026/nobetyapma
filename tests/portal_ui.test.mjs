@@ -1871,15 +1871,16 @@ portalTest('Yedek havuzu yalnız seçilen görev için sayı alır, önizleme, d
   assert.deepEqual(await p.evaluate(()=>[gorevHavuzlari,gorevHavuzSinirlari]),[{},{}]);
 });
 
-portalTest('Günlük destek iki taşmayı, fiziksel sütunu, kişi yetkisini ve gerçek çizelgeyi izler', async t => {
+portalTest('Günlük destek her görevi bir kez sunar, tüm sütunlarını sayar ve kişi yetkisini korur', async t => {
   const p = await kisitEkrani(t);
   await p.evaluate(() => {
-    gorevler = ['KVC','Mavi Kod','Ameliyathane #1','Ameliyathane #2','Ameliyathane #3']
+    gorevler = ['KVC','Mavi Kod #1','Mavi Kod #2','Ameliyathane #1','Ameliyathane #2']
       .map((ad,id) => ({id, ad, ozel:true, baseName:ad.split(' #')[0]}));
     document.getElementById('inp-gunluk').value = '5';
     personelListesi = Array.from({length:12},(_, i)=>({id:i+1, ad:'Test ' + (i+1)}));
     gorevKisitlamalari = personelListesi.slice(1).map(({id}) => ({
-      personelId:id, gorevAdi:'KVC', tasmaGorevi:'Ameliyathane', exclusive:true, nobetSayisi:{min:4,max:5}
+      personelId:id, gorevAdi:'KVC', tasmaGorevi:'Ameliyathane', exclusive:true, nobetSayisi:{min:4,max:5},
+      ...(id > 3 ? {ikinciTasmaGorevi:'Mavi Kod'} : {})
     }));
     selectleriGuncelle();
   });
@@ -1897,22 +1898,27 @@ portalTest('Günlük destek iki taşmayı, fiziksel sütunu, kişi yetkisini ve 
   await p.click('#kisitlama-vazgec');
   await p.evaluate(() => { aktifPlanHash='eski'; window.imza = cozumGirdiImzasiOlustur(); });
   await p.selectOption('#ekip-ana','KVC');
+  assert.deepEqual(await p.locator('#ekip-ilk option').allTextContents(), ['Görev fark etmez','Mavi Kod','Ameliyathane']);
+  assert.equal(await p.isDisabled('#ekip-ikinci'), true);
   await p.selectOption('#ekip-ilk',{label:'Mavi Kod'});
+  assert.deepEqual(await p.locator('#ekip-ikinci option').allTextContents(), ['Yok','Mavi Kod','Ameliyathane']);
   await p.selectOption('#ekip-ikinci',{label:'Mavi Kod'});
   assert.equal(await p.isDisabled('#ekip-kaydet'),true);
-  await p.selectOption('#ekip-ikinci',{label:'Ameliyathane · 3. sütun'});
-  assert.match(await p.innerText('#ekip-ozet'),/62 nöbet gerekir.*60 nöbet.*29 gün.*Mavi Kod için 1 kişi/);
-  await p.evaluate(()=>{ personelListesi[0].yetkiliGorevler = ['KVC','Ameliyathane']; ekipOzetGuncelle(); });
+  await p.selectOption('#ekip-ikinci',{label:'Ameliyathane'});
+  assert.match(await p.innerText('#ekip-ozet'),/62 nöbet gerekir.*60 nöbet.*29 gün.*Mavi Kod için 10 kişi.*Ameliyathane için 12 kişi/);
+  await p.evaluate(()=>{ for (const kisi of personelListesi) kisi.yetkiliGorevler = ['KVC','Ameliyathane']; ekipOzetGuncelle(); });
   assert.equal(await p.isDisabled('#ekip-kaydet'),true);
-  await p.evaluate(()=>{ delete personelListesi[0].yetkiliGorevler; ekipOzetGuncelle(); });
+  await p.evaluate(()=>{ for (const kisi of personelListesi) delete kisi.yetkiliGorevler; ekipOzetGuncelle(); });
   await p.click('#ekip-kaydet');
   assert.equal(await p.evaluate(()=>aktifPlanHash),null);
   assert.ok(await p.evaluate(()=>imza !== cozumGirdiImzasiOlustur()));
-  const tercihler = [{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane',slotIdx:4}];
+  const tercihler = [{gorevAdi:'Mavi Kod'},{gorevAdi:'Ameliyathane'}];
   assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{KVC:tercihler});
+  assert.match(await p.innerText('#ekip-liste'),/Mavi Kod → Ameliyathane/);
   await p.selectOption('#ekip-ana','');
   await p.click('.ekip-duzenle');
-  assert.equal(await p.inputValue('#ekip-ikinci'),JSON.stringify(tercihler[1]));
+  assert.equal(await p.inputValue('#ekip-ilk'),'Mavi Kod');
+  assert.equal(await p.inputValue('#ekip-ikinci'),'Ameliyathane');
   await p.locator('#ekip-destek').evaluate(e=>e.scrollIntoView({block:'center'}));
   await gorunum(p,'ekip-destek',390,'#ekip-destek');
   await gorunum(p,'ekip-destek',1120,'#ekip-destek');
@@ -1922,11 +1928,16 @@ portalTest('Günlük destek iki taşmayı, fiziksel sütunu, kişi yetkisini ve 
   await p.click('[onclick="manuelAtamaEkle()"]');
   assert.deepEqual(await p.evaluate(()=>[manuelAtamalar.length,kisitlamaIstisnalari.length]),[1,0]);
   assert.equal(await p.evaluate(()=>ortoolsOnKontrolYap(31,2).kritik.some(k=>k.includes('kisitli gorev disi'))),false);
-  const rapor = await p.evaluate(()=> ekipOzetHtml({1:{0:1,4:2},2:{0:3,1:1},3:{0:4},4:{0:5,3:7},5:{1:1}},gorevler,5));
-  assert.match(rapor,/3\/5 gün/);
-  assert.match(rapor,/Mavi Kod · 1 gün.*Ameliyathane · 3. sütun · 1 gün.*Diğer sütunlar · 1 gün/);
+  const rapor = await p.evaluate(()=> ekipOzetHtml({
+    1:{0:1,4:2},2:{0:3,1:1},3:{0:4},4:{0:5,3:7},5:{1:1},6:{0:3,2:4},7:{0:1,2:4,3:2}
+  },gorevler,7));
+  assert.match(rapor,/5\/7 gün/);
+  assert.match(rapor,/Mavi Kod · 3 gün.*Ameliyathane · 2 gün/);
+  assert.doesNotMatch(rapor,/sütun|Diğer görevler/);
   assert.match(rapor,/Tek kişi kalan günler \(1\) · 3/);
   assert.match(rapor,/Ana görevde ekip üyesi olmayan günler \(1\) · 5/);
+  await p.evaluate(()=>{ gorevler.pop(); ekipKayitlariniGuncelle(); });
+  assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{KVC:tercihler});
   await p.evaluate(()=>{ gorevler.pop(); ekipKayitlariniGuncelle(); });
   assert.deepEqual(await p.evaluate(()=>ekipDestekleri),{KVC:[tercihler[0]]});
   await p.click('.ekip-sil');

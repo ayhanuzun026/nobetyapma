@@ -494,12 +494,13 @@ def _ekip_desteklerini_uygula(data, gorevler, personeller):
                 raise ValueError(f"{ana} ekip desteği tercihini kontrol edin.")
             ad, slot = tercih.get("gorevAdi"), tercih.get("slotIdx")
             if (not isinstance(ad, str) or ad not in roller or roller[ad] == roller[ana]
-                    or any(rol == roller[ad] for rol, _ in sira)):
+                    or roller[ad] in sira):
                 raise ValueError(f"{ana} ekibi için ana görevden farklı, geçerli destek görevleri seçin.")
+            # Eski istemcinin gönderdiği sütunu doğrula, tercihi görevin tüm sütunlarına uygula.
             if slot is not None and (type(slot) is not int or not 0 <= slot < len(gorevler)
                     or (gorevler[slot].base_name or gorevler[slot].ad) != roller[ad]):
                 raise ValueError(f"{ana} ekibinin {ad} için seçtiği sütunu kontrol edin.")
-            sira.append((roller[ad], slot))
+            sira.append(roller[ad])
         for p in ekip:
             p.ekip_destegi = tuple(sira)
 

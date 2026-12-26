@@ -24,29 +24,33 @@ Tam 2 yedek nöbet için iki kutuya da 2 yazın. Eski havuzları **Düzenle** il
 
 ## KVC için mümkün olduğunca çok gün iki çalışan
 
-1. **2. Görevler** bölümünde eşdeğer ameliyathane sütunlarının görev ailesini aynı yazın.
-   Üçüncü sütun ancak bu ailede üç ayrı sütun olduğunda seçilebilir.
+1. **2. Görevler** bölümünde iki Mavi Kod sütununun görev ailesini **Mavi Kod**,
+   tüm ameliyathane sütunlarının görev ailesini **Ameliyathane** olarak tanımlayın.
+   Çizelgedeki her sütun ayrı kalır. Ekip desteği listesinde her görev bir kez görünür.
 2. **4. Kısıtlar** bölümünde her ekip üyesinin ana görevini **KVC** seçin.
    Örneğin aylık toplam olarak **4** ve **5** yazabilir veya **Otomatik** bırakabilirsiniz.
    KVC sütununu ekibe ayırmak istiyorsanız KVC kartındaki **Sadece kendi aralarında dönsün** seçimini kullanın.
    Genel kutu diğer görevleri de etkiler.
-3. Kişinin üstlenebildiği ek görevleri kartına girin.
+3. Kişinin üstlenebildiği ek görevleri kartına girin. Örneğin ekipte iki kişi Mavi Kod tutamıyorsa
+   ve herkes Ameliyathane'de çalışabiliyorsa kartları aşağıdaki gibi ayarlayın.
 
-| KVC dışında üstlenebildiği görevler | Taşma görevi | 2. taşma görevi |
+| KVC ekibi | Taşma görevi | 2. taşma görevi |
 | --- | --- | --- |
-| Yalnız Ameliyathane | Ameliyathane | Yok |
-| Yalnız Mavi Kod | Mavi Kod | Yok |
-| Her ikisi | Mavi Kod | Ameliyathane |
-| Hiçbiri | Yok | Yok |
+| Mavi Kod tutamayan iki kişi | Ameliyathane | Yok |
+| Mavi Kod tutabilen diğer kişiler | Mavi Kod | Ameliyathane |
 
 4. **Aynı gün ekip desteği** bölümünde ana görev olarak **KVC**, ilk tercih olarak **Mavi Kod**,
-   ikinci tercih olarak **Ameliyathane · 3. sütun** seçin ve **Desteği kaydet** düğmesine basın.
+   ikinci tercih olarak **Ameliyathane** seçin ve **Desteği kaydet** düğmesine basın.
+   Listede yalnızca ekip üyelerinin taşma görevleri görünür. Tercihler kimseye yeni yetki vermez.
 5. Hedefleri yeniden hesaplayın ve listeyi oluşturun. **6. Önizleme** bölümünde eşleşen günleri,
    tek kişinin kaldığı günleri ve ana görevde ekipten kimsenin olmadığı günleri inceleyin.
 
 Planlayıcı önce doluluğu ve birlikte nöbet tercihlerini korur. Ekipten birinin ana görevde olmasına,
-ardından ikinci bir üyenin aynı gün nöbet tutmasına, sonra da seçtiğiniz sütun sırasına öncelik verir.
-Sütunlar tercihtir. Aynı gün başka bir izinli sütunda çalışan ekip üyesi de eşleşmeye girer.
+ardından ikinci bir üyenin aynı gün nöbet tutmasına, sonra da seçtiğiniz görev sırasına öncelik verir.
+Mavi Kod'un iki sütunu da ilk tercih, Ameliyathane'nin tüm sütunları ikinci tercih sayılır.
+**Görev fark etmez** seçilirse planlayıcı tüm izinli görevleri eşit öncelikte değerlendirir.
+Aynı gün başka bir izinli görevde çalışan ekip üyesi de eşleşmeye girer. Her gün bir kez sayılır.
+Eski kayıtlardaki sütun tercihleri aynı sırayla görev tercihi olarak açılır. Elle yapılan atamaların sütunları korunur.
 Bu sayım yalnızca çizelgedeki görevleri gösterir. Ekip üyelerinin fiilen birbirlerine destek verebileceğini ayrıca kontrol edin.
 
 31 günün her birinde iki ekip üyesi için toplam 62 nöbet gerekir.
@@ -54,4 +58,4 @@ Bu sayım yalnızca çizelgedeki görevleri gösterir. Ekip üyelerinin fiilen b
 İzinler, ara günler, yetkiler ve diğer kurallar bu sayıyı azaltabilir.
 
 Kartları sürükleyerek veya **Göreve göre grupla** ile düzenlemek yalnızca görünüm sırasını değiştirir.
-**Önceki aydan çek** ile kopyalanan aylık sınırları ve sütun tercihlerini yeni ayın koşullarına göre gözden geçirin.
+**Önceki aydan çek** ile kopyalanan aylık sınırları ve görev tercihlerini yeni ayın koşullarına göre gözden geçirin.
