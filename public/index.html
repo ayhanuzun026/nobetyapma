@@ -845,6 +845,14 @@
     }
 
     /* Step 5 Editable */
+    #step-5 .hedef-grup {
+      text-align: left;
+      background: #e0f2fe;
+      color: #075985;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+
     .editable-cell {
       cursor: pointer;
       position: relative;
@@ -1576,7 +1584,8 @@
       <div id="yillik-denge" hidden></div>
 
       <!-- Hedef Tablosu -->
-      <div class="table-responsive mt-3">
+      <div class="help mt-3">Hafta içi pazartesi–perşembe, hafta sonu cuma–pazar günlerini kapsar. Resmî tatillerde seçilen gün tipi geçerlidir.</div>
+      <div class="table-responsive">
         <table class="custom-table" id="hedef-table">
           <thead>
             <tr>
@@ -1584,12 +1593,11 @@
               <th colspan="5">GÜN TİPİ HEDEFLERİ</th>
               <th rowspan="2">Toplam</th>
               <th rowspan="2">Saat</th>
-              <th id="ozel-gorev-header" colspan="0"></th>
               <th rowspan="2" title="Mazeret+Yıllık İzin+Nöbet İzni">Mzr</th>
               <th rowspan="2">Durum</th>
             </tr>
             <tr>
-              <th>H.İçi</th>
+              <th>Pzt–Çar</th>
               <th>Prş</th>
               <th>Cum</th>
               <th>Cmt</th>
@@ -7782,13 +7790,15 @@
             console.log('[HEDEF] OR-Tools görev kotaları alındı:', Object.keys(result.gorevKotalari));
           }
 
-          // Backend kısıtlı kişi kotalarını koruyarak kalan kapasiteyi dağıt.
+          // Tam görev dağılımı varsa aynı çözümü göster. Eksik yanıtlarda
+          // kısıtlı kişi kotalarını koruyarak kalan kapasiteyi yerelde dağıt.
           const ozelGorevler = getOzelGorevler();
           if (ozelGorevler.length > 0) {
             const { yil, ay } = getYilAy();
             const gunSayisi = getGunSayisi(yil, ay);
-            ozelGorevKotalariniDagit(ozelGorevler, gunSayisi, backendKotalari, gorevKotaOverrides);
-            console.log(`[HEDEF] Backend kişi görev kotaları korunuyor: ${Object.keys(backendKotalari).length} kişi`);
+            if (!hedefRolKotalariniUygula(result.hedefler, ozelGorevler, yil, ay, gunSayisi)) {
+              ozelGorevKotalariniDagit(ozelGorevler, gunSayisi, backendKotalari, gorevKotaOverrides);
+            }
           }
 
           // Özel görev bölümü varsayılan kapasite ayarlarını da tamamlar.
@@ -8923,6 +8933,49 @@
       }
     }
 
+    // Çözücü sadece zorunlu kişi kotalarını gorev_kotalari ile döndürür.
+    // Günlük roller tam ve tutarlıysa tablodaki otomatik kotaları oradan say.
+    // Bu sayılar elle girilmiş kota, kilit veya sabit atama oluşturmaz.
+    function hedefRolKotalariniUygula(hedefler, ozelGorevler, yil, ay, gunSayisi) {
+      const roller = new Map(ozelGorevler.map(g => [gorevRolAnahtari(g), g]));
+      if (roller.size !== ozelGorevler.length || gorevler.some(g => !roller.has(gorevRolAnahtari(g)))) return false;
+      const sutunlar = Object.fromEntries(ozelGorevler.map(g => [g, gorevSutunSayisi(g)]));
+      const kalan = Array.from({length:gunSayisi}, () => ({...sutunlar}));
+      const kisiHedefleri = new Map(hedefler.map(h => [String(h.id), h]));
+      const kotalar = new Map();
+
+      for (const p of personelListesi) {
+        const h = kisiHedefleri.get(String(p.id));
+        const gunler = h?.adalet?.hedef_rol_gunleri;
+        if (!gunler || typeof gunler !== 'object' || Array.isArray(gunler)) return false;
+        const kota = Object.fromEntries(ozelGorevler.map(g => [g, 0]));
+        const tipler = {...p.hedef};
+        for (const [tarih, ad] of Object.entries(gunler)) {
+          const gun = Number(tarih);
+          const rol = roller.get(gorevRolAnahtari(ad));
+          if (!rol || String(gun) !== tarih || !(kalan[gun - 1]?.[rol] > 0)) return false;
+          kalan[gun - 1][rol]--;
+          tipler[getGunTipi(yil, ay, gun)]--;
+          kota[rol]++;
+        }
+        if (GUN_TIPLERI.some(t => tipler[t] !== 0)) return false;
+        for (const zorunlu of [h.gorev_kotalari, gorevKotaOverrides[String(p.id)]]) {
+          for (const [ad, adet] of Object.entries(zorunlu || {})) {
+            const rol = roller.get(gorevRolAnahtari(ad));
+            if (!rol || kota[rol] !== adet) return false;
+          }
+        }
+        kotalar.set(p, kota);
+      }
+      if (kalan.some(gun => Object.values(gun).some(n => n !== 0))) return false;
+      for (const m of manuelAtamalar) {
+        const gunler = kisiHedefleri.get(String(m.personelId))?.adalet?.hedef_rol_gunleri;
+        if (!gorevRolleriAyni(gunler?.[m.gun], m.gorevBaseAdi || m.gorevAdi)) return false;
+      }
+      for (const [p, kota] of kotalar) p.gorevKotalari = kota;
+      return true;
+    }
+
     // Özel görev kotalarını dengeli dağıt
     function ozelGorevKotalariniDagit(ozelGorevler, gunSayisi, backendKotalari = null, kotaOverrides = null) {
       if (ozelGorevler.length === 0) return;
@@ -9641,6 +9694,35 @@
       detay();
     }
 
+    // İki tablo da ana göreve göre gruplanır. Düzenleme ve kilitleme için
+    // personelListesi'ndeki asıl indis korunur, plan girdisi sıralanmaz.
+    function hedefSatirlariniDoldur(tbody, sutunSayisi, satirDoldur) {
+      tbody.replaceChildren();
+      const indisler = new Map(personelListesi.map((p, idx) => [String(p.id), idx]));
+      const kalan = new Set(personelListesi.keys());
+      function grupEkle(ad, sira) {
+        if (!sira.length) return;
+        if (ad) {
+          const baslik = document.createElement('th');
+          baslik.className = 'hedef-grup';
+          baslik.colSpan = sutunSayisi;
+          baslik.textContent = `${ad} · ${sira.length} kişi`;
+          tbody.insertRow().appendChild(baslik);
+        }
+        for (const idx of sira) {
+          const tr = tbody.insertRow();
+          tr.dataset.personelIdx = idx;
+          satirDoldur(tr, personelListesi[idx], idx);
+        }
+      }
+      for (const [rol, kartlar] of kisitlamaGruplari(siraliKisitlamalar())) {
+        if (!rol) continue;
+        const sira = kartlar.map(({id}) => indisler.get(id)).filter(idx => kalan.delete(idx));
+        grupEkle(rol, sira);
+      }
+      grupEkle(tbody.rows.length ? 'Diğer personel' : '', [...kalan]);
+    }
+
     function hedefTablosuGuncelle() {
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
@@ -9657,7 +9739,10 @@
       // Özet
       const ozetDiv = document.getElementById('hedef-ozet');
       const atananToplam = { hici: 0, prs: 0, cum: 0, cmt: 0, pzr: 0, toplam: 0 };
+      const haftaFarkiOlanlar = [];
       personelListesi.forEach(p => {
+        const { hici, prs, cum, cmt, pzr } = p.hedef;
+        if (Math.abs(hici + prs - (cum + cmt + pzr)) >= 2) haftaFarkiOlanlar.push(p.ad);
         GUN_TIPLERI.forEach(t => {
           atananToplam[t] += p.hedef[t];
           atananToplam.toplam += p.hedef[t];
@@ -9680,6 +9765,11 @@
         ${GUN_TIPI_LABEL[t]}: ${atananToplam[t]} / ${kapasite[t]}
       </span>
     `).join('')}
+    ${!hedefBayat && haftaFarkiOlanlar.length ? `
+      <details style="flex-basis:100%;">
+        <summary style="cursor:pointer;">Hafta içi ve hafta sonu arasında en az 2 nöbet farkı olan ${haftaFarkiOlanlar.length} kişi</summary>
+        <div class="help">${haftaFarkiOlanlar.map(escapeHtml).join(', ')}</div>
+      </details>` : ''}
   `;
 
       // Manuel atama uyarısı
@@ -9764,9 +9854,8 @@
       // Tablo
       const tbody = document.getElementById('hedef-tbody');
       const tfoot = document.getElementById('hedef-tfoot');
-      tbody.innerHTML = '';
 
-      personelListesi.forEach((p, idx) => {
+      hedefSatirlariniDoldur(tbody, GUN_TIPLERI.length + 5, (tr, p, idx) => {
         const toplam = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t], 0);
         const saat = GUN_TIPLERI.reduce((s, t) => s + p.hedef[t] * getSaatDeger(t), 0);
 
@@ -9794,11 +9883,14 @@
 
         // WE/WD denge kontrolü
         if (!hedefBayat && weAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWE !== 0) {
-          durum = '⚠️ WE yok';
+          durum = 'Hafta sonu yok';
           durumClass = 'badge-warn';
         } else if (!hedefBayat && wdAtanan === 0 && toplam >= 2 && weMusait > 0 && wdMusait > 0 && dagilimWD !== 0) {
-          durum = '⚠️ WD yok';
+          durum = 'Hafta içi yok';
           durumClass = 'badge-warn';
+        } else if (!hedefBayat && Math.abs(wdAtanan - weAtanan) >= 2) {
+          durum = `${Math.abs(wdAtanan - weAtanan)} nöbet fark`;
+          durumClass = 'badge-info';
         }
 
         // Manuel atama ikonu
@@ -9806,7 +9898,7 @@
         const manuelHtml = manuelSayisi > 0 ? `<span style="color:#2563eb; margin-left:4px;" title="${manuelSayisi} manuel atama">📌</span>` : '';
 
         // WE/WD badge
-        const weWdHtml = `<span class="badge badge-info" style="font-size:9px; padding:2px 4px;" title="WE(Cum+Cmt+Pzr)=${weAtanan}, WD(Pzt-Per)=${wdAtanan}">WE:${weAtanan} WD:${wdAtanan}</span>`;
+        const weWdHtml = `<span class="badge badge-info" style="padding:2px 6px;">Hafta içi ${wdAtanan} · Hafta sonu ${weAtanan}</span>`;
 
         // Yıllık toplam badge (az tutanlar vurgulanır)
         const yillikClass = yillikToplam < 20 ? 'badge-warn' : 'badge-info';
@@ -9816,7 +9908,6 @@
         const mazeretSayisi = personelIzinGunSayisi(p);
         const mazeretClass = mazeretSayisi > 5 ? 'color:#ef4444; font-weight:800;' : mazeretSayisi > 0 ? 'color:#f59e0b; font-weight:700;' : 'color:#94a3b8;';
 
-        const tr = document.createElement('tr');
         const kilitli = kilitliHedefler.hasOwnProperty(String(p.id));
         if (kilitli) tr.classList.add('hedef-kilitli');
         if (mazeretDegisti && !kilitli) tr.style.background = '#fefce822';
@@ -9836,7 +9927,6 @@
       <td style="${mazeretClass} text-align:center; font-size:12px;" title="MZ:${p.mazeretler?.length || 0} Yi:${p.yillikIzinler?.length || 0} Ni:${p.nobetIzinleri?.length || 0} E:${p.egitimler?.length || 0} R:${p.raporlar?.length || 0}">${mazeretSayisi}</td>
       <td><span class="badge ${durumClass}">${durum}</span></td>
     `;
-        tbody.appendChild(tr);
       });
 
       // Footer
@@ -10378,7 +10468,7 @@
             <th style="padding:5px; text-align:center;">Hedef</th>
             <th style="padding:5px; text-align:center;">Üst sınır</th>
             <th style="padding:5px; text-align:center;">Mazeret</th>
-            <th style="padding:5px; text-align:center;">WE/WD</th>
+            <th style="padding:5px; text-align:center;">Hafta içi / sonu</th>
             <th style="padding:5px; text-align:center;">Durum</th>
           </tr>
         </thead>
@@ -10413,7 +10503,7 @@
                 <td style="padding:5px; text-align:center; color:#e2e8f0;">${p.toplam}</td>
                 <td style="padding:5px; text-align:center; color:#94a3b8;">${p.musaitlik.maxNobet}</td>
                 <td style="padding:5px; text-align:center; color:${p.mazeretSayisi > gunSayisi * 0.3 ? '#fca5a5' : '#94a3b8'};">${p.mazeretSayisi}</td>
-                <td style="padding:5px; text-align:center; color:#94a3b8; font-size:10px;">WE:${p.weHedef} WD:${p.wdHedef}</td>
+                <td style="padding:5px; text-align:center; color:#94a3b8;">${p.wdHedef} / ${p.weHedef}</td>
                 <td style="padding:5px; text-align:center;"><span style="background:${durumBg}; color:${durumRenk}; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600;">${durum}</span></td>
               </tr>
             `;
@@ -10673,12 +10763,10 @@
     </tr>
   `;
 
-      tbody.innerHTML = '';
-      personelListesi.forEach((p, idx) => {
+      hedefSatirlariniDoldur(tbody, ozelGorevler.length + 2, (tr, p, idx) => {
         const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
         const toplamKota = gorevKotaToplami(p, ozelGorevler);
 
-        const tr = document.createElement('tr');
         tr.innerHTML = `
       <td style="font-weight:700;">${escapeHtml(p.ad || '(isimsiz)')}</td>
       <td><span class="badge ${toplamKota === toplamHedef ? 'badge-ok' : 'badge-warn'}">${toplamKota}/${toplamHedef}</span></td>
@@ -10689,7 +10777,6 @@
         </td>
       `).join('')}
     `;
-        tbody.appendChild(tr);
       });
       tbody.querySelectorAll('.gorev-kota-input').forEach(input => {
         input.addEventListener('blur', () => {
@@ -10790,6 +10877,7 @@
       // Görev kısıtlama kontrolü
       const kisitlamaIdx = gorevKisitlamalari.findIndex(k => String(k.personelId) === String(p.id));
       const kisitlama = kisitlamaIdx >= 0 ? gorevKisitlamalari[kisitlamaIdx] : null;
+      let kisitlamaKaldirildi = false;
       if (kisitlama) {
         const kisitliGorev = kisitlama.gorevAdi;
         // Kısıtlı olduğu görevden farklı bir göreve kota atanıyorsa
@@ -10806,6 +10894,7 @@
           }
           // Kullanıcı onayladı - görev kısıtlamasını tamamen kaldır
           gorevKisitlamalari.splice(kisitlamaIdx, 1);
+          kisitlamaKaldirildi = true;
           ekipKayitlariniGuncelle();
           kisitlamaSirasi = kisitlamaSirasi.filter(id => id !== String(p.id));
           hedefleriBayatIsaretle('Görev kısıtlaması kota değişikliğiyle kaldırıldı.');
@@ -10820,18 +10909,22 @@
       gorevKotaOverrides[String(p.id)][gorevAdi] = yeniDeger;
       planHedefiniGecersizKil('Kişi görev kotası değişti.');
 
+      if (kisitlamaKaldirildi) {
+        hedefTablosuGuncelle();
+        ozelGorevSectionGuncelle();
+        kaydetDebounced();
+        return;
+      }
+
       // Personel satırındaki "Toplam Hedef" badge'ini güncelle
       const ozelGorevler = getOzelGorevler();
       const toplamHedef = GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
       const toplamKota = gorevKotaToplami(p, ozelGorevler);
 
-      const tbody = document.getElementById('ozel-gorev-tbody');
-      if (tbody && tbody.rows[idx]) {
-        const badge = tbody.rows[idx].querySelector('td:nth-child(2) .badge');
-        if (badge) {
-          badge.textContent = `${toplamKota}/${toplamHedef}`;
-          badge.className = `badge ${toplamKota === toplamHedef ? 'badge-ok' : 'badge-warn'}`;
-        }
+      const badge = document.querySelector(`#ozel-gorev-tbody tr[data-personel-idx="${idx}"] td:nth-child(2) .badge`);
+      if (badge) {
+        badge.textContent = `${toplamKota}/${toplamHedef}`;
+        badge.className = `badge ${toplamKota === toplamHedef ? 'badge-ok' : 'badge-warn'}`;
       }
 
       // Footer ve header toplamlarını güncelle

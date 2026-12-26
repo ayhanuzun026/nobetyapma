@@ -131,6 +131,64 @@ test('October summary counts holiday hours and exempts a day only for groups all
   assert.deepEqual(clone(app.run('GUN_TIPLERI.map(getSaatDeger)')), [0, 12, 16, 24, 16]);
 });
 
+test('Hedefler eksiksiz rol günlerini kişi bazında gösterir, kapasiteye ve elle girilen kotalara dokunmaz', async () => {
+  const app = browser(cloud());
+  app.element('inp-yil').value = '2027';
+  app.element('inp-ay').value = '1';
+  app.element('inp-gunluk').value = '3';
+  app.run(`
+    gorevler = ['KVC','Salon #1','Salon #2'].map((ad,i) => normalizeLoadedGorev({ad,ozel:true},i));
+    gorevKapasiteAyar = {KVC:{toplam:30}, Salon:{toplam:60}};
+    personelListesi = Array.from({length:12}, (_, i) => ({id:i+0.5,ad:'P'+i}));
+    manuelAtamalar = [{personelId:0.5,gun:1,gorevAdi:'KVC'}];
+    gorevKotaOverrides = {'4.5':{KVC:0}};
+    const hedefler = personelListesi.map(({id},i) => {
+      const h = {id:String(id),hedef_toplam:0,hedef_hici:0,hedef_prs:0,hedef_cum:0,hedef_cmt:0,hedef_pzr:0,
+        adalet:{hedef_rol_gunleri:{}},gorev_kotalari:{}};
+      for(let d=i%4+1; d<=31; d+=4) {
+        h.adalet.hedef_rol_gunleri[d] = i<4 ? 'KVC' : 'Salon';
+        h['hedef_'+getGunTipi(2027,1,d)]++;
+        h.hedef_toplam++;
+      }
+      return h;
+    });
+    hedefler[0].gorev_kotalari = {KVC:8};
+    kilitliHedefler = {'0.5':Object.fromEntries(GUN_TIPLERI.map(t=>[t,hedefler[0]['hedef_'+t]]))};
+    const ayarlar = () => JSON.stringify([gorevKapasiteAyar,manuelAtamalar,gorevKotaOverrides,kilitliHedefler]);
+    const onceki = ayarlar();
+    let yerel = 0;
+    ozelGorevKotalariniDagit = () => { yerel++; };
+    kaydet = () => {};
+    hedefHesaplaOrtools = async () => ({basari:true,hedefler:[...hedefler].reverse(),planHash:'plan'});
+  `);
+  assert.equal(await app.run('hedefleriHesaplaOrtoolsAsync()'),true);
+  assert.deepEqual(clone(app.run('personelListesi.map(p=>p.gorevKotalari)')), Array.from({length:12}, (_,i) => {
+    const toplam = i%4===3 ? 7 : 8;
+    return {KVC:i<4 ? toplam : 0, Salon:i<4 ? 0 : toplam};
+  }));
+  assert.deepEqual(clone(app.run('[yerel, ayarlar()===onceki, aktifPlanHash, hedeflerBayatMi()]')), [0,true,'plan',false]);
+
+  // Yarım yanıt, yanlış gün, eksik sütun ya da sabit atama/kota çelişkisi
+  // halinde önceki yerel dağıtım çalışır. Kısmi sayımlar tabloya sızmaz.
+  app.run('const yedek = JSON.stringify(hedefler)');
+  for (const degisiklik of [
+    'delete hedefler[11].adalet',
+    'delete hedefler[11].adalet.hedef_rol_gunleri[4]',
+    'hedefler[11].adalet.hedef_rol_gunleri[4]="KVC"',
+    'hedefler[11].hedef_hici--; hedefler[11].hedef_cum++',
+    'hedefler[11].gorev_kotalari={Salon:6}',
+    'manuelAtamalar[0].gorevAdi="Salon"',
+    'gorevKotaOverrides["4.5"].KVC=1'
+  ]) {
+    app.run(`yerel=0; hedefler.splice(0,hedefler.length,...JSON.parse(yedek));
+             manuelAtamalar[0].gorevAdi="KVC"; ${degisiklik}`);
+    await app.run('hedefleriHesaplaOrtoolsAsync()');
+    assert.equal(app.run('yerel'),1,degisiklik);
+    assert.deepEqual(clone(app.run('personelListesi[1].gorevKotalari')),{},degisiklik);
+  }
+  assert.deepEqual(clone(app.run('personelListesi[4].gorevKotalari')), {KVC:1});
+});
+
 test('live verification reads the server month and never saves edits, history or workspace', async () => {
   const next = `users/${UID}/months/2026_10`;
   const server = cloud({

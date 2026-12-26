@@ -1,4 +1,4 @@
-"""Annual history influences targets without creating mandatory assignments."""
+"""Monthly day-class balance and the influence of annual history on targets."""
 import sys
 import unittest
 from pathlib import Path
@@ -6,12 +6,72 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'functions'))
 from hedef_hesaplayici import HedefHesaplayici
 from parsers import parse_solver_personeller_hedef
-from solver_models import SolverPersonel, SolverGorev
+from solver_models import SolverAtama, SolverPersonel, SolverGorev
 
 
 WEEK = ['hici'] * 3 + ['prs', 'cum', 'cmt', 'pzr']
 DAYS = dict(enumerate(WEEK * 4, 1))
 HOURS = dict(hici=8, prs=8, cum=16, cmt=24, pzr=16)
+
+
+class WeekdayWeekendBalanceTests(unittest.TestCase):
+    # A 16-day period starting on Friday has eight WE and eight WD slots.
+    days = dict(enumerate((WEEK * 3)[4:20], 1))
+
+    def plan(self, people, gap, **rules):
+        result = HedefHesaplayici(
+            gun_sayisi=len(self.days), gun_tipleri=self.days, personeller=people,
+            gorevler=[SolverGorev(id=1, ad='A', slot_idx=0, base_name='A')],
+            ara_gun=gap, **rules,
+        ).hesapla()
+        self.assertTrue(result.basarili, result.mesaj)
+        targets = {row['id']: row for row in result.hedefler}
+        covered = []
+        for person in people:
+            row = targets[person.id]
+            days = sorted(row['adalet']['hedef_gunler'])
+            self.assertTrue(person.mazeret_gunleri.isdisjoint(days))
+            self.assertTrue(all(b - a > gap for a, b in zip(days, days[1:])))
+            self.assertEqual(row['hedef_toplam'], len(days))
+            self.assertEqual(row['hedef_we'], sum(self.days[d] in ('cum', 'cmt', 'pzr') for d in days))
+            self.assertEqual(row['hedef_wd'], len(days) - row['hedef_we'])
+            covered.extend(days)
+        self.assertEqual(sorted(covered), sorted(self.days))
+        return targets
+
+    def test_infeasible_hour_band_still_allows_two_weekdays_and_two_weekends_each(self):
+        blocked = {1: {5, 7, 11, 14}, 2: {2, 4, 5, 11}, 3: {2, 16}, 4: {2, 11, 14}}
+        targets = self.plan([
+            SolverPersonel(id=i, ad=f'P{i}', mazeret_gunleri=days)
+            for i, days in blocked.items()
+        ], gap=2)
+        for row in targets.values():
+            self.assertEqual((row['hedef_we'], row['hedef_wd']), (2, 2))
+
+    def test_shorter_availability_balances_the_persons_own_workload(self):
+        # Day 2 can be paired with 7 or 8. Only 7 gives one of each class.
+        targets = self.plan([
+            SolverPersonel(id=1, ad='P1', mazeret_gunleri=set(self.days) - {2, 7, 8}),
+            SolverPersonel(id=2, ad='P2', min_nobet=7),
+            SolverPersonel(id=3, ad='P3', min_nobet=7),
+        ], gap=1)
+        self.assertEqual((targets[1]['hedef_we'], targets[1]['hedef_wd']), (1, 1))
+        self.assertEqual([targets[i]['hedef_toplam'] for i in (2, 3)], [7, 7])
+
+    def test_unavailable_weekends_and_locked_targets_leave_other_people_balanced(self):
+        weekends = {d for d, t in self.days.items() if t in ('cum', 'cmt', 'pzr')}
+        locked = dict(hici=0, prs=0, cum=2, cmt=1, pzr=1)
+        people = [SolverPersonel(id=i, ad=f'P{i}') for i in range(1, 5)]
+        people[0].mazeret_gunleri = weekends
+        targets = self.plan(
+            people, gap=1, kilitli_hedefler={2: locked},
+            manuel_atamalar=[SolverAtama(personel_id=3, gun=2, slot_idx=0, gorev_adi='A')],
+        )
+        self.assertEqual((targets[1]['hedef_we'], targets[1]['hedef_wd']), (0, 4))
+        self.assertEqual(targets[2]['hedef_tipler'], locked)
+        self.assertIn(2, targets[3]['adalet']['hedef_gunler'])
+        for i in (3, 4):
+            self.assertEqual((targets[i]['hedef_we'], targets[i]['hedef_wd']), (2, 2))
 
 
 class AnnualBalanceTests(unittest.TestCase):

@@ -1658,6 +1658,7 @@ class HedefHesaplayici:
         ilk_wall_time = 0.0
         feasibility_fallback_kullanildi = False
         adalet_optimal = status == cp.OPTIMAL
+        hafta_dengesi_durumu = 'SKIPPED'
         birlikte_durumu = 'SKIPPED'
         if projection_siniri_kullanildi:
             aday = projection
@@ -1672,6 +1673,31 @@ class HedefHesaplayici:
             if status in basarili:
                 ilk_objective_degeri = round(solver.ObjectiveValue())
                 aday.Add(oncelikli_objective <= ilk_objective_degeri)
+                # Saat veya gün tipi bantları birlikte tutmadığında da kişinin
+                # kendi nöbet sayısını ayın hafta içi / sonu oranında böl.
+                # En yakın tam sayıya yuvarlamadan doğan yarım nöbet serbest.
+                # Sabit günler yüzünden herkes için tutmuyorsa toplam sapmayı
+                # küçült ve kazanımı sonraki geçişlerde koru.
+                hafta_sapmalari = []
+                if total_we_slots and total_wd_slots:
+                    for pid in aylik_ids:
+                        ust = person_dimension_bounds[pid]['toplam']
+                        if pid in kilitli_ids or ust < 2:
+                            continue
+                        fark = self.toplam_slot * total_h_we[pid] - total_we_slots * t[pid]
+                        sapma = aday.NewIntVar(0, 2 * self.toplam_slot * ust, f'hafta_sapma_{pid}')
+                        aday.Add(sapma >= 2 * fark - self.toplam_slot)
+                        aday.Add(sapma >= -2 * fark - self.toplam_slot)
+                        hafta_sapmalari.append(sapma)
+                if hafta_sapmalari:
+                    ipucu_aktar(aday, solver)
+                    hafta_amaci = sum(hafta_sapmalari)
+                    aday.Minimize(hafta_amaci)
+                    hafta_solver, hafta_status = coz(aday, max(2, sure * 0.35))
+                    hafta_dengesi_durumu = hafta_solver.StatusName(hafta_status)
+                    if hafta_status in basarili:
+                        solver, status = hafta_solver, hafta_status
+                        aday.Add(hafta_amaci <= solver.Value(hafta_amaci))
                 if birlikte_gunler:
                     ipucu_aktar(aday, solver)
                     aday.Maximize(sum(birlikte_gunler))
@@ -2131,6 +2157,7 @@ class HedefHesaplayici:
                 'oncelikli_gecis_suresi_saniye': projection_wall_time,
                 'projeksiyon_siniri_kullanildi': projection_siniri_kullanildi,
                 'adalet_bantlari': bant_durumu,
+                'hafta_dengesi_durumu': hafta_dengesi_durumu,
                 'birlikte_durumu': birlikte_durumu,
                 'ekip_destek_durumu': destek_durumu,
                 'birlikte_tam_gun': solver.Value(sum(birlikte_gunler)),

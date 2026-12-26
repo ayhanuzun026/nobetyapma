@@ -1724,6 +1724,64 @@ portalTest('Kısıt kartı fareyle ikinci sıradan sona taşınır, gruplama ve 
   assert.deepEqual(await isimler(), ['Test 4','Test 2','Test 3']);
 });
 
+portalTest('Hedefler ana görevleri iki tabloda aynı sıraya dizer ve düzenlemeyi doğru kişiye uygular', async t => {
+  const p = await kisitEkrani(t);
+  const imza = await p.evaluate(() => {
+    document.getElementById('step-4').classList.remove('active');
+    document.getElementById('step-5').classList.add('active');
+    for (const kisi of personelListesi) kisi.hedef = {hici:2,prs:0,cum:1,cmt:1,pzr:0};
+    personelListesi[2].hedef = {hici:2,prs:1,cum:1,cmt:0,pzr:0};
+    gorevKisitlamalari = [
+      {personelId:1, gorevAdi:'Ameliyathane'},
+      {personelId:'3', gorevAdi:'KVC #1', tasmaGorevi:'Ameliyathane'},
+      {personelId:4, gorevAdi:'Ameliyathane'},
+      {personelId:6, gorevAdi:'KVC #2'}
+    ];
+    kisitlamaSirasi = ['6','1','3','4'];
+    gorevHavuzlari = {KVC:[2]};
+    ozelGorevSectionGuncelle();
+    hedeflerImzasi = cozumGirdiImzasiOlustur();
+    aktifPlanHash = 'plan';
+    hedefTablosuGuncelle();
+    ozelGorevSectionGuncelle();
+    return hedeflerImzasi;
+  });
+  const sira = () => p.evaluate(() =>
+    ['hedef-tbody','ozel-gorev-tbody'].map(id => Array.from(document.getElementById(id).rows, tr =>
+      tr.querySelector('th')?.textContent || tr.cells[0].textContent.match(/Test \d+/)?.[0])));
+  const beklenen = ['KVC · 2 kişi','Test 6','Test 3','Ameliyathane · 2 kişi','Test 1','Test 4',
+    'Diğer personel · 3 kişi','Test 2','Test 5','Test 7'];
+  assert.deepEqual(await sira(), [beklenen, beklenen]);
+  assert.match(await p.locator('#hedef-ozet details').textContent(), /en az 2 nöbet farkı olan 1 kişi\s*Test 3/);
+  assert.match(await p.locator('#hedef-tbody tr[data-personel-idx="2"]').textContent(), /Hafta içi 3 · Hafta sonu 1/);
+  assert.match(await p.locator('#hedef-tbody tr[data-personel-idx="5"]').textContent(), /Hafta içi 2 · Hafta sonu 2/);
+  assert.deepEqual(await p.evaluate(() => [kayitlar,cozumGirdiImzasiOlustur(),aktifPlanHash]), [0,imza,'plan']);
+  await p.locator('#hedef-tbody .editable-cell').first().click();
+  await p.fill('#hedef-tbody input', '3');
+  await p.press('#hedef-tbody input', 'Enter');
+  assert.equal(await p.locator('#hedef-ozet details').count(), 0);
+  assert.deepEqual(await p.evaluate(() => [personelListesi.map(k => k.hedef.hici), Object.keys(kilitliHedefler)]),
+    [[2,2,2,2,2,3,2],['6']]);
+  await p.locator('#hedef-tbody .kilit-btn').first().click();
+  assert.deepEqual(await p.evaluate(() => kilitliHedefler), {});
+  const ilk = p.locator('#ozel-gorev-tbody input[data-gorev="KVC"]').first();
+  await ilk.fill('5');
+  await ilk.blur();
+  assert.deepEqual(await p.evaluate(() => gorevKotaOverrides), {'6':{KVC:5}});
+  assert.deepEqual(await p.locator('#ozel-gorev-tbody .badge').allTextContents(), ['5/5',...Array(6).fill('0/4')]);
+  assert.deepEqual(await sira(), [beklenen, beklenen]);
+  p.once('dialog', d => d.accept());
+  const baska = p.locator('#ozel-gorev-tbody input[data-gorev="Ameliyathane"]').first();
+  await baska.fill('1');
+  await baska.blur();
+  const yeni = ['Ameliyathane · 2 kişi','Test 1','Test 4','KVC · 1 kişi','Test 3',
+    'Diğer personel · 4 kişi','Test 2','Test 5','Test 6','Test 7'];
+  assert.deepEqual(await sira(), [yeni, yeni]);
+  await p.evaluate(() => { gorevKisitlamalari = []; hedefTablosuGuncelle(); ozelGorevSectionGuncelle(); });
+  const duz = Array.from({length:7}, (_, i) => 'Test ' + (i+1));
+  assert.deepEqual(await sira(), [duz, duz]);
+});
+
 portalTest('Kısıt kartı uzun listede ekran kenarından kaydırarak taşınır, telefonda tutamaç çalışır', async t => {
   const p = await kisitEkrani(t);
   await p.setViewportSize({width:1180,height:700});
