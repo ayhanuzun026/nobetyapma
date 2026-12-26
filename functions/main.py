@@ -230,6 +230,10 @@ def _istemci_kimliklerini_uygula(cikti, data):
         if isinstance(cikti.get(alan), list):
             yanit[alan] = satirlar(cikti[alan], anahtar)
     ist = dict(cikti.get("istatistikler") or {})
+    for zarf, alan in ((yanit, "hedefTanisi"), (ist, "hedef_tanisi")):
+        tani = zarf.get(alan)
+        if isinstance(tani, dict) and "personel_id" in tani:
+            zarf[alan] = {**tani, "personel_id": esle(tani["personel_id"])}
     if "kisi_detay" in ist:
         ist["kisi_detay"] = satirlar(ist["kisi_detay"], "personel_id")
     if "birlikte_gruplar" in ist:
@@ -237,7 +241,8 @@ def _istemci_kimliklerini_uygula(cikti, data):
             {**grup, "personel_ids": list(map(esle, grup["personel_ids"]))}
             if "personel_ids" in grup else grup for grup in ist["birlikte_gruplar"]
         ]
-    yanit["istatistikler"] = ist
+    if "istatistikler" in cikti:
+        yanit["istatistikler"] = ist
     if isinstance(cikti.get("fizibilite"), dict):
         yanit["fizibilite"] = dict(cikti["fizibilite"])
     for zarf in (yanit, yanit.get("fizibilite") or {}):
@@ -452,12 +457,12 @@ def nobet_dagit(req: https_fn.Request) -> https_fn.Response:
         if not planlama.get("basarili") or not hedefler:
             ist = getattr(planlama.get("hedef_sonuc"), "istatistikler", None) or {}
             durum = str(ist.get("karar_durumu") or ist.get("status") or "UNKNOWN").upper()
-            return _json_response({
+            return _json_response(_istemci_kimliklerini_uygula({
                 "error": planlama.get("mesaj") or "Planlama sonucu boş.",
                 "error_type": "PlanlamaHatasi",
                 "asama": "HEDEF", "durum": durum, "karar_durumu": durum,
                 "hedefTanisi": ist.get("hedef_tanisi") or {},
-            }, status=400)
+            }, data), status=400)
 
         max_sure = _solver_suresi(data, 120, 300)
 
@@ -767,7 +772,7 @@ def nobet_kapasite(req: https_fn.Request) -> https_fn.Response:
             sure_ms = int((time.time() - t0) * 1000)
             log_session("nobet_kapasite", data, cikti, sure_ms,
                         frontend_loglar=data.get("frontendLoglar"))
-            return _json_response(cikti)
+            return _json_response(_istemci_kimliklerini_uygula(cikti, data))
 
         sonuc = kapasite_hesapla(
             gun_sayisi=gun_sayisi, gun_tipleri=gun_tipleri,
@@ -1227,7 +1232,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
             logger.error("Ortak planlama sonucu bos dondu: %s", tani.get("neden", "bilinmiyor"))
             ist = getattr(hesap_sonuc, "istatistikler", None) or {}
             durum = str(ist.get("karar_durumu") or ist.get("status") or "UNKNOWN").upper()
-            return _json_response({
+            return _json_response(_istemci_kimliklerini_uygula({
                 "error": mesaj,
                 "hedefTanisi": tani,
                 "istatistikler": (
@@ -1243,7 +1248,7 @@ def nobet_coz(req: https_fn.Request) -> https_fn.Response:
                 "asama": "HEDEF",
                 "durum": durum, "karar_durumu": durum,
                 "error_type": "PlanBos"
-            }, status=400)
+            }, data), status=400)
 
         def _plan_yenileyici(yeni_ara_gun: int):
             return ortak_plan_uret(

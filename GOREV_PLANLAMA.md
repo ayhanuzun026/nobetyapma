@@ -59,3 +59,23 @@ Bu sayım yalnızca çizelgedeki görevleri gösterir. Ekip üyelerinin fiilen b
 
 Kartları sürükleyerek veya **Göreve göre grupla** ile düzenlemek yalnızca görünüm sırasını değiştirir.
 **Önceki aydan çek** ile kopyalanan aylık sınırları ve görev tercihlerini yeni ayın koşullarına göre gözden geçirin.
+
+## 5. Hedefler bölümünde görevleri dengeleme
+
+**Yeniden Hesapla** sarı hücrelerdeki elle girilmiş kotaları, sabit atamaları ve kilitli gün
+hedeflerini korur. Sadece bir kotayı otomatiğe bırakmak için o hücreyi boşaltıp yeniden hesaplayın.
+**Kotaları Yeniden Dağıt** ise onayınızla bütün elle girilmiş görev kotalarını yeniden hesaplar.
+Yeni dağıtım başarısız olursa önceki kotalarınız korunur.
+
+Planlayıcı günleri ve görevleri birlikte seçer. Örneğin 60 kişi için 248 nöbet varsa ve
+yükler eşitse kişi başına önce 4 nöbet, ardından kalan 8 nöbet için birer ek nöbet hedeflenir.
+İzinler, sabitler, görev yetkileri ve kişisel sınırlar bu sayıları değiştirebilir.
+Yalnızca Ameliyathane tutabilen birinin eksik nöbeti varsa iki göreve de uygun bir kişi
+Mavi Kod'a kaydırılabilir. Elle sabitlenen kotalar bu değişime engel oluyorsa ilgili hücreyi kontrol edin.
+
+- Kayıtlı kapasiteler başka bir aya aitse **Takvime uyarla** ile bu ayın gün sayılarını kullanın.
+  İki Mavi Kod sütunu 31 günlük bir ayda 62 nöbet gerektirir.
+- Kapalı bir ekipte kayıtlı yedeğe elle nöbet girdiyseniz **Yedeklerini kullan** seçeneği
+  ilgili görev için grup kısıtını onayınızla kaldırır. Her yedeğe birer nöbet vermek istiyorsanız
+  onaydan önce ilgili kutuyu işaretleyin. Bu durumda yedek başına alt ve üst sınır 1 olur.
+- Değişikliklerin ardından **Yeniden Hesapla** ile gün ve görev toplamlarını kontrol edin.

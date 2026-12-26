@@ -1782,6 +1782,239 @@ portalTest('Hedefler ana görevleri iki tabloda aynı sıraya dizer ve düzenlem
   assert.deepEqual(await sira(), [duz, duz]);
 });
 
+async function kotaEkrani(t) {
+  const p = await kisitEkrani(t);
+  await p.evaluate(() => {
+    document.getElementById('step-4').classList.remove('active');
+    document.getElementById('step-5').classList.add('active');
+    currentStep = 5;
+    document.getElementById('inp-gunluk').value = '2';
+    // Her iki görevde de üçer kişi sırayla Ocak ayının 31 gününü dolduruyor.
+    personelListesi = personelListesi.slice(0,6);
+    const hedefler = personelListesi.map((kisi, i) => {
+      const rol = i < 3 ? 'KVC' : 'Ameliyathane';
+      const gunler = {};
+      kisi.hedef = {hici:0,prs:0,cum:0,cmt:0,pzr:0};
+      for (let gun = i % 3 + 1; gun <= 31; gun += 3) {
+        gunler[gun] = rol;
+        kisi.hedef[getGunTipi(2027,1,gun)]++;
+      }
+      const toplam = Object.keys(gunler).length;
+      kisi.gorevKotalari = {[rol]:toplam};
+      return {
+        id:kisi.id, hedef_toplam:toplam, adalet:{hedef_rol_gunleri:gunler},
+        ...Object.fromEntries(Object.entries(kisi.hedef).map(([tip,n]) => ['hedef_' + tip,n]))
+      };
+    });
+    window.yanit = {basari:true, planHash:'yeni', hedefler};
+    ozelGorevSectionGuncelle();
+    hedeflerImzasi = cozumGirdiImzasiOlustur();
+    aktifPlanHash = 'eski';
+    hedefTablosuGuncelle();
+  });
+  return p;
+}
+
+portalTest('Otomatik kotadan değeri değiştirmeden çıkınca sıfır dahil hiçbir kota kilitlenmez', async t => {
+  const p = await kotaEkrani(t);
+  const imza = await p.evaluate(() => hedeflerImzasi);
+  for (const [rol,deger] of [['KVC','11'],['Ameliyathane','0']]) {
+    const hucre = p.locator(`#ozel-gorev-tbody input[data-personel-idx="0"][data-gorev="${rol}"]`);
+    assert.equal(await hucre.inputValue(), deger);
+    await hucre.focus();
+    await hucre.blur();
+    await hucre.fill(deger);
+    await hucre.blur();
+    assert.deepEqual(await p.evaluate(eskiImza =>
+      [gorevKotaOverrides,kayitlar,aktifPlanHash,hedeflerBayatMi(),cozumGirdiImzasiOlustur() === eskiImza], imza),
+      [{},0,'eski',false,true]);
+  }
+});
+
+portalTest('Kotaları Yeniden Dağıt hedef çözücüyü çağırır ve elle girilen kotayı yalnız onaylı işlem başarılıysa siler', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    window.istekler = [];
+    window.onaylar = window.yerel = 0;
+    window.onay = window.hata = false;
+    window.confirm = () => { window.onaylar++; return window.onay; };
+    ozelGorevKotalariniDagit = () => { window.yerel++; };
+    authFetch = async (adres,ayar) => {
+      window.istekler.push([adres.split('/').pop(),JSON.parse(ayar.body).gorevKotaOverrides]);
+      return {ok:true,status:200,json:async () => window.hata
+        ? {basari:false,durum:'INFEASIBLE',mesaj:'Çözüm bulunamadı'} : window.yanit};
+    };
+  });
+  const hucre = p.locator('#ozel-gorev-tbody input[data-personel-idx="0"][data-gorev="KVC"]');
+  const dagit = async () => {
+    await p.getByRole('button',{name:'Kotaları Yeniden Dağıt'}).click();
+    await p.waitForFunction(() => !kotaDagitimAktif && !hedefHesaplamaAktif);
+    return p.evaluate(() => [window.onaylar,window.istekler,window.yerel,gorevKotaOverrides]);
+  };
+  const istek = ['nobet_hedef_hesapla',{}];
+  assert.deepEqual(await dagit(), [0,[istek],0,{}]);
+  assert.equal(await p.evaluate(() => aktifPlanHash), 'yeni');
+  await hucre.fill('10');
+  await hucre.blur();
+  const elle = {'1':{KVC:10}};
+  assert.deepEqual(await p.evaluate(() => gorevKotaOverrides), elle);
+  assert.deepEqual(await dagit(), [1,[istek],0,elle]);
+  assert.equal(await hucre.inputValue(), '10');
+  await p.evaluate(() => { window.onay = window.hata = true; });
+  assert.deepEqual(await dagit(), [2,[istek,istek],0,elle]);
+  assert.equal(await hucre.inputValue(), '10');
+  await p.evaluate(() => {
+    window.hata = false;
+    delete window.yanit.hedefler[0].adalet.hedef_rol_gunleri[1];
+  });
+  assert.deepEqual(await dagit(), [3,[istek,istek,istek],0,elle]);
+  assert.equal(await hucre.inputValue(), '10');
+  await p.evaluate(() => { window.yanit.hedefler[0].adalet.hedef_rol_gunleri[1] = 'KVC'; });
+  assert.deepEqual(await dagit(), [4,[istek,istek,istek,istek],0,{}]);
+  assert.equal(await hucre.inputValue(), '11');
+  assert.deepEqual(await p.evaluate(() => [aktifPlanHash,hedeflerBayatMi()]), ['yeni',false]);
+});
+
+portalTest('Hedef yanıtı beklenirken açık hücreye yazılan kota eski yanıtla silinmez', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    authFetch = () => new Promise(resolve => {
+      window.tamamla = () => resolve({ok:true,status:200,json:async () => window.yanit});
+    });
+  });
+  await p.getByRole('button',{name:'Kotaları Yeniden Dağıt'}).click();
+  await p.waitForFunction(() => window.tamamla && hedefHesaplamaAktif);
+  const hucre = p.locator('#ozel-gorev-tbody input[data-personel-idx="0"][data-gorev="KVC"]');
+  await hucre.fill('9');
+  await p.evaluate(() => window.tamamla());
+  await p.waitForFunction(() => !kotaDagitimAktif && !hedefHesaplamaAktif);
+  assert.equal(await hucre.inputValue(), '9');
+  assert.deepEqual(await p.evaluate(() => [gorevKotaOverrides, aktifPlanHash, hedeflerBayatMi()]),
+    [{'1':{KVC:9}},null,true]);
+});
+
+portalTest('Çakışan tek kotayı düzeltmek önceki engeli kaldırır ve diğer elle girilen değerleri korur', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    gorevKisitlamalari = [
+      {personelId:'2', gorevAdi:'KVC', nobetSayisi:{min:6,max:7}},
+      {personelId:3, gorevAdi:'KVC', nobetSayisi:{min:6,max:7}, tasmaGorevi:'Ameliyathane'},
+      {personelId:1, gorevAdi:'KVC', nobetSayisi:{min:6,max:7}}
+    ];
+    kisitlamaIstisnalari = [{personelId:1, gun:1, istisnaGorev:'Ameliyathane'}];
+    gorevKotaOverrides = {'1':{KVC:5}, '2':{KVC:5, Ameliyathane:0}, '3':{KVC:5}};
+    for (const kisi of personelListesi.slice(0,3)) kisi.gorevKotalari.KVC = 5;
+    hazirlikKapasiteSonucu = {durum:'INFEASIBLE',_hedefModeliHatasi:true};
+    ozelGorevSectionGuncelle();
+  });
+  const uyarilar = p.locator('#kota-cakismalari');
+  assert.equal(await uyarilar.locator('button').count(),1);
+  assert.match(await uyarilar.textContent(), /Test 2.*KVC.*5.*6–7/);
+  await uyarilar.getByRole('button',{name:'KVC kotasını 6 yap'}).click();
+  const elle = {'1':{KVC:5}, '2':{KVC:6, Ameliyathane:0}, '3':{KVC:5}};
+  assert.deepEqual(await p.evaluate(() => [gorevKotaOverrides, hazirlikKapasiteSonucu, aktifPlanHash]),[elle,null,null]);
+  assert.equal(await uyarilar.textContent(),'');
+  const hucre = p.locator('#ozel-gorev-tbody input[data-personel-idx="1"][data-gorev="KVC"]');
+  assert.equal(await hucre.inputValue(),'6');
+  assert.equal(await p.locator('.elle-kota').count(),4);
+  for (const deger of ['-1','2.5']) {
+    await hucre.fill(deger);
+    await hucre.blur();
+    assert.equal(await hucre.inputValue(),'6');
+    assert.deepEqual(await p.evaluate(() => gorevKotaOverrides),elle);
+  }
+  for (const rol of ['KVC','Ameliyathane']) {
+    const giris = p.locator(`#ozel-gorev-tbody input[data-personel-idx="1"][data-gorev="${rol}"]`);
+    await giris.fill('');
+    await giris.blur();
+    delete elle[2][rol];
+    if (!Object.keys(elle[2]).length) delete elle[2];
+    assert.deepEqual(await p.evaluate(() => gorevKotaOverrides),elle);
+  }
+  assert.equal(await p.locator('.elle-kota').count(),2);
+});
+
+portalTest('Takvime uyarla eski ay kapasitesini düzeltir ve elle girilen kotaları korur', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    gorevKotaOverrides = {'1':{Ameliyathane:0}};
+    gorevKapasiteAyar.KVC.cum--;
+    gorevKapasiteAyar.KVC.toplam--;
+    ozelGorevSectionGuncelle();
+  });
+  const panel = p.locator('#gorev-kapasite-uyari');
+  assert.match(await panel.textContent(), /61.*62/);
+  assert.equal(await p.locator('#ozel-gorev-table tfoot [data-gorev="KVC"]').textContent(),'31/31');
+  await p.evaluate(() => ozelGorevFooterGuncelle());
+  assert.equal(await p.locator('#ozel-gorev-thead .badge').first().textContent(),'31/31');
+  await panel.getByRole('button',{name:'Takvime uyarla'}).click();
+  assert.equal(await panel.textContent(),'');
+  assert.deepEqual(await p.evaluate(() => [gorevKapasiteAyar.KVC,gorevKotaOverrides]),[
+    {toplam:31,hici:12,prs:4,cum:5,cmt:5,pzr:5},{'1':{Ameliyathane:0}}
+  ]);
+});
+
+portalTest('Kapalı ekipte yedek kotası yalnız o görev için onayla açılır, diğer kurallar korunur', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    gorevKisitlamalari = [
+      {personelId:1, gorevAdi:'KVC', exclusive:true, tasmaGorevi:'Ameliyathane'},
+      {personelId:2, gorevAdi:'KVC', exclusive:true},
+      {personelId:4, gorevAdi:'Ameliyathane', exclusive:true}
+    ];
+    gorevHavuzlari = {KVC:['1','2','3',5]};
+    gorevKotaOverrides = {'3':{KVC:1},'4':{Ameliyathane:5},'6':{KVC:0}};
+    window.confirm = mesaj => { window.uyari = mesaj; return false; };
+    ozelGorevSectionGuncelle();
+  });
+  const panel = p.locator('#kota-cakismalari');
+  const ac = panel.getByRole('button',{name:'KVC yedeklerini kullan'});
+  assert.match(await panel.textContent(),/Test 3 için 1 nöbet/);
+  await panel.getByRole('checkbox').check();
+  await ac.click();
+  assert.match(await p.evaluate(() => window.uyari),/Test 3, Test 5\nKişi başına tam 1/);
+  assert.deepEqual(await p.evaluate(() => [gorevKisitlamalari.map(k => k.exclusive),
+    gorevHavuzSinirlari, aktifPlanHash]), [[true,true,true],{},'eski']);
+  await p.evaluate(() => { window.confirm = () => true; });
+  await ac.click();
+  assert.deepEqual(await p.evaluate(() => [gorevKisitlamalari.map(k => k.exclusive),
+    gorevKisitlamalari[0].tasmaGorevi,gorevHavuzlari,gorevHavuzSinirlari,gorevKotaOverrides,aktifPlanHash]),
+    [[false,false,true],'Ameliyathane',{KVC:['1','2','3',5]},{KVC:{min:1,max:1}},
+      {'3':{KVC:1},'4':{Ameliyathane:5},'6':{KVC:0}},null]);
+  assert.equal(await panel.textContent(),'');
+  await p.evaluate(() => { kisitlamaExclusive = true; ozelGorevSectionGuncelle(); });
+  assert.equal(await ac.count(),0);
+  assert.match(await panel.textContent(),/tüm liste/);
+});
+
+portalTest('Tek görevde elle girilen 3 kotası için 4 önerilir, özel sınırlar ve kilitler değişmez', async t => {
+  const p = await kotaEkrani(t);
+  await p.evaluate(() => {
+    while (personelListesi.length < 15) personelListesi.push({
+      id:personelListesi.length+1,ad:'Ek kişi',hedef:{hici:2,prs:0,cum:1,cmt:1,pzr:0}
+    });
+    gorevKisitlamalari = [4,5,6].map(personelId => ({personelId,gorevAdi:'Ameliyathane',exclusive:false}));
+    gorevKisitlamalari[1].nobetSayisi = {min:2,max:3};
+    kilitliHedefler = {'6':{hici:1,prs:0,cum:0,cmt:1,pzr:1}};
+    gorevKotaOverrides = {};
+    for (const kisi of personelListesi.slice(3,6)) {
+      gorevKotaOverrides[kisi.id] = {Ameliyathane:3};
+      kisi.gorevKotalari = {Ameliyathane:3};
+    }
+    ozelGorevSectionGuncelle();
+  });
+  const panel = p.locator('#kota-cakismalari');
+  assert.equal(await panel.locator('button').count(),1);
+  assert.match(await panel.textContent(),/Test 4.*kota 3.*pay 4/);
+  await p.evaluate(() => hedefKilitToggle(3));
+  assert.equal(await panel.locator('button').count(),0);
+  await p.evaluate(() => hedefKilitToggle(3));
+  assert.deepEqual(await p.evaluate(() => Object.values(gorevKotaOverrides).map(k => k.Ameliyathane)),[3,3,3]);
+  await panel.getByRole('button',{name:'Ameliyathane kotasını 4 yap'}).click();
+  assert.deepEqual(await p.evaluate(() => Object.values(gorevKotaOverrides).map(k => k.Ameliyathane)),[4,3,3]);
+  assert.equal(await panel.textContent(),'');
+});
+
 portalTest('Kısıt kartı uzun listede ekran kenarından kaydırarak taşınır, telefonda tutamaç çalışır', async t => {
   const p = await kisitEkrani(t);
   await p.setViewportSize({width:1180,height:700});

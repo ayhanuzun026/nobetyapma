@@ -127,12 +127,10 @@ class HedefHesaplayici:
         # Rol yapıları (kişi-gün-görev birleşik kapasite katmanı için).
         # Rol = slot'un base_name'i (yoksa adı); final solver ile aynı tanım.
         self.rol_slot_sayilari: Dict[str, int] = {}
-        self.rol_slot_adlari: Dict[str, set] = {}
         self.exclusive_roller: set = set()
         for g in self.gorevler:
             rol = self._rol_adi(g)
             self.rol_slot_sayilari[rol] = self.rol_slot_sayilari.get(rol, 0) + 1
-            self.rol_slot_adlari.setdefault(rol, set()).add(g.ad)
             if g.exclusive or bool(getattr(g, 'kritik', False)):
                 self.exclusive_roller.add(rol)
         # Kişi bazlı görev kısıtlamasındaki ``exclusive`` işareti hedef
@@ -396,6 +394,7 @@ class HedefHesaplayici:
             and not any(kisi == pid for kisi, _ in exception_roles)
         }
         self.gun_rolleri = {}
+        self.elle_kotalar = {}
         self.gun_aileleri = {}
         self.destek_puani = None
         if not bolmeler:
@@ -468,7 +467,11 @@ class HedefHesaplayici:
             if pid is None:
                 continue
             for rol, adet in kotalar.items():
-                model.Add(sum(kota_degiskenleri[pid].get(_normalize_role(rol), ())) == adet)
+                # Tanıda da modelle aynı kişi ve rolü kullan. Eş sütunlara
+                # yazılan aynı kota, kişinin toplamına yalnızca bir kez girer.
+                rol = _normalize_role(rol)
+                self.elle_kotalar.setdefault(pid, {})[rol] = adet
+                model.Add(sum(kota_degiskenleri[pid].get(rol, ())) == adet)
         for pid, ana in kota_gruplari.items():
             # Aynı hedefleri karşılayan seçeneklerde taşmayı birkaç kişide
             # toplamak yerine her ek taşmanın maliyetini artır.
@@ -489,9 +492,69 @@ class HedefHesaplayici:
                 model.AddLinearConstraint(sum(kota_degiskenleri[p.id].get(rol, ())), alt, ust)
         return {pid: (ana, kota_degiskenleri[pid]) for pid, ana in kota_gruplari.items()}
 
+    @staticmethod
+    def _gorev_kota_tanisi(p, rol_gunleri, kotalar, alt, ust):
+        """Serbest bir rol varsa eksik nöbetler oradan tamamlanabilir."""
+        kesin = {rol: kota for rol, kota in kotalar.items() if rol in rol_gunleri}
+        toplam = sum(kesin.values())
+        eksik = toplam < alt and len(kesin) == len(rol_gunleri)
+        if not kesin or (not eksik and toplam <= ust):
+            return None
+
+        hedef = alt if eksik else ust
+        aralik = str(alt) if alt == ust else f"{alt}–{ust}"
+        tani = {
+            "neden": "GOREV_KOTA_CAKISMASI", "personel_id": p.id,
+            "baslik": "Görev kotası aylık nöbet sayısıyla çakışıyor",
+            "alt": alt, "ust": ust, "kotalar": kesin,
+        }
+        if len(rol_gunleri) == 1:
+            rol, kota = next(iter(kesin.items()))
+            tani.update(gorev=rol, kota=kota, onerilen_kota=hedef)
+            detay = (f"{p.ad} bu ay yalnızca {rol} görevini alabilir. "
+                     f"Aylık nöbet sayısı {aralik}, elle girilen {rol} kotası {kota}.")
+            oneri = (f"5. aşamada {p.ad} satırındaki {rol} hücresine {hedef} yazın "
+                     "veya otomatik hesaplama için hücreyi boşaltın.")
+        else:
+            liste = ", ".join(f"{rol} {kota}" for rol, kota in kesin.items())
+            detay = (f"{p.ad} için aylık nöbet sayısı {aralik}. "
+                     f"Elle girilen kotaların toplamı {toplam} ({liste}).")
+            islem = "artırın" if eksik else "azaltın"
+            oneri = (f"5. aşamada bu kotaların toplamını en az {abs(hedef - toplam)} nöbet "
+                     f"{islem} veya otomatik hesaplama için ilgili hücreleri boşaltın.")
+        tani.update(detay=detay, oneriler=[oneri])
+        return tani
+
+    def _uygun_gunu_olmayan_kota_tanisi(self, p, rol, kota):
+        """Yalnızca modelde hiç atama seçeneği olmayan pozitif kota için çağrılır."""
+        tani = {
+            "neden": "GOREV_KOTA_UYGUN_GUN_YOK", "personel_id": p.id,
+            "gorev": rol, "kota": kota, "kotalar": {rol: kota},
+            "baslik": "Elle girilen görev kotası karşılanamıyor",
+        }
+        detay = f"{p.ad} için elle {kota} {rol} nöbeti girildi. "
+        if rol not in self.rol_slot_sayilari:
+            detay += "Bu görev ayın görev listesinde bulunmuyor."
+            oneri = "Görev listesini ve görev adını kontrol edin."
+        elif rol in self.kapali_roller and rol not in (
+                p.kisitli_gorev, p.tasma_gorevi, p.ikinci_tasma_gorevi):
+            tani["neden"] = "GOREV_KOTA_KAPALI_EKIP"
+            detay += (f"{rol} için “Sadece kendi aralarında dönsün” seçili. "
+                      "Bu seçim açıkken yedek havuzuna eklemek tek başına görev yetkisi vermez.")
+            oneri = (f"Yedekler de {rol} nöbeti tutacaksa Kısıtlar bölümünde bu seçimi "
+                     f"kaldırın ve {rol} yedek havuzunu kontrol edin.")
+        else:
+            detay += f"Bu ay {rol} görevine atanabileceği gün yok."
+            oneri = "Görev yetkisini, havuz üyeliğini, izinleri, mazeretleri ve sabit atamaları kontrol edin."
+        tani.update(detay=detay, oneriler=[
+            oneri, f"Kotayı kaldırmak için 5. aşamada {p.ad} satırındaki {rol} hücresini boşaltın.",
+        ])
+        return tani
+
     def _nobet_sayisi_kapasite_hatasi(self, sinirlar, kilitli_ids):
         """Olası rollerden güvenli alt/üst sınırlar çıkar. Taşma ve istisnaları da say."""
-        if not self.nobet_sayilari and not any(p.yedek_sinirlari for p in self.personel_listesi):
+        if not self.nobet_sayilari and not self.elle_kotalar and not any(
+                p.yedek_sinirlari for p in self.personel_listesi):
             return None
         slot_rol = {g.slot_idx: self._rol_adi(g) for g in self.gorevler}
         sabitler = {}
@@ -510,6 +573,10 @@ class HedefHesaplayici:
                     rol_gunleri.setdefault(rol, set()).add(gun)
                     adaylar.setdefault((rol, gun), set()).add(p.id)
             sabit = sabitler.get(p.id, {})
+            kotalar = self.elle_kotalar.get(p.id, {})
+            for rol, kota in kotalar.items():
+                if kota > 0 and rol not in rol_gunleri:
+                    return self._uygun_gunu_olmayan_kota_tanisi(p, rol, kota)
             gerekli = len(sabit)
             for rol, (en_az, en_fazla) in p.yedek_sinirlari.items():
                 sabit_adet = sum(r == rol for r in sabit.values())
@@ -520,10 +587,13 @@ class HedefHesaplayici:
                 if en_az and rol not in rol_gunleri:
                     return (f"{p.ad} için {rol} görevinde en az {en_az} yedek nöbet istendi. "
                             "Uygun gün yok. Görev yetkisini, izinleri ve “Sadece kendi aralarında dönsün” seçimini kontrol edin.")
-                for ad, kota in self.gorev_kota_overrides.get(p.id, {}).items():
-                    if ad in self.rol_slot_adlari[rol] | {rol} and not en_az <= kota <= en_fazla:
-                        return (f"{p.ad} için {rol} görevinde elle girilen {kota} nöbet, "
-                                f"yedek sınırının ({en_az}–{en_fazla}) dışında.")
+                if rol in kotalar and not en_az <= kotalar[rol] <= en_fazla:
+                    return (f"{p.ad} için {rol} görevinde elle girilen {kotalar[rol]} nöbet, "
+                            f"yedek sınırının ({en_az}–{en_fazla}) dışında.")
+            if kotalar:
+                tani = self._gorev_kota_tanisi(p, rol_gunleri, kotalar, alt, ust)
+                if tani:
+                    return tani
             if p.yedek_sinirlari and gerekli > ust:
                 return (f"{p.ad} için yedek alt sınırları ve sabit görevler en az {gerekli} nöbet gerektiriyor. "
                         f"Bu ay en fazla {ust} nöbet mümkün. Yedek sınırlarını, izinleri ve toplam hedefi kontrol edin.")
@@ -1056,10 +1126,11 @@ class HedefHesaplayici:
         oncelikli_penalties = []
         birlikte_debug = []
         personel_sinirlar = {}
-        def engel(mesaj):
+        def engel(mesaj, tani=None):
             # Girdiyle kanıtlanan çelişki, süre aşımıyla karıştırılmamalı.
             return HedefSonuc(False, [], [], {}, {
                 'status': 'INFEASIBLE', 'karar_durumu': 'INFEASIBLE',
+                **({'hedef_tanisi': tani} if tani else {}),
                 'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari},
             }, mesaj)
 
@@ -1256,6 +1327,9 @@ class HedefHesaplayici:
 
         kota_degiskenleri = self._rol_transport_kisitlari_ekle(model, h, kisi_gun, penalties)
         sayi_hatasi = self._nobet_sayisi_kapasite_hatasi(personel_sinirlar, kilitli_ids)
+        if isinstance(sayi_hatasi, dict):
+            mesaj = " ".join([sayi_hatasi["detay"], *sayi_hatasi["oneriler"]])
+            return engel(mesaj, sayi_hatasi)
         if sayi_hatasi:
             return engel(sayi_hatasi)
 

@@ -630,12 +630,13 @@ test('capacity-affecting edits invalidate the previous preparation result', () =
 
 test('task capacity and quota edits invalidate the right plan state', () => {
   assert.match(functionSource('gorevKapasiteDegistir'), /hedefleriBayatIsaretle\('Görev kapasite hedefi değişti\.'\)/);
-  assert.match(functionSource('ozelGorevKotalariniYenidenDagit'), /planHedefiniGecersizKil\('Görev kotaları yeniden dağıtıldı\.'\)/);
-  assert.match(functionSource('gorevKotasiDegistir'), /planHedefiniGecersizKil\('Kişi görev kotası değişti\.'\)/);
-  const planInvalidation = functionSource('planHedefiniGecersizKil');
+  assert.match(functionSource('ozelGorevKotalariniYenidenDagit'), /await hedefleriHesapla\(\{ kotalariSifirla: true \}\)/);
+  assert.match(functionSource('hedefleriHesaplaOrtoolsAsync'), /hedefleriBayatIsaretle\('Görev kotaları yeniden dağıtıldı\.'\)/);
+  assert.match(functionSource('gorevKotasiDegistir'), /hedefleriBayatIsaretle\('Kişi görev kotası değişti\.'\)/);
+  const planInvalidation = functionSource('hedefleriBayatIsaretle');
   assert.match(planInvalidation, /aktifPlanKontrati = null/);
   assert.match(planInvalidation, /aktifPlanHash = null/);
-  assert.match(planInvalidation, /KULLANICI_TARAFINDAN_DEGISTIRILDI_FINAL_MODELE_AKTARILACAK/);
+  assert.match(planInvalidation, /hazirlikKapasiteSonucu = null/);
   assert.match(planInvalidation, /cozumuGecersizKil/);
 });
 
