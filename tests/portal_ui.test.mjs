@@ -1656,6 +1656,232 @@ portalTest('Silme kesilirse, farklı kayıt dönerse veya defter kapanırsa kay�
   assert.equal(await p.locator('.gun:enabled').count(), 0);
 });
 
+// 2027 Şubat: dört tam hafta. Her gün bir KVC, iki Mavi Kod sütunu.
+// 1 Şubat Pazartesi, fakat tatil nedeniyle Pazar sayılıyor.
+async function sonListeEkrani(t, cozum = true) {
+  const {p} = await sayfa(t, '/index.html');
+  await p.setViewportSize({width: 1100, height: 820});
+  await p.evaluate(async cozum => {
+    window.uyarilar = [];
+    window.alert = s => uyarilar.push(s);
+    window.confirm = () => true;
+    await yukle({yil:2027, ay:2});
+    document.getElementById('inp-gunluk').value = 3;
+    personelListesi = Array.from({length:21}, (_, i) => normalizeLoadedPersonel({
+      id:i+1, ad:'Kişi ' + (i+1), yillikGecmis:{2027:{1:{hici:2, gorevler:{KVC:2}}, 2:{cmt:19}}},
+      ...(cozum ? {hedef:{hici:3,prs:0,cum:0,cmt:0,pzr:1}, gorevKotalari:{KVC:4}} : {})
+    }));
+    gorevler = ['KVC','Mavi Kod #1','Mavi Kod #2'].map((ad, id) => normalizeLoadedGorev({id, ad, ozel:true}, id));
+    // Yeni kartlarda geri yükleme sırasında eklenen eski kayıt işareti yoktur.
+    gorevKisitlamalari = [1,2,11].map(personelId =>
+      ({personelId, gorevAdi:'KVC', gunTipiDagilimi:null, tasmaGorevi:'Mavi Kod', exclusive:false}));
+    resmiTatiller = [{gun:1, tip:'pzr'}];
+    if (cozum) {
+      const atamalar = Array.from({length:84}, (_, i) => ({
+        gun:1+Math.floor(i/3), slot_idx:i%3, personel_id:1+i%21
+      }));
+      hedeflerImzasi = cozumGirdiImzasiOlustur();
+      hesaplananListe = {...isleOrtoolsSonucu({atamalar},28), _girdiImzasi:hedeflerImzasi};
+      window.ortoolsIstatistikler = {eski:true};
+    }
+    goStep(6);
+    window.kayitOku = () => JSON.parse(localStorage.getItem(getStorageKey('LOCAL',2027,2)));
+  }, cozum);
+  return p;
+}
+
+const sonHucre = (gun,slot) => `#son-izgara button[data-gun="${gun}"][data-slot="${slot}"]`;
+const sonAc = '#son-liste-ac button:first-of-type';
+const sonExcel = '#son-liste-ac button:last-of-type';
+
+portalTest('Son liste: sürükle, geri al, dokunarak takas, iptal ve KVC sınırı', async t => {
+  const p = await sonListeEkrani(t);
+  const ilk = await p.evaluate(() => kayitOku());
+  await p.click(sonAc);
+  await p.dragAndDrop(sonHucre(1,0),sonHucre(4,1));
+  await gorunum(p,'son-liste',1100,'#son-liste');
+  assert.equal(await p.innerText(sonHucre(1,0)), 'Kişi 11');
+  assert.equal(await p.innerText(sonHucre(4,1)), 'Kişi 1');
+  assert.match(await p.innerText('#son-secim'), /Kişi 11 → 1. gün \(Pzr\), KVC.*Kişi 1 → 4. gün \(Prş\), Mavi Kod #1/);
+  assert.equal(await p.locator('#son-izgara .degisti').count(), 2);
+  assert.equal(await p.innerText('#son-sorun'), '');
+  await p.click('#son-ozet');
+  const ozet = await p.locator('#son-kisiler tbody tr').first().locator('td').allTextContents();
+  assert.deepEqual(ozet.slice(1,8), ['3/3','1/0','0/0','0/0','0/1','4','32s']);
+  assert.match(ozet[8], /Mavi Kod: 1 · KVC: 3/);
+  await p.click('#son-geri');
+  assert.equal(await p.innerText(sonHucre(1,0)), 'Kişi 1');
+  assert.equal(await p.isDisabled('#son-uygula'), true);
+  await p.tap(sonHucre(1,2));
+  await p.tap(sonHucre(4,1));
+  assert.match(await p.innerText('#son-sorun'), /1\. gün.*KVC.*en fazla 2/);
+  assert.equal(await p.isDisabled('#son-uygula'), true);
+  await p.click('#son-geri');
+  await p.tap(sonHucre(1,0));
+  await p.tap(sonHucre(1,2));
+  assert.equal(await p.innerText(sonHucre(1,0)), 'Kişi 3');
+  assert.equal(await p.isEnabled('#son-uygula'), true);
+  await p.click('#son-iptal');
+  await p.waitForSelector('#son-liste', {state:'detached'});
+  assert.deepEqual(await p.evaluate(() => kayitOku()), ilk);
+  assert.equal(await p.evaluate(() => hesaplananListe.atanan[1][0]), 1);
+  await p.click(sonAc);
+  await p.click(sonHucre(1,0));
+  await p.click(sonHucre(4,1));
+  await p.click('#son-uygula');
+  assert.deepEqual(await p.evaluate(() => [cozumGecerliMi(),hedeflerBayatMi(),window.ortoolsIstatistikler,
+    hesaplananListe.kisiAtama[1].gunler,hesaplananListe.kisiAtama[1].gorevSayilari,atananlar[1][0]]),
+    [true,false,null,[4,8,15,22],{'Mavi Kod':1,KVC:3},11]);
+  assert.deepEqual(await p.evaluate(() => kayitOku().personelListesi), ilk.personelListesi);
+  assert.equal(await p.evaluate(() => kayitOku().sonucSnapshot.elleDuzenlendi), true);
+  assert.equal(await p.isHidden('#onizleme-otomatik'), true);
+  assert.equal(await p.locator('#preview-tbody tr:first-child td').nth(2).textContent(), 'Kişi 11');
+  await p.evaluate(() => { window.confirm = () => false; });
+  await p.click('#step-6 .btn-primary');
+  assert.equal(await p.evaluate(() => hesaplananListe.atanan[1][0]), 11);
+});
+
+portalTest('Son liste: çözümsüz aya Excel yapıştırma, gerçek gün ve görevlerle arşiv, tekrar kayıt ve yükleme', async t => {
+  const p = await sonListeEkrani(t, false);
+  const satirlar = Array.from({length:28}, (_, i) => [
+    String(i+1).padStart(2,'0')+'.02.2027', ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'][i%7],
+    ...[1,2,3].map(s => 'Kişi ' + (i%7*3+s))
+  ]);
+  [satirlar[0][2],satirlar[3][3]] = [satirlar[3][3],satirlar[0][2]];
+  const tablo = 'Tarih\tGün\tKVC\tMavi Kod #1\tMavi Kod #2\n' + satirlar.map(s => s.join('\t')).join('\n');
+  await p.click(sonExcel);
+  await gorunum(p,'son-liste-yapistir',390,'#son-liste');
+  await p.fill('#son-metin',tablo.replace('Kişi 2\t','<img src=x>\t'));
+  await p.click('#son-oku');
+  assert.match(await p.innerText('#son-excel-hata'), /1. gün.*<img src=x>.*bulunamadı/);
+  assert.equal(await p.locator('#son-excel-hata img').count(),0);
+  await p.fill('#son-metin',tablo.replace('Kişi 2\t','Kişi 3\t'));
+  await p.click('#son-oku');
+  assert.match(await p.innerText('#son-sorun'), /Kişi 3: 1. günde 2 atama/);
+  assert.equal(await p.isDisabled('#son-uygula'),true);
+  await p.click('#son-aktar');
+  await p.fill('#son-metin',tablo);
+  await p.click('#son-oku');
+  await gorunum(p,'son-liste',390,'#son-liste');
+  assert.equal(await p.isEnabled('#son-uygula'),true);
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku().sonucSnapshot]), [null,null]);
+  await p.click('#son-uygula');
+  assert.deepEqual(await p.evaluate(() => nobetExcelOzeti(hesaplananListe,2027,2).aylik.satirlar[0]),
+    ['Kişi 1',3,1,0,0,0,4,32,3,1,4]);
+  assert.deepEqual(await p.evaluate(() => kayitOku().personelListesi[0].yillikGecmis[2027][2]), {cmt:19});
+  const ara = '#step-6 [onclick="cizelgeyiGecmiseKaydet()"]';
+  await p.click(ara);
+  await p.click(ara);
+  const ay = {hici:3,prs:1,cum:0,cmt:0,pzr:0,gorevler:{KVC:3,'Mavi Kod':1}};
+  assert.deepEqual(await p.evaluate(() => kayitOku().personelListesi[0].yillikGecmis[2027]),
+    {1:{hici:2,gorevler:{KVC:2}},2:ay});
+  await p.reload();
+  assert.ok(await p.evaluate(() => cozumGecerliMi()),'Son liste yenilemede korunmalı.');
+  assert.deepEqual(await p.evaluate(() => [cozumGecerliMi(),hesaplananListe._elleDuzenlendi,
+    hesaplananListe.kisiAtama[11].tipSayilari,personelListesi[0].yillikGecmis[2027][2],
+    nobetExcelOzeti(hesaplananListe,2027,2).yillik.satirlar[0].slice(1,11)]),
+    [true,true,{hici:0,prs:3,cum:0,cmt:0,pzr:1},ay,[5,1,0,0,0,6,48,5,1,6]]);
+});
+
+portalTest('Son liste: sabitler, görev yetkisi, izin ve ara günler korunur, eski taslak uygulanamaz', async t => {
+  const p = await sonListeEkrani(t);
+  await p.evaluate(() => {
+    manuelAtamalar = [{gun:1, personelId:1, gorevId:0, mazeretOnayli:true}];
+    personelListesi[0].raporlar = [1];
+    personelListesi[1].mazeretler = [2];
+    personelListesi[3].yetkiliGorevler = ['KVC'];
+    kurallar = [{tur:'birlikte',kisiler:[1,2],politika:'hard'}];
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+    kaydet();
+  });
+  await p.click(sonAc);
+  assert.equal(await p.isDisabled(sonHucre(1,0)),true);
+  assert.equal(await p.innerText('#son-sorun'),'');
+  await p.click(sonHucre(1,1));
+  await p.click(sonHucre(2,0));
+  const hata = await p.innerText('#son-sorun');
+  assert.match(hata,/2. gün.*Kişi 2.*mazeretli/);
+  assert.match(hata,/Kişi 4.*yetkili değil/);
+  assert.match(hata,/Kişi 1 \+ Kişi 2.*birlikte/);
+  await p.click('#son-geri');
+  await p.click(sonHucre(1,2));
+  await p.click(sonHucre(7,2));
+  assert.match(await p.innerText('#son-sorun'), /7-8. günler arasında 2 boş gün/);
+  await p.click('#son-geri');
+  await p.click(sonHucre(2,1));
+  await p.click(sonHucre(2,2));
+  assert.equal(await p.isEnabled('#son-uygula'),true);
+  await p.evaluate(() => {personelListesi[1].mazeretler.push(7);});
+  await p.click('#son-uygula');
+  assert.match(await p.evaluate(() => uyarilar.at(-1)), /Dönem veya liste değişti/);
+  assert.equal(await p.evaluate(() => kayitOku().sonucSnapshot.atanan[2][1]),'5');
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => {
+    hesaplananListe._kismiCozum = true;
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+  });
+  await p.click(sonAc);
+  assert.match(await p.evaluate(() => uyarilar.at(-1)), /tam bir liste/);
+  assert.equal(await p.isVisible('#son-liste'),false);
+});
+
+portalTest('Son liste: yalnız isimleri içeren yapıştırma sabit nöbeti ve açıkça girilen sınırları geçemez', async t => {
+  const p = await sonListeEkrani(t);
+  const tablo = await p.evaluate(() => {
+    manuelAtamalar = [{gun:1, personelId:1, gorevId:0}];
+    personelListesi[1].sabitler = [1];
+    gorevKisitlamalari[0].gunTipiDagilimi = {hici:3, pzr:1, prs:0};
+    gorevKisitlamalari[1].nobetSayisi = {min:4,max:5};
+    gorevHavuzlari = {'Mavi Kod':personelListesi.map(p => p.id)};
+    gorevHavuzSinirlari = {'Mavi Kod':{max:4}};
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+    kaydet();
+    return Object.values(atananlar).map(slots => Object.values(slots).map(id => 'Kişi '+id));
+  });
+  await p.click(sonExcel);
+  const atamalar = structuredClone(tablo);
+  [atamalar[0][0],atamalar[3][0]] = [atamalar[3][0],atamalar[0][0]];
+  atamalar[0][1] = 'Kişi 11';
+  await p.fill('#son-metin',atamalar.map(s => s.join('\t')).join('\n'));
+  await p.click('#son-oku');
+  const hata = await p.innerText('#son-sorun');
+  assert.match(hata,/1. gün.*Kişi 1 için sabit atama/);
+  assert.match(hata,/Kişi 2: 1. gün sabit nöbeti eksik/);
+  assert.match(hata,/Kişi 2: 3 atama var. Kişi kartındaki sınır: 4–5/);
+  assert.match(hata,/Kişi 1 \/ KVC: Prş sınırı 0/);
+  assert.match(hata,/Kişi 11 \/ Mavi Kod: 5 atama var. Yedek sınırı: en fazla 4/);
+  assert.equal(await p.isDisabled('#son-uygula'),true);
+  await p.click('#son-geri');
+  assert.equal(await p.innerText('#son-sorun'),'');
+  assert.equal(await p.evaluate(() => kayitOku().sonucSnapshot.atanan[1][0]), '1');
+});
+
+portalTest('Son liste: kısmi önizleme ancak tam Excel ve açık onayla değiştirilir', async t => {
+  const p = await sonListeEkrani(t);
+  const tablo = await p.evaluate(() => {
+    const metin = Object.values(atananlar).map(s => Object.values(s).map(id => 'Kişi '+id).join('\t')).join('\n');
+    delete hesaplananListe.atanan[1][1];
+    hesaplananListe._kismiCozum = true;
+    hesaplananListe._optimumKanitlandi = true;
+    hazirlikKismiCozumOnayi = {analizId:'eski'};
+    onizlemeGuncelle();
+    kaydet();
+    window.confirm = () => false;
+    return metin;
+  });
+  await p.click(sonExcel);
+  await p.fill('#son-metin',tablo);
+  await p.click('#son-oku');
+  await p.click('#son-uygula');
+  assert.ok(await p.isVisible('#son-liste'));
+  assert.equal(await p.evaluate(() => kayitOku().sonucSnapshot.kismiCozum),true);
+  await p.evaluate(() => {window.confirm = () => true;});
+  await p.click('#son-uygula');
+  assert.deepEqual(await p.evaluate(() => [hazirlikKismiCozumOnayi, hesaplananListe._kismiCozum,
+    hesaplananListe._optimumKanitlandi, kayitOku().sonucSnapshot.atanan[1][1]]), [null,false,false,'2']);
+  assert.equal(await p.locator('#kismi-cozum-onizleme-uyari').count(),0);
+});
+
 async function kisitEkrani(t) {
   const {p} = await sayfa(t, '/index.html');
   await p.setViewportSize({width: 1180, height: 960});
@@ -2237,7 +2463,7 @@ portalTest('Günlük destek her görevi bir kez sunar, tüm sütunlarını sayar
   await p.selectOption('#manuel-gorev','4');
   await p.click('[onclick="manuelAtamaEkle()"]');
   assert.deepEqual(await p.evaluate(()=>[manuelAtamalar.length,kisitlamaIstisnalari.length]),[1,0]);
-  assert.equal(await p.evaluate(()=>ortoolsOnKontrolYap(31,2).kritik.some(k=>k.includes('kisitli gorev disi'))),false);
+  assert.equal(await p.evaluate(()=>ortoolsOnKontrolYap(31,2).kritik.some(k=>k.includes('görev kısıtı dışında'))),false);
   const rapor = await p.evaluate(()=> ekipOzetHtml({
     1:{0:1,4:2},2:{0:3,1:1},3:{0:4},4:{0:5,3:7},5:{1:1},6:{0:3,2:4},7:{0:1,2:4,3:2}
   },gorevler,7));

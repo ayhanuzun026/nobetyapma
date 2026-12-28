@@ -132,6 +132,30 @@ kişilere dağıtmaya çalışır. Öncelik verdiğiniz ortak günler bu dağıl
   uygun yedek varsa 5. aşamada bu ayarı kontrol edebilirsiniz.
 - Değişikliklerin ardından **Yeniden Hesapla** ile gün ve görev toplamlarını kontrol edin.
 
+## 6. Önizleme bölümünde son değişiklikleri işleme
+
+Excel’de sonradan yaptığınız değişiklikleri almak için **Listeyi Oluştur**’a tekrar basmayın.
+Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda önceki çözüm olmasa da
+**Excel’den yapıştır**’ı kullanabilirsiniz.
+
+1. Excel’in **Nöbet Listesi** sayfasında ayın tamamını kopyalayın. **Tarih, Gün ve görevler**
+   birlikte seçilirse tarihler denetlenir. Yalnızca isimleri de kopyalayabilirsiniz:
+   ilk satır ayın 1. günü, sütunlar ekranda yazan görev sırası kabul edilir. Başlık satırı isteğe
+   bağlıdır; eklerseniz görev sırası da kontrol edilir. Özetleri eklemeyin.
+   Aynı isimli kişilerde Excel’deki parantezli kimliği koruyun.
+2. **Excel’den yapıştır → Ctrl+V → Kontrol et ve önizle** ile taslağı açın.
+   Ekrandaki mevcut tam listeyi kullanacaksanız doğrudan **Listeyi düzenle**’yi seçin.
+3. Bir ismi diğerinin üzerine sürükleyin veya iki hücreye sırayla dokunun. Tarihi satır,
+   görevi sütun belirler. Yeşil hücreler değişen yerleri gösterir. **Geri al** son işlemi
+   geri alır, **Vazgeç** taslağı kapatır. **Kişi özeti** gün tiplerini, saatleri ve görevleri
+   yeni hücrelerden hesaplar. Resmî tatiller ayarlarınızdaki gün tipiyle sayılır.
+4. Eksik veya çift atama, izin, ara gün, görev yetkisi, sabit atama ve günlük iki KVC sınırı
+   gibi çakışmaları giderin. **Listeye uygula** düzenlenen çizelgeyi dönem kaydına alır.
+   Çözücüyü yeniden çalıştırmaz; hedefleri ve geçmişi değiştirmez. **Excel İndir** artık bu listeyi kullanır.
+5. **Geçmişe kaydet** ile onaylayın. O ayın gün ve görev sayıları son listeyle değiştirilir;
+   ikinci kez kaydetmek sayıları artırmaz. Listede daha sonra değişiklik yaparsanız geçmişi
+   de güncellemek için tekrar **Geçmişe kaydet**’i kullanın.
+
 ## 6. Önizleme bölümünden Excel indirme
 
 **Excel İndir** düğmesi aynı dosyada üç sayfa oluşturur.

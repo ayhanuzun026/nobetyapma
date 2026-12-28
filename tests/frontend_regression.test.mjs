@@ -318,11 +318,40 @@ function excelFixture() {
       _kismiCozum: true, kisiAtama: {1: {tipSayilari: {cmt: 999}}}}
   });
   for (const fn of ['getGunTipi', 'normalizeAd', 'normalizeGorevAdi', 'gorevRolAnahtari',
-    'cizelgeGecmisKayitlariniOlustur', 'gecmisOzetOlustur', 'nobetExcelOzeti']) {
+    'cizelgeGecmisKayitlariniOlustur', 'gecmisOzetOlustur', 'cizelgePersonelAdlari', 'nobetExcelOzeti']) {
     vm.runInContext(functionSource(fn), context);
   }
   return context;
 }
+
+test('Son liste: Excel panosunda tarihler, sıra, hücre sayısı ve aynı isimli kişiler doğrulanır', () => {
+  const ctx = excelFixture();
+  ctx.AY_ISIMLERI = {3: 'Mart'};
+  vm.runInContext(functionSource('sonListeExcelOku'), ctx);
+  const al = metin => ctx.sonListeExcelOku(metin, 2027, 3, ctx.gorevler);
+  const adlar = ctx.nobetExcelOzeti(ctx.hesaplananListe, 2027, 3).adlar;
+  const satirlar = [[1,2,3],[3,1,4]].map(ids => ids.map(id => adlar.get(String(id))).join('\t'));
+  const baslik = ctx.gorevler.map(g => g.ad).join('\t');
+  const metin = ['Tarih\tGün\t' + baslik, '01.03.2027\tPzt\t' + satirlar[0],
+    '02.03.2027\tSalı\t' + satirlar[1]].join('\r\n') + '\r\n';
+  const beklenen = {1:{0:1,1:2,2:3},2:{0:3,1:1,2:4}};
+  for (const s of [metin, satirlar.join('\n'), [baslik, ...satirlar].join('\n'),
+    '1.3.2027\t' + satirlar[0] + '\n2027-03-02\t' + satirlar[1].replace('Başka','  BASKA  ')]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(al(s))), beklenen);
+  }
+  assert.throws(() => al(metin.replace('01.03.2027', '01.02.2027')), /tarih/);
+  assert.throws(() => al(metin.replace('02.03.2027', '01.03.2027')), /2. gün/);
+  assert.throws(() => al(metin.replace('Pzt', 'Paz')), /Pazartesi/);
+  assert.throws(() => al(metin.replace('#1', '#2')), /Başlık/);
+  assert.throws(() => al(satirlar[0]), /tam liste/);
+  assert.throws(() => al(metin.replace('Örnek (1)', 'Örnek')), /birden fazla/);
+  assert.throws(() => al(metin.replace('Örnek (1)', 'Örnek (8)')), /bulunamadı/);
+  assert.throws(() => al(metin.replace('Başka', '-')), /boş görev/);
+  assert.throws(() => al(metin.replace('Boş', '')), /boş görev/);
+  assert.throws(() => al(metin.replace('Boş', 'Boş\t')), /sütun/);
+  assert.throws(() => al(metin.replace('Başka', 'Yeni')), /1. gün.*KVC.*Yeni/);
+  assert.equal(ctx.hesaplananListe.atanan[2][2], undefined);
+});
 
 test('Excel özetinde sütunlar görev bazında birleşir, gün tipleri ve saatler gerçek atamalardan alınır', () => {
   const ctx = excelFixture();

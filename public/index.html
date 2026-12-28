@@ -975,6 +975,64 @@
     .preview-empty {
       color: #cbd5e1;
     }
+
+    .son-liste-araclar {
+      display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    }
+    #son-liste-ac { background:#ecf8f6; border-color:#b5dfd9; color:#134e4a; }
+    #son-liste-ac .btn, #son-liste .btn { justify-content:center; min-height:40px; }
+    #son-liste-ac .btn-secondary { background:white; border:1px solid #97c8c1; color:#115e59; }
+    #son-liste-ac .help { color:#35615f; }
+    #son-liste-ac > div:first-child { flex:1 1 300px; }
+    #son-liste {
+      width:min(1440px, 97vw); max-width:97vw; max-height:95vh; max-height:95dvh;
+      border:0; border-radius:15px; padding:16px; color:#183550;
+      font-size:14px; box-shadow:0 12px 54px #10243855;
+    }
+    #son-liste::backdrop { background:#142837a8; }
+    #son-liste[open], #son-incele:not([hidden]) {
+      display:flex; flex-direction:column; gap:10px; min-height:0;
+    }
+    #son-liste [hidden] { display:none; }
+    #son-liste h3 { margin:0; font-size:17px; }
+    #son-liste button:disabled { opacity:.55; cursor:not-allowed; transform:none; }
+    #son-liste .help { color:#475569; margin:0; }
+    #son-liste textarea {
+      display:block; width:100%; margin:12px 0; padding:10px; resize:vertical;
+      border:1px solid #9cb6cd; border-radius:8px; white-space:pre; font-size:14px;
+    }
+    #son-liste .son-kaydir {
+      overflow:auto; overscroll-behavior:contain; min-height:100px;
+      scroll-padding:40px 0 0 84px; border:1px solid #cad9e6; border-radius:8px;
+    }
+    #son-liste .custom-table { border-collapse:separate; border-spacing:0; }
+    #son-liste thead th { position:sticky; top:0; background:#214661; color:white; z-index:2; }
+    #son-liste .custom-table th:first-child { position:sticky; left:0; white-space:nowrap; z-index:1; }
+    #son-liste thead th:first-child { z-index:3; }
+    #son-izgara td { padding:2px; min-width:125px; }
+    #son-izgara button {
+      width:100%; min-height:38px; font:inherit; font-weight:600; color:#173951;
+      border:1px solid transparent; background:transparent; border-radius:6px;
+      overflow-wrap:anywhere; cursor:grab; user-select:none;
+    }
+    #son-izgara button.degisti { color:#075e52; background:#cff5ed; border-color:#4eb5a1; }
+    #son-izgara button[aria-pressed="true"] { color:white; background:#2458ac; }
+    #son-izgara button:enabled:hover, #son-izgara button.hedef { outline:2px solid #2563eb; outline-offset:-2px; }
+    #son-izgara button:disabled { opacity:1; color:#64748b; background:#e2e8f0; }
+    #son-secim, #son-degisim { color:#115e59; font-size:13px; font-weight:700; }
+    #son-sorun, #son-excel-hata {
+      color:#991b1b; font-size:13px; white-space:pre-line; overflow-wrap:anywhere;
+      max-height:15vh; flex-shrink:0; overflow:auto;
+    }
+    #son-sorun:not(:empty), #son-excel-hata:not(:empty) { background:#fff1ec; padding:8px; border-radius:6px; }
+    #son-sorun.tercih { color:#854d0e; background:#fef9c3; }
+    .son-gorevler { min-width:125px; font-size:12px; }
+    @media (max-width:600px) {
+      #son-liste { padding:10px; }
+      #son-liste .btn, #son-liste-ac .btn { padding:8px 10px; font-size:12px; }
+      #son-liste .son-liste-araclar { gap:5px; }
+      #son-izgara td { min-width:110px; }
+    }
     .denge-kart { margin-top:12px; padding:12px 15px; border:1px solid #cbdde8; border-radius:10px; background:#f6fafc; color:#18394c; font-size:13px; }
     .denge-kart summary { cursor:pointer; font-weight:700; line-height:2; }
     .denge-kart label { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0 6px; }
@@ -1674,7 +1732,7 @@
           <h2 style="margin:0;">📋 Nöbet Listesi Önizleme</h2>
           <div class="help">Excel dosyasında nöbet listesi, aylık özet ve yıllık özet ayrı sayfalardadır.</div>
         </div>
-        <div class="flex gap-1">
+        <div class="flex gap-1 flex-wrap">
           <button class="btn btn-primary" onclick="listeOlustur()">
             <i class="fa-solid fa-sync"></i> Listeyi Oluştur
           </button>
@@ -1688,8 +1746,17 @@
         </div>
       </div>
 
+      <div class="rule-box mt-3 son-liste-araclar" id="son-liste-ac">
+        <div>
+          <strong>Son düzenlemeler</strong>
+          <div class="help">İki nöbetin yerini değiştirin veya ayın tamamını Excel’den alın. Arşiv için son olarak <b>Geçmişe kaydet</b>’e basın.</div>
+        </div>
+        <button class="btn btn-secondary" onclick="sonListeyiDuzenle()">Listeyi düzenle</button>
+        <button class="btn btn-secondary" onclick="sonListeyiDuzenle(true)">Excel’den yapıştır</button>
+      </div>
+
       <!-- OR-Tools Ayarı -->
-      <div class="rule-box mt-3" style="background:#eff6ff; border-left:4px solid #3b82f6;">
+      <div id="onizleme-otomatik" class="rule-box mt-3" style="background:#eff6ff; border-left:4px solid #3b82f6;">
         <div class="card" style="background:linear-gradient(135deg, #1e40af 0%, #3b82f6 100%); color:white;">
           <div>
             <h4 style="margin:0;">🤖 OR-Tools Optimizasyon</h4>
@@ -1739,18 +1806,20 @@
       <!-- Kişi Bazlı Özet -->
       <div class="mt-3">
         <h4>👤 Kişi Bazlı Özet</h4>
+        <div class="help">Günler gerçekleşen / hedef olarak, görevler gerçekleşen sayılarıyla gösterilir. Hedef yoksa yalnız gerçekleşen gösterilir.</div>
         <div class="table-responsive">
           <table class="custom-table" id="kisi-ozet-table">
             <thead>
               <tr>
                 <th>Personel</th>
-                <th>H.İçi</th>
+                <th>Pzt–Çar</th>
                 <th>Prş</th>
                 <th>Cum</th>
                 <th>Cmt</th>
                 <th>Pzr</th>
                 <th>Toplam</th>
                 <th>Saat</th>
+                <th>Görevler</th>
                 <th>Durum</th>
               </tr>
             </thead>
@@ -1802,6 +1871,45 @@
       </button>
     </div>
   </div>
+
+  <template id="son-liste-sablon">
+    <dialog id="son-liste" aria-labelledby="son-baslik">
+      <div class="son-liste-araclar justify-between">
+        <h3 id="son-baslik"></h3>
+        <button class="btn btn-secondary" id="son-iptal">Vazgeç</button>
+      </div>
+      <div id="son-yapistir">
+        <label for="son-metin">Excel’de <b>Nöbet Listesi</b> sayfasını kopyalayıp buraya yapıştırın (Ctrl+V).</label>
+        <p class="help">Tarih ve Gün sütunlarıyla birlikte veya yalnız isimleri kopyalayın.
+          Başlıkları da seçerseniz görev sırası kontrol edilir. Tarihsiz listede ilk satır ayın 1. günü sayılır.
+          Özetleri dahil etmeyin.</p>
+        <p id="son-sira"></p>
+        <textarea id="son-metin" rows="9" autocomplete="off" spellcheck="false" placeholder="Excel’den kopyaladığınız tablo…"></textarea>
+        <div id="son-excel-hata" role="alert"></div>
+        <div class="son-liste-araclar mt-3">
+          <button class="btn btn-primary" id="son-oku">Kontrol et ve önizle</button>
+          <button class="btn btn-secondary" id="son-don">Taslağa dön</button>
+        </div>
+      </div>
+      <div id="son-incele" hidden>
+        <div class="son-liste-araclar">
+          <button class="btn btn-secondary" id="son-geri">Geri al</button>
+          <button class="btn btn-secondary" id="son-aktar">Excel’den yapıştır</button>
+          <button class="btn btn-secondary" id="son-ozet">Kişi özeti</button>
+          <span id="son-degisim" role="status"></span>
+        </div>
+        <div id="son-secim" role="status"></div>
+        <div id="son-sorun" role="alert"></div>
+        <div class="son-kaydir" id="son-izgara"><table class="custom-table"></table></div>
+        <div class="son-kaydir" id="son-kisiler" hidden><table class="custom-table"></table></div>
+        <div class="son-liste-araclar justify-between">
+          <div class="help" style="flex:1 1 220px;">Uygulamak mevcut listeyi değiştirir, hedefleri ve geçmişi değiştirmez.
+            Çözücü çalışmaz. Arşiv için ardından <b>Geçmişe kaydet</b>’i kullanın.</div>
+          <button class="btn btn-success" id="son-uygula" disabled>Listeye uygula</button>
+        </div>
+      </div>
+    </dialog>
+  </template>
 
   <!-- Geçmiş Detay Modal -->
   <div class="modal" id="gecmis-modal">
@@ -2230,6 +2338,7 @@
         }
       });
       auth.onAuthStateChanged(user => {
+        document.querySelector('#son-liste[open]')?.close?.();
         portalIzlemeyiDurdur();
         portalKapat();
         if (user) {
@@ -2384,7 +2493,7 @@
         } else if (hesaplananListe) {
           cozumuGecersizKil();
         }
-        // Aksi halde kullanıcı "Listeyi Oluştur" butonuna tıklamalı
+        // Önceki çözüm olmadan da kullanıcı Excel'den tam liste alabilir.
       }
 
       // Buton görünürlüğü
@@ -2499,6 +2608,7 @@
       window.bosSlotAnaliz = [];
       window.birlikteGunMap = {};
       document.getElementById('kismi-cozum-onizleme-uyari')?.remove();
+      document.getElementById('onizleme-otomatik').hidden = false;
 
       for (const id of ['preview-thead', 'preview-tbody', 'kisi-ozet-tbody', 'dagilim-ozeti']) {
         const tablo = document.getElementById(id);
@@ -2516,7 +2626,7 @@
         const devirIcerik = document.getElementById('devir-icerik');
         if (devirDiv && devirIcerik) {
           devirDiv.style.display = 'block';
-          devirIcerik.textContent = `${neden} Listeyi yeniden oluşturun.`;
+          devirIcerik.textContent = `${neden} Listeyi yeniden oluşturun veya Excel’den yapıştırın.`;
         }
       }
       solverTeshisGuncelle();
@@ -11863,7 +11973,9 @@
       return -1;
     }
 
-    function ortoolsOnKontrolYap(gunSayisi, araGun) {
+    // Çözüm öncesinde sabitleri, son düzenlemede ise taslağın tüm hücrelerini
+    // aynı izin, görev, havuz, ayrılık ve dinlenme kurallarıyla kontrol et.
+    function ortoolsOnKontrolYap(gunSayisi, araGun, atamalar = manuelAtamalar) {
       const kritik = [];
       const uyari = [];
       const tercihler = [];
@@ -11903,7 +12015,7 @@
       const perSlotDay = {};
       const manuelBinalarByDay = new Map();
 
-      manuelAtamalar.forEach((m, idx) => {
+      atamalar.forEach((m, idx) => {
         const pid = String(m.personelId);
         const gun = parseInt(m.gun, 10);
         const slotIdx = manuelAtamaSlotIdxBul(m);
@@ -11928,6 +12040,7 @@
         perPersonDay[keyPD] = (perPersonDay[keyPD] || 0) + 1;
         perSlotDay[keySD] = (perSlotDay[keySD] || 0) + 1;
         const gorev = gorevler[slotIdx];
+        const konum = atamalar === manuelAtamalar ? `[M${idx}] ${p.ad}` : `${gun}. gün / ${gorev.ad} / ${p.ad}`;
         const binaId = String(
           gorev?.binaId || (gorev?.ayriBina ? `AYRI_BINA:${gorev.baseName || gorev.ad}` : 'ANA_BINA')
         );
@@ -11940,7 +12053,7 @@
           if (m.mazeretOnayli === true) {
             uyari.push(`[M${idx}] ${p.ad}: mazeretli gune manuel atama (${gun}. gun) [onaylanmis]`);
           } else {
-            kritik.push(`[M${idx}] ${p.ad}: mazeretli gune manuel atama (${gun}. gun)`);
+            kritik.push(`${konum}: izinli veya mazeretli (${gun}. gün).`);
           }
         }
 
@@ -11950,16 +12063,16 @@
         if (kisitliRole && role !== kisitliRole && !tasma) {
           const istisnaKey = `${pid}|${gun}|${role}`;
           if (!istisnaSet.has(istisnaKey)) {
-            kritik.push(`[M${idx}] ${p.ad}: kisitli gorev disi manuel atama (${role} != ${kisitliRole})`);
+            kritik.push(`${konum}: görev kısıtı dışında (${role} yerine ${kisitliRole}).`);
           }
         }
 
         if (exclusiveRoles.has(role) && kisitliRole !== role && !tasma) {
-          kritik.push(`[M${idx}] ${p.ad}: exclusive goreve manuel atama (${role})`);
+          kritik.push(`${konum}: ${role} yalnız kendi ekibine açık.`);
         }
 
         if (roleAllowedMap[role] && !roleAllowedMap[role].has(pid) && kisitliRole !== role) {
-          kritik.push(`[M${idx}] ${p.ad}: gorev havuzu disinda manuel atama (${role})`);
+          kritik.push(`${konum}: ${role} görev havuzu dışında.`);
         }
 
       });
@@ -11968,7 +12081,7 @@
         if (cnt > 1) {
           const [pid, gun] = key.split('|');
           const p = personelListesi.find(x => String(x.id) === pid);
-          kritik.push(`${p?.ad || pid}: ${gun}. gunde ${cnt} manuel atama var`);
+          kritik.push(`${p?.ad || pid}: ${gun}. günde ${cnt} atama var. Bir kişi aynı gün iki görev alamaz.`);
         }
       });
 
@@ -11980,7 +12093,7 @@
       });
 
       const manualByPerson = {};
-      manuelAtamalar.forEach(m => {
+      atamalar.forEach(m => {
         const pid = String(m.personelId);
         const gun = parseInt(m.gun, 10);
         if (!(gun >= 1 && gun <= gunSayisi)) return;
@@ -11991,7 +12104,7 @@
         gunler.sort((a, b) => a - b);
         const p = personelListesi.find(x => String(x.id) === pid);
         if (p?.maxNobet != null && gunler.length > p.maxNobet) {
-          kritik.push(`${p.ad} için ${gunler.length} manuel görev, ${p.maxNobet} nöbet sınırını aşıyor.`);
+          kritik.push(`${p.ad} için ${gunler.length} görev, ${p.maxNobet} nöbet sınırını aşıyor.`);
         }
         for (let i = 0; i < gunler.length - 1; i++) {
           for (let j = i + 1; j < gunler.length && gunler[j] - gunler[i] <= araGun; j++) {
@@ -13469,6 +13582,7 @@
     }
 
     async function listeOlustur() {
+      if (hesaplananListe?._elleDuzenlendi && !confirm('Yeniden oluşturmak elle düzenlediğiniz listenin yerini alabilir. Devam edilsin mi?')) return;
       if (document.getElementById('hedef-kapasite-kontrol')?.disabled) {
         return alert('Hedefler sekmesindeki kapasite kontrolünün tamamlanmasını bekleyin.');
       }
@@ -15076,6 +15190,43 @@
       }).join('');
     }
 
+    // Excel, önizleme ve düzenleyici aynı ada sahip kişileri aynı şekilde ayırır.
+    function cizelgePersonelAdlari() {
+      const adSayilari = new Map();
+      for (const p of personelListesi) {
+        const ad = normalizeAd(p.ad);
+        adSayilari.set(ad, (adSayilari.get(ad) || 0) + 1);
+      }
+      return new Map(personelListesi.map(p => [String(p.id),
+        adSayilari.get(normalizeAd(p.ad)) > 1 ? `${p.ad} (${p.id})` : p.ad]));
+    }
+
+    function cizelgeKisiSatirlari(kayitlar, adlar) {
+      const hedefVar = personelListesi.some(p => GUN_TIPLERI.some(t => p.hedef?.[t] > 0));
+      return personelListesi.map(p => {
+        const kayit = kayitlar[p.id];
+        const toplam = GUN_TIPLERI.reduce((s, t) => s + kayit[t], 0);
+        const saat = GUN_TIPLERI.reduce((s, t) => s + kayit[t] * getSaatDeger(t), 0);
+        const gorevler = Object.entries(kayit.gorevler)
+          .map(([ad, sayi]) => `${escapeHtml(ad)}: ${sayi}`).join(' · ');
+        const hedefli = hedefVar && GUN_TIPLERI.every(t => Number.isInteger(p.hedef?.[t]));
+        const uyumlu = hedefli && GUN_TIPLERI.every(t => kayit[t] === p.hedef[t]);
+        return `<tr>
+          <td style="font-weight:700;">${escapeHtml(adlar.get(String(p.id)) || '(isimsiz)')}</td>
+          ${GUN_TIPLERI.map(t => {
+            if (!hedefli) return `<td>${kayit[t]}</td>`;
+            const fark = Math.abs(kayit[t] - p.hedef[t]);
+            const cls = fark === 0 ? 'badge-ok' : fark === 1 ? 'badge-warn' : 'badge-bad';
+            return `<td><span class="badge ${cls}">${kayit[t]}/${p.hedef[t]}</span></td>`;
+          }).join('')}
+          <td><strong>${toplam}</strong></td><td>${saat}s</td>
+          <td class="son-gorevler">${gorevler || '—'}</td>
+          <td>${!hedefli ? '—' : uyumlu ? '<span class="badge badge-ok">✅</span>' :
+            '<span class="badge badge-warn" title="Gün sayıları hedeften farklı">⚠️</span>'}</td>
+        </tr>`;
+      }).join('');
+    }
+
     function onizlemeGuncelle() {
       if (!hesaplananListe) return;
       if (!cozumGecerliMi()) {
@@ -15105,6 +15256,8 @@
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const { atanan, kisiAtama, siraliGorevler } = hesaplananListe;
+      const adlar = cizelgePersonelAdlari();
+      document.getElementById('onizleme-otomatik').hidden = Boolean(hesaplananListe._elleDuzenlendi);
 
       // İstatistikler
       let toplamAtanan = 0;
@@ -15137,7 +15290,9 @@
       document.getElementById('stat-devir').textContent = bosSlotSayisi;
       window.birlikteGunMap = hesaplaGercekBirlikteGunMap(atanan, siraliGorevler);
       document.getElementById('dagilim-ozeti').innerHTML =
-        ekipOzetHtml(atanan, siraliGorevler, gunSayisi)
+        (hesaplananListe._elleDuzenlendi
+          ? '<div class="ekip-rapor"><strong>Elle düzenlenen liste</strong> · Gün, saat ve görev sayıları bu listedeki atamalardan hesaplandı. Çözücü yeniden çalıştırılmadı.</div>'
+          : '') + ekipOzetHtml(atanan, siraliGorevler, gunSayisi)
         + dagilimOzetHtml(kisiAtama) + birlikteOzetHtml(window.birlikteGunMap);
 
       // Eksik atama ve değişim kayıtları
@@ -15276,8 +15431,8 @@
 
         siraliGorevler.forEach((g, idx) => {
           const pid = atanan[d][idx];
-          const personel = personelListesi.find(p => p.id === pid);
-          html += `<td class="${!personel ? 'preview-empty' : ''}">${escapeHtml(personel?.ad || '-')}</td>`;
+          const ad = adlar.get(String(pid));
+          html += `<td class="${!ad ? 'preview-empty' : ''}">${escapeHtml(ad || '-')}</td>`;
         });
 
         tr.innerHTML = html;
@@ -15286,38 +15441,8 @@
 
       // Kişi bazlı özet
       const kisiOzetTbody = document.getElementById('kisi-ozet-tbody');
-      kisiOzetTbody.innerHTML = '';
-
-      personelListesi.forEach(p => {
-        const atama = kisiAtama[p.id];
-        const toplam = atama.gunler.length;
-        const saat = GUN_TIPLERI.reduce((s, t) => s + atama.tipSayilari[t] * getSaatDeger(t), 0);
-
-        let durum = '✅';
-        let durumClass = 'badge-ok';
-
-        GUN_TIPLERI.forEach(t => {
-          if (atama.tipSayilari[t] !== p.hedef[t]) {
-            durum = '⚠️';
-            durumClass = 'badge-warn';
-          }
-        });
-
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-      <td style="font-weight:700;">${escapeHtml(p.ad || '(isimsiz)')}</td>
-      ${GUN_TIPLERI.map(t => {
-          const hedef = p.hedef[t];
-          const gercek = atama.tipSayilari[t];
-          const cls = gercek === hedef ? 'badge-ok' : (Math.abs(gercek - hedef) <= 1 ? 'badge-warn' : 'badge-bad');
-          return `<td><span class="badge ${cls}">${gercek}/${hedef}</span></td>`;
-        }).join('')}
-      <td><strong>${toplam}</strong></td>
-      <td>${saat}s</td>
-      <td><span class="badge ${durumClass}">${durum}</span></td>
-    `;
-        kisiOzetTbody.appendChild(tr);
-      });
+      kisiOzetTbody.innerHTML = cizelgeKisiSatirlari(
+        cizelgeGecmisKayitlariniOlustur(hesaplananListe, yil, ay, true), adlar);
 
       // Plan Uyumu Sapma Raporu
       planUyumuGuncelle();
@@ -15419,16 +15544,10 @@
         }
         return sayac;
       };
-      const adSayilari = new Map();
-      for (const p of personelListesi) {
-        const ad = normalizeAd(p.ad);
-        adSayilari.set(ad, (adSayilari.get(ad) || 0) + 1);
-      }
-      const adlar = new Map();
+      const adlar = cizelgePersonelAdlari();
       let atamaSayisi = 0;
       const kisiler = personelListesi.map(p => {
-        const ad = adSayilari.get(normalizeAd(p.ad)) > 1 ? `${p.ad} (${p.id})` : p.ad;
-        adlar.set(String(p.id), ad);
+        const ad = adlar.get(String(p.id));
         const buAy = aylik[String(p.id)];
         // Geçmiş özeti yalnız bu yılın seçili aydan önceki kayıtlarını içerir.
         const once = gecmisOzetOlustur(p, yil, ay);
@@ -15587,6 +15706,377 @@
       nobetExcelOzetSayfasi(workbook, rapor, rapor.aylik);
       nobetExcelOzetSayfasi(workbook, rapor, rapor.yillik);
       return workbook;
+    }
+
+    // Excel'in sekmeyle ayrılan pano metni. Baştaki/sondaki boş hücre de
+    // bir sütundur: tabloyu trim etmek yanlış göreve atama yapabilir.
+    function sonListeExcelOku(metin, yil, ay, sutunlar) {
+      const gunSayisi = getGunSayisi(yil, ay);
+      const satirlar = metin.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+        .split('\n').map(s => s.split('\t').map(hucre => hucre.trim()));
+      const ek = satirlar[0].length - sutunlar.length;
+      if (ek < 0 || ek > 2) {
+        throw new Error(`${sutunlar.length} görev sütunu bekleniyor. Yalnız isimleri veya Tarih ve Gün dahil tüm tabloyu kopyalayın.`);
+      }
+      if (satirlar.length === gunSayisi + 1 || (ek && normalizeAd(satirlar[0][0]) === 'tarih')) {
+        const baslik = satirlar.shift();
+        const beklenen = ['Tarih', 'Gün'].slice(0, ek).concat(sutunlar.map(g => g.ad));
+        const hatali = beklenen.findIndex((ad, i) => normalizeAd(ad) !== normalizeAd(baslik[i]));
+        if (hatali >= 0) throw new Error(`Başlık veya sıra hatalı: ${hatali + 1}. sütunda “${beklenen[hatali]}” bekleniyor.`);
+      }
+      if (satirlar.length !== gunSayisi) {
+        throw new Error(`${AY_ISIMLERI[ay]} ${yil} için ${gunSayisi} günlük tam liste gerekli. ${satirlar.length} satır bulundu.`);
+      }
+
+      const eslesmeler = new Map();
+      for (const p of personelListesi) {
+        for (const ad of [p.ad, `${p.ad} (${p.id})`]) {
+          const anahtar = normalizeAd(ad);
+          if (!eslesmeler.has(anahtar)) eslesmeler.set(anahtar, []);
+          eslesmeler.get(anahtar).push(p.id);
+        }
+      }
+      const kisa = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
+      const uzun = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+      const atanan = {};
+      satirlar.forEach((satir, i) => {
+        const gun = i + 1;
+        if (satir.length !== ek + sutunlar.length) {
+          throw new Error(`${gun}. gün: sütun sayısı hatalı. Boş veya fazladan hücreleri kontrol edin.`);
+        }
+        if (ek) {
+          const tarih = satir[0].match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+          const iso = satir[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (!(tarih && +tarih[1] === gun && +tarih[2] === ay && +tarih[3] === yil) &&
+              !(iso && +iso[1] === yil && +iso[2] === ay && +iso[3] === gun)) {
+            throw new Error(`${gun}. gün: tarih ${gun}.${ay}.${yil} olmalı. Ayı ve gün sırasını kontrol edin.`);
+          }
+          const haftaGunu = new Date(yil, ay - 1, gun).getDay();
+          if (ek === 2 && ![kisa[haftaGunu], uzun[haftaGunu]].map(normalizeAd).includes(normalizeAd(satir[1]))) {
+            throw new Error(`${gun}. gün: Gün sütununda ${uzun[haftaGunu]} bekleniyor.`);
+          }
+        }
+        atanan[gun] = {};
+        sutunlar.forEach((g, slot) => {
+          const ad = satir[ek + slot];
+          const konum = `${gun}. gün / ${g.ad}`;
+          if (!ad || ad === '-') throw new Error(`${konum}: boş görev. Tüm hücreleri doldurun.`);
+          const ids = eslesmeler.get(normalizeAd(ad));
+          if (!ids) throw new Error(`${konum}: “${ad}” personel listesinde bulunamadı.`);
+          if (ids.length !== 1) {
+            throw new Error(`${konum}: “${ad}” birden fazla kişiyle eşleşiyor. Excel’deki gibi adın sonuna parantez içinde kişi kimliğini yazın (${ids.join(', ')}).`);
+          }
+          atanan[gun][slot] = ids[0];
+        });
+      });
+      return atanan;
+    }
+
+    // Hedefler değil, Kısıtlar adımında açıkça girilen sınırlar bağlayıcıdır.
+    // Kişi kartı tüm nöbetleri, yedek sınırı yalnız o görevin sütunlarını sayar.
+    function sonListeKisitSorunlari(atamalar) {
+      const sorunlar = [];
+      const {yil, ay} = getYilAy();
+      const sinirDisi = (sayi, sinir) => sayi < (sinir.min ?? 0) || sayi > (sinir.max ?? 31);
+      for (const p of personelListesi) {
+        const liste = atamalar.filter(a => a.personelId === p.id);
+        const k = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
+        for (const gun of p.sabitler || []) {
+          if (!liste.some(a => a.gun === Number(gun))) sorunlar.push(`${p.ad}: ${gun}. gün sabit nöbeti eksik.`);
+        }
+        if (k?.nobetSayisi && sinirDisi(liste.length, k.nobetSayisi)) {
+          sorunlar.push(`${p.ad}: ${liste.length} atama var. Kişi kartındaki sınır: ${kisitlamaSayiMetni(k.nobetSayisi)}.`);
+        }
+        if (k?.gunTipiDagilimi) {
+          const ana = liste.filter(a => gorevRolleriAyni(a.gorevAdi, k.gorevAdi));
+          for (const tip of GUN_TIPLERI) {
+            const sinir = k.gunTipiDagilimi[tip];
+            const gunler = ana.filter(a => getGunTipi(yil, ay, a.gun) === tip).map(a => a.gun);
+            if (sinir != null && gunler.length > sinir) {
+              sorunlar.push(`${p.ad} / ${k.gorevAdi}: ${GUN_TIPI_LABEL[tip]} sınırı ${sinir}. Günler: ${gunler.join(', ')}.`);
+            }
+          }
+        }
+        for (const [rol, sinir] of Object.entries(gorevHavuzSinirlari)) {
+          if (gorevRolleriAyni(k?.gorevAdi, rol) || !gorevHavuzlari[rol]?.some(id => String(id) === String(p.id))) continue;
+          const sayi = liste.filter(a => gorevRolleriAyni(a.gorevAdi, rol)).length;
+          if (sinirDisi(sayi, sinir)) sorunlar.push(`${p.ad} / ${rol}: ${sayi} atama var. Yedek sınırı: ${yedekSinirMetni(sinir)}.`);
+        }
+      }
+      return sorunlar;
+    }
+
+    // Sabit atama girdilerini değiştirmeden aynı ön kontrolleri tüm ayda çalıştır.
+    function sonListeKontrol(atanan, sutunlar, gunSayisi, sabitler) {
+      const kritik = kvcSinirAsimGunleri(atanan).map(gun =>
+        `${gun}. gün: tüm görevlerde KVC ekibinden en fazla ${KVC_GUNLUK_SINIR} kişi olabilir.`);
+      const kisiler = new Map(personelListesi.map(p => [String(p.id), p]));
+      const atamalar = [];
+      const zorunluGruplar = kurallar.filter(k => k.tur === 'birlikte' &&
+        (k.aslaGevsetme || kuralPolitikaAlanlari(k).politika !== 'soft'));
+      for (let gun = 1; gun <= gunSayisi; gun++) {
+        const satir = atanan[gun];
+        sutunlar.forEach((g, slot) => {
+          const pid = String(satir?.[slot]);
+          const p = kisiler.get(pid);
+          const sabit = sabitler.get(`${gun}:${slot}`);
+          const konum = `${gun}. gün / ${g.ad}`;
+          if (!p) return kritik.push(`${konum}: personel eksik veya tanınmıyor.`);
+          if (sabit && String(sabit.personelId) !== pid) {
+            const ad = kisiler.get(String(sabit.personelId))?.ad || sabit.personelId;
+            kritik.push(`${konum}: ${ad} için sabit atama var.`);
+          }
+          const yetkiler = normalizeYetkiliGorevler(p.yetkiliGorevler);
+          if (yetkiler.length && !yetkiler.some(rol => gorevRolleriAyni(rol, g))) {
+            kritik.push(`${konum}: ${p.ad} bu görev için yetkili değil.`);
+          }
+          atamalar.push({gun, personelId:p.id, gorevId:g.id, gorevAdi:gorevRolAnahtari(g),
+            mazeretOnayli:sabit?.mazeretOnayli === true && String(sabit.personelId) === pid});
+        });
+        for (const k of zorunluGruplar) {
+          const ids = birlikteKuralUyeIds(k).filter(id => kisiler.has(id) &&
+            !(k.politika === 'kullanici_onayli' && !k.aslaGevsetme &&
+              birlikteIstisnalari.some(i => Number(i.gun) === gun && String(i.personelId) === id)));
+          if (ids.length < 2) continue;
+          const detay = grupGunBirlikteDetayi(satir, ids, sutunlar);
+          if (detay.tumAtamalar.length && !detay.uyumlu) {
+            kritik.push(`${gun}. gün: ${ids.map(id => kisiler.get(id).ad).join(' + ')} aynı gün ve aynı görev ailesinde birlikte olmalı.`);
+          }
+        }
+      }
+      const araGun = Number.parseInt(document.getElementById('inp-aragun').value, 10);
+      const kontrol = ortoolsOnKontrolYap(gunSayisi, Number.isFinite(araGun) ? araGun : 2, atamalar);
+      return { kritik: kritik.concat(kontrol.kritik, sonListeKisitSorunlari(atamalar)), tercihler: kontrol.tercihler };
+    }
+
+    function sonListeyiDuzenle(excelden = false) {
+      if (CANLI_TEST_MODU) return alert('Canlı test modunda liste düzenlenemez.');
+      const {yil, ay} = getYilAy();
+      const gunSayisi = getGunSayisi(yil, ay);
+      const donemHazir = () => veriYuklendi && !donemDegistiriliyor && !donemOnayiSuruyor &&
+        aktifDonem?.yil === yil && aktifDonem?.ay === ay && currentStep === 6 &&
+        !hedefHesaplamaAktif && !document.querySelector('#step-6 .btn-primary')?.disabled &&
+        !document.getElementById('hedef-kapasite-kontrol')?.disabled;
+      if (!donemHazir()) return alert('Önce dönem yüklemesinin veya devam eden hesabın bitmesini bekleyin.');
+      if (!gorevler.length || gorevler.length !== Number(document.getElementById('inp-gunluk').value) ||
+          !personelListesi.length || personelListesi.some(p => !normalizeAd(p.ad))) {
+        return alert('Önce bu ayın görev sütunlarını ve personel adlarını tamamlayın.');
+      }
+      const kaynak = hesaplananListe;
+      if (kaynak && !cozumGecerliMi()) return alert('Liste güncel değil. Önizleme adımını yeniden açın.');
+      if (!excelden && (!kaynak || kaynak._kismiCozum)) {
+        return alert('Düzenlemek için tam bir liste gerekli. Mevcut Excel’inizi “Excel’den yapıştır” ile alabilirsiniz.');
+      }
+      const sutunlar = kaynak?.siraliGorevler || gorevler;
+      const adlar = cizelgePersonelAdlari();
+      if (personelListesi.some(p => p.id == null) || adlar.size !== personelListesi.length || sutunlar.length !== gorevler.length ||
+          sutunlar.some(g => g.id == null) || new Set(sutunlar.map(g => String(g.id))).size !== sutunlar.length) {
+        return alert('Personel veya görev kimlikleri benzersiz değil. Dönem bilgilerini kontrol edin.');
+      }
+      const sabitler = new Map();
+      for (const m of manuelAtamalar) {
+        const g = gorevler[manuelAtamaSlotIdxBul(m)];
+        const slot = sutunlar.findIndex(s => String(s.id) === String(g?.id));
+        const anahtar = `${Number(m.gun)}:${slot}`;
+        if (slot < 0 || !Number.isInteger(Number(m.gun)) || !(m.gun >= 1 && m.gun <= gunSayisi) || sabitler.has(anahtar)) {
+          return alert(`${m.gun}. gün: sabit atamalar eşleşmiyor. 4. Kısıtlar bölümünü kontrol edin.`);
+        }
+        sabitler.set(anahtar, m);
+      }
+
+      // Kaynak çözüm, dönem veya oturum arka planda değişirse eski taslağı yazma.
+      const imza = cozumGirdiImzasiOlustur();
+      const yukleme = _yuklemeSayaci;
+      const uid = auth?.currentUser?.uid;
+      const guncel = () => donemHazir() && yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
+        kaynak === hesaplananListe && cozumGirdiImzasiOlustur() === imza;
+      const modal = document.getElementById('son-liste-sablon').content.firstElementChild.cloneNode(true);
+      const alan = id => modal.querySelector('#son-' + id);
+      const izgara = alan('izgara'), kisiler = alan('kisiler'), metin = alan('metin');
+      const uygula = alan('uygula'), sorun = alan('sorun');
+      alan('baslik').textContent = `${AY_ISIMLERI[ay]} ${yil} · Son liste`;
+      alan('sira').textContent = `${gunSayisi} gün · ${sutunlar.length} görev, soldan sağa: ${sutunlar.map(g => g.ad).join(' → ')}`;
+      const ilk = kaynak?.atanan;
+      // Satırları yalnız takasta kopyala. Önceki sürümler ve kaynak yerinde değişmez.
+      let taslak = kaynak?._kismiCozum ? null : ilk;
+      let secili = null, suruklenen = null;
+      const gecmis = [];
+      const gunler = Array.from({length:gunSayisi}, (_, i) => i + 1);
+      izgara.querySelector('table').innerHTML = `<thead><tr><th>Gün · Tip</th>
+        ${sutunlar.map(g => `<th>${escapeHtml(g.ad)}</th>`).join('')}</tr></thead>
+        <tbody>${gunler.map(gun => {
+          const tip = getGunTipi(yil, ay, gun);
+          return `<tr class="${tip === 'cmt' || tip === 'pzr' ? 'preview-weekend' : ''}">
+            <th scope="row">${gun} · ${GUN_TIPI_LABEL[tip]}</th>
+            ${sutunlar.map((_, slot) => `<td><button data-gun="${gun}" data-slot="${slot}" aria-pressed="false"></button></td>`).join('')}
+          </tr>`;
+        }).join('')}</tbody>`;
+      const hucreler = [...izgara.querySelectorAll('button')];
+      const hucreId = (liste, btn) => liste?.[btn.dataset.gun]?.[btn.dataset.slot];
+      const konum = btn => {
+        const gun = Number(btn.dataset.gun);
+        return `${gun}. gün (${GUN_TIPI_LABEL[getGunTipi(yil, ay, gun)]}), ${sutunlar[btn.dataset.slot].ad}`;
+      };
+      function sec(btn) {
+        secili?.setAttribute('aria-pressed', 'false');
+        secili = btn;
+        secili?.setAttribute('aria-pressed', 'true');
+        alan('secim').textContent = btn
+          ? `${konum(btn)} · ${btn.textContent} seçildi. İkinci nöbeti seçin.`
+          : 'İki isme sırayla dokunun veya birini diğerine sürükleyin. Yeşil hücreler değişti, kilitli olanlar sabit.';
+      }
+
+      function incele() {
+        alan('yapistir').hidden = true;
+        alan('incele').hidden = false;
+        alan('geri').disabled = !gecmis.length;
+        let degisen = 0;
+        for (const btn of hucreler) {
+          const {gun, slot} = btn.dataset;
+          const pid = hucreId(taslak, btn);
+          const onceki = hucreId(ilk, btn);
+          const degisti = String(pid) !== String(onceki);
+          if (degisti) degisen++;
+          const sabit = sabitler.get(`${gun}:${slot}`);
+          btn.disabled = !!sabit && String(sabit.personelId) === String(pid);
+          btn.draggable = !btn.disabled;
+          btn.classList.toggle('degisti', degisti);
+          btn.textContent = (btn.disabled ? '🔒 ' : '') + (adlar.get(String(pid)) || '—');
+          btn.setAttribute('aria-label', `${konum(btn)}: ${btn.textContent}`);
+          btn.title = btn.disabled ? 'Sabit atama' : degisti && ilk
+            ? `Önceki: ${adlar.get(String(onceki)) || '—'}` : konum(btn);
+        }
+        alan('degisim').textContent = ilk ? `${degisen} hücre değişti` : `${degisen} atama`;
+        const {kritik, tercihler} = sonListeKontrol(taslak, sutunlar, gunSayisi, sabitler);
+        let kayitlar;
+        try {
+          kayitlar = cizelgeGecmisKayitlariniOlustur({atanan:taslak, siraliGorevler:sutunlar}, yil, ay);
+        } catch (e) {
+          if (!kritik.length) kritik.push(e.message);
+        }
+        sorun.classList.toggle('tercih', !kritik.length);
+        sorun.textContent = kritik.length ? `${kritik.length} çakışma · Uygulamadan önce düzeltin:\n${kritik.join('\n')}`
+          : tercihler.length ? `Tercih uyarısı:\n${tercihler.join('\n')}` : '';
+        sorun.scrollTop = 0;
+        uygula.disabled = !degisen || !!kritik.length;
+        alan('ozet').disabled = !kayitlar;
+        if (kayitlar) {
+          kisiler.querySelector('table').innerHTML = document.querySelector('#kisi-ozet-table thead').outerHTML +
+            `<tbody>${cizelgeKisiSatirlari(kayitlar, adlar)}</tbody>`;
+        }
+        ozetGoster(false);
+      }
+
+      function ozetGoster(acik) {
+        izgara.hidden = acik;
+        kisiler.hidden = !acik;
+        alan('ozet').textContent = acik ? 'Çizelgeye dön' : 'Kişi özeti';
+        sec(null);
+        if (acik) alan('secim').textContent = 'Günler: gerçekleşen / varsa hedef. Görevler ve saatler taslaktan hesaplandı.';
+      }
+
+      function takas(a, b) {
+        if (!a || !b || a === b || a.disabled || b.disabled || hucreId(taslak, a) === hucreId(taslak, b)) return sec(null);
+        const gun1 = a.dataset.gun, gun2 = b.dataset.gun;
+        const yeni = {...taslak, [gun1]:{...taslak[gun1]}, [gun2]:{...taslak[gun2]}};
+        yeni[gun1][a.dataset.slot] = hucreId(taslak, b);
+        yeni[gun2][b.dataset.slot] = hucreId(taslak, a);
+        gecmis.push(taslak);
+        taslak = yeni;
+        incele();
+        alan('secim').textContent = `${a.textContent} → ${konum(a)}  ·  ${b.textContent} → ${konum(b)}`;
+      }
+
+      const dugme = e => e.target.closest('button:enabled');
+      izgara.onclick = e => {
+        const btn = dugme(e);
+        if (btn) secili ? takas(secili, btn) : sec(btn);
+      };
+      izgara.ondragstart = e => {
+        suruklenen = dugme(e);
+        if (!suruklenen) return e.preventDefault();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', suruklenen.dataset.gun + ':' + suruklenen.dataset.slot);
+        sec(suruklenen);
+      };
+      izgara.ondragover = e => {
+        if (!suruklenen || !dugme(e)) return;
+        e.preventDefault();
+        dugme(e).classList.add('hedef');
+      };
+      izgara.ondragleave = e => dugme(e)?.classList.remove('hedef');
+      izgara.ondrop = e => {
+        e.preventDefault();
+        if (suruklenen) takas(suruklenen, dugme(e));
+      };
+      izgara.ondragend = () => {
+        suruklenen = null;
+        izgara.querySelector('.hedef')?.classList.remove('hedef');
+        if (secili) sec(null);
+      };
+      alan('geri').onclick = () => {
+        if (!gecmis.length) return;
+        taslak = gecmis.pop();
+        incele();
+      };
+      alan('ozet').onclick = () => ozetGoster(kisiler.hidden);
+      function yapistir() {
+        alan('incele').hidden = true;
+        alan('yapistir').hidden = false;
+        alan('don').hidden = !taslak;
+        alan('excel-hata').textContent = '';
+        metin.focus();
+        metin.select();
+      }
+      alan('aktar').onclick = yapistir;
+      alan('don').onclick = incele;
+      alan('oku').onclick = () => {
+        if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
+        let yeni;
+        try {
+          yeni = sonListeExcelOku(metin.value, yil, ay, sutunlar);
+        } catch (e) {
+          alan('excel-hata').textContent = e.message;
+          return;
+        }
+        if (taslak) gecmis.push(taslak);
+        taslak = yeni;
+        incele();
+        if (!izgara.querySelector('.degisti')) {
+          alan('secim').textContent = 'Yapıştırdığınız liste mevcut listeyle aynı. Pencereyi kapatıp “Geçmişe kaydet”i kullanabilirsiniz.';
+        }
+      };
+      uygula.onclick = () => {
+        if (alan('incele').hidden || !taslak || uygula.disabled) return;
+        if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
+        if (kaynak?._kismiCozum && !confirm('Salt okunur kısmi önizleme yerine Excel’den alınan tam liste kullanılacak. Devam edilsin mi?')) return;
+        // Kayıttan açma ile aynı kimlik kontrolleri ve özet hesabı. Bu işlev
+        // doğrulama bitmeden hesaplananListe veya atananlar'ı değiştirmez.
+        if (!cizelgeSonucSnapshotGeriYukle({
+          surum:1, girdiImzasi:imza, atanan:taslak, siraliGorevler:sutunlar, elleDuzenlendi:true
+        }, yil, ay)) return alert('Çizelge doğrulanamadı. Mevcut liste korundu.');
+        hazirlikKismiCozumOnayi = null;
+        devirListesi = [];
+        gunTipiDegisimKayitlari = [];
+        solverSorunRaporu = null;
+        window.sonExcelUrl = null;
+        window.ortoolsIstatistikler = null;
+        window.bosSlotAnaliz = [];
+        solverTeshisGuncelle();
+        onizlemeGuncelle();
+        kaydetDebounced();
+        modal.close();
+      };
+      alan('iptal').onclick = () => modal.close();
+      modal.oncancel = e => {
+        if (izgara.querySelector('.degisti') && !confirm('Taslak değişiklikleri uygulamadan kapatılsın mı?')) e.preventDefault();
+      };
+      modal.onclose = () => modal.remove();
+      document.body.appendChild(modal);
+      if (excelden) yapistir();
+      else incele();
+      modal.showModal();
+      if (excelden) metin.focus();
     }
 
     async function listeyiIndir() {
@@ -15779,6 +16269,7 @@
         girdiImzasi: hesaplananListe._girdiImzasi || cozumGirdiImzasiOlustur(),
         atanan,
         siraliGorevler,
+        ...(hesaplananListe._elleDuzenlendi ? { elleDuzenlendi: true } : {}),
         kismiCozum: Boolean(hesaplananListe._kismiCozum),
         optimumKanitlandi: Boolean(hesaplananListe._optimumKanitlandi),
         kapasiteAnalizId: hesaplananListe._kapasiteAnalizId || null
@@ -15800,11 +16291,15 @@
           }
           return deger;
         };
-        // Yalnız ekip tercihindeki eski sütun bilgisi kalktı. Manuel atamalar birebir eşleşmeli.
         const onceki = JSON.parse(kaydedilen);
+        const simdiki = JSON.parse(guncel);
         if (onceki?.ekipDestekleri) onceki.ekipDestekleri = normalizeLoadedEkipDestekleri(onceki.ekipDestekleri);
-        return JSON.stringify(kararlilastir(onceki))
-          === JSON.stringify(kararlilastir(JSON.parse(guncel)));
+        // Yeni kartlara ilk yüklemede eklenen uyarı işareti çözüm girdisi
+        // değildir. exclusive değeri ve sabit atamalar birebir eşleşmelidir.
+        for (const veri of [onceki, simdiki]) {
+          for (const k of veri?.gorevKisitlamalari || []) delete k._legacyExclusiveMissing;
+        }
+        return JSON.stringify(kararlilastir(onceki)) === JSON.stringify(kararlilastir(simdiki));
       } catch (_) {
         // Eski/bozuk imzalar güvenle reddedilir; yalnız geçerli JSON imzaları
         // anahtar sırasından bağımsız eşdeğer kabul edilir.
@@ -15899,6 +16394,7 @@
         kisiAtama,
         siraliGorevler,
         _girdiImzasi: guncelImza,
+        ...(snapshot.elleDuzenlendi === true ? { _elleDuzenlendi: true } : {}),
         _kismiCozum: Boolean(snapshot.kismiCozum),
         _optimumKanitlandi: Boolean(snapshot.optimumKanitlandi),
         _kapasiteAnalizId: snapshot.kapasiteAnalizId || null
@@ -16626,7 +17122,7 @@
     });
     window.addEventListener('pagehide', () => { void bekleyenBulutKaydiniGonder(); });
     window.addEventListener('beforeunload', event => {
-      if (_bekleyenBulutKaydi || _bulutYazmaSayisi > 0) {
+      if (_bekleyenBulutKaydi || _bulutYazmaSayisi > 0 || document.querySelector('#son-liste[open] .degisti')) {
         void bekleyenBulutKaydiniGonder();
         event.preventDefault();
         event.returnValue = '';
@@ -16634,7 +17130,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
-      if (event.target.closest('#yillik-denge, #portal-modal')) return;
+      if (event.target.closest('#yillik-denge, #portal-modal, #son-liste')) return;
       if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });

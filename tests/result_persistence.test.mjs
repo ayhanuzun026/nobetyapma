@@ -85,6 +85,12 @@ test('snapshot signatures compare nested object keys independent of Firestore ma
   assert.equal(equal(a, JSON.stringify({ ...JSON.parse(a), ay: 10 })), false);
   assert.equal(equal(a, JSON.stringify({ ...JSON.parse(a), personeller: [...JSON.parse(a).personeller].reverse() })), false);
   assert.equal(equal(a, '{bozuk-imza'), false);
+  const kart = (exclusive, isaret) => JSON.stringify({gorevKisitlamalari:[
+    {personelId:1, gorevAdi:'KVC', exclusive, _legacyExclusiveMissing:isaret}
+  ]});
+  assert.equal(equal(kart(false), kart(false, false)), true);
+  assert.equal(equal(kart(false), kart(true, false)), false);
+  assert.equal(equal(kart(false), kart(undefined, true)), false);
 });
 
 test('result restore rebuilds summaries from valid assignments and rejects stale/duplicate data', () => {
