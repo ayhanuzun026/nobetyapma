@@ -1783,7 +1783,40 @@ portalTest('Son liste: çözümsüz aya Excel yapıştırma, gerçek gün ve gö
     [true,true,{hici:0,prs:3,cum:0,cmt:0,pzr:1},ay,[5,1,0,0,0,6,48,5,1,6]]);
 });
 
-portalTest('Son liste: sabitler, görev yetkisi, izin ve ara günler korunur, eski taslak uygulanamaz', async t => {
+portalTest('Son liste: Excel’de 2 ve 4. gün nöbetleri uyarı ve onayla yalnız bu listeye uygulanır', async t => {
+  const p = await sonListeEkrani(t);
+  const tablo = await p.evaluate(() => {
+    const satirlar = Object.values(atananlar).map(s => Object.values(s).map(id => 'Kişi ' + id));
+    satirlar[3][0] = 'Kişi 4';
+    window.onaylar = [];
+    window.confirm = mesaj => { onaylar.push(mesaj); return false; };
+    return satirlar.map(s => s.join('\t')).join('\n');
+  });
+  await p.click(sonExcel);
+  await p.fill('#son-metin', tablo);
+  await p.click('#son-oku');
+  const uyari = await p.innerText('#son-sorun');
+  assert.match(uyari, /Ara gün uyarısı/);
+  assert.match(uyari, /Kişi 4.*2-4\. günler arasında 1 boş gün.*2/);
+  assert.doesNotMatch(uyari, /çakışma/);
+  assert.ok(await p.isEnabled('#son-uygula'));
+  await p.click('#son-uygula');
+  assert.match(await p.evaluate(() => onaylar[0]), /Kişi 4.*2-4/);
+  assert.ok(await p.isVisible('#son-liste'));
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe.atanan[4][0], kayitOku().sonucSnapshot.atanan[4][0]]), [10,'10']);
+  await p.evaluate(() => { window.confirm = () => true; });
+  await p.click('#son-uygula');
+  await p.waitForSelector('#son-liste', {state:'detached'});
+  await p.click('#step-6 [onclick="cizelgeyiGecmiseKaydet()"]');
+  await p.reload();
+  assert.deepEqual(await p.evaluate(() => [
+    hesaplananListe.kisiAtama[4].gunler, nobetExcelOzeti(hesaplananListe,2027,2).aylik.satirlar[3][6],
+    personelListesi[3].yillikGecmis[2027][2].gorevler.KVC, document.getElementById('inp-aragun').value,
+    araGunIstisnalari, manuelAtamalar
+  ]), [[2,4,9,16,23],5,5,'2',[],[]]);
+});
+
+portalTest('Son liste: sabitler, görev yetkisi, izin ve ardışık gün yasağı korunur, eski taslak uygulanamaz', async t => {
   const p = await sonListeEkrani(t);
   await p.evaluate(() => {
     manuelAtamalar = [{gun:1, personelId:1, gorevId:0, mazeretOnayli:true}];
@@ -1797,16 +1830,25 @@ portalTest('Son liste: sabitler, görev yetkisi, izin ve ara günler korunur, es
   await p.click(sonAc);
   assert.equal(await p.isDisabled(sonHucre(1,0)),true);
   assert.equal(await p.innerText('#son-sorun'),'');
+  await p.click(sonHucre(1,2));
+  await p.click(sonHucre(6,2));
+  assert.match(await p.innerText('#son-sorun'), /Kişi 3.*6-8\. günler arasında 1 boş gün/);
+  assert.ok(await p.isEnabled('#son-uygula'));
   await p.click(sonHucre(1,1));
   await p.click(sonHucre(2,0));
   const hata = await p.innerText('#son-sorun');
   assert.match(hata,/2. gün.*Kişi 2.*mazeretli/);
   assert.match(hata,/Kişi 4.*yetkili değil/);
   assert.match(hata,/Kişi 1 \+ Kişi 2.*birlikte/);
+  assert.ok(await p.isDisabled('#son-uygula'));
   await p.click('#son-geri');
+  assert.ok(await p.isEnabled('#son-uygula'));
+  await p.click('#son-geri');
+  assert.equal(await p.innerText('#son-sorun'),'');
   await p.click(sonHucre(1,2));
   await p.click(sonHucre(7,2));
   assert.match(await p.innerText('#son-sorun'), /7-8. günler arasında 2 boş gün/);
+  assert.ok(await p.isDisabled('#son-uygula'));
   await p.click('#son-geri');
   await p.click(sonHucre(2,1));
   await p.click(sonHucre(2,2));

@@ -272,6 +272,20 @@ test('overlapping exceptions do not cover the outer pair and soft separation sta
   assert.equal(ui.ortoolsOnKontrolYap(31, 2).kritik.length, 1);
 });
 
+test('only final editing can request a rest-gap override, never for consecutive days', () => {
+  const ui = preparation();
+  ui.manuelAtamalar = [2, 4, 6, 7].map(gun => ({ personelId: 1, gun, gorevId: 0 }));
+  ui.araGunIstisnalari = [{ personelId: 1, gun1: 4, gun2: 6 }];
+  const draft = ui.ortoolsOnKontrolYap(31, 2, [...ui.manuelAtamalar], { sonListe: true });
+  assert.equal(draft.araGunUyarilari.length, 1);
+  assert.match(draft.araGunUyarilari[0], /2-4/);
+  assert.equal(draft.kritik.length, 1);
+  assert.match(draft.kritik[0], /6-7/);
+  const plan = ui.ortoolsOnKontrolYap(31, 2);
+  assert.match(plan.kritik.join(), /2-4.*6-7/);
+  assert.equal(plan.araGunUyarilari.length, 0);
+});
+
 test('only a real nonnegative integer change locks a row, once', () => {
   const ui = preparation();
   let saves = 0;

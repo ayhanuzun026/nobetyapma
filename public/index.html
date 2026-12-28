@@ -11975,10 +11975,11 @@
 
     // Çözüm öncesinde sabitleri, son düzenlemede ise taslağın tüm hücrelerini
     // aynı izin, görev, havuz, ayrılık ve dinlenme kurallarıyla kontrol et.
-    function ortoolsOnKontrolYap(gunSayisi, araGun, atamalar = manuelAtamalar) {
+    function ortoolsOnKontrolYap(gunSayisi, araGun, atamalar = manuelAtamalar, { sonListe = false } = {}) {
       const kritik = [];
       const uyari = [];
       const tercihler = [];
+      const araGunUyarilari = [];
       const roleBySlot = gorevler.map(g => normalizeGorevAdi(g.baseName || g.ad));
       const kisitMap = {};
       gorevKisitlamalari.forEach(k => {
@@ -12114,6 +12115,10 @@
             const araGunKey = `${pid}|${g1}|${g2}`;
             if (araGunIstisnaSet.has(araGunKey)) {
               uyari.push(`${p?.ad || pid}: ara gun ihlali (${g1}-${g2}, araGun=${araGun}) [istisna onaylanmis]`);
+            } else if (sonListe && g2 - g1 > 1) {
+              // Yalnız son listede, arada en az bir boş gün varsa onay alınabilir.
+              // Planlama istisnalarına ekleme; peş peşe nöbetler kritik kalır.
+              araGunUyarilari.push(`${p?.ad || pid} için ${g1}-${g2}. günler arasında ${g2 - g1 - 1} boş gün var (gereken: ${araGun}).`);
             } else {
               kritik.push(`${p?.ad || pid} için ${g1}-${g2}. günler arasında ${araGun} boş gün koşulu sağlanmıyor.`);
             }
@@ -12146,7 +12151,7 @@
         uyari.push(`Ara gun istisnasi aktif: ${araGunIstisnalari.length} adet`);
       }
 
-      return { kritik, uyari: [...uyari, ...tercihler], tercihler };
+      return { kritik, uyari: [...uyari, ...tercihler, ...araGunUyarilari], tercihler, araGunUyarilari };
     }
 
     function solverDetayLogla(result, requestData) {
@@ -15845,8 +15850,8 @@
         }
       }
       const araGun = Number.parseInt(document.getElementById('inp-aragun').value, 10);
-      const kontrol = ortoolsOnKontrolYap(gunSayisi, Number.isFinite(araGun) ? araGun : 2, atamalar);
-      return { kritik: kritik.concat(kontrol.kritik, sonListeKisitSorunlari(atamalar)), tercihler: kontrol.tercihler };
+      const kontrol = ortoolsOnKontrolYap(gunSayisi, Number.isFinite(araGun) ? araGun : 2, atamalar, { sonListe:true });
+      return { ...kontrol, kritik: kritik.concat(kontrol.kritik, sonListeKisitSorunlari(atamalar)) };
     }
 
     function sonListeyiDuzenle(excelden = false) {
@@ -15900,6 +15905,7 @@
       // Satırları yalnız takasta kopyala. Önceki sürümler ve kaynak yerinde değişmez.
       let taslak = kaynak?._kismiCozum ? null : ilk;
       let secili = null, suruklenen = null;
+      let araGunOnayi = '';
       const gecmis = [];
       const gunler = Array.from({length:gunSayisi}, (_, i) => i + 1);
       izgara.querySelector('table').innerHTML = `<thead><tr><th>Gün · Tip</th>
@@ -15947,16 +15953,18 @@
             ? `Önceki: ${adlar.get(String(onceki)) || '—'}` : konum(btn);
         }
         alan('degisim').textContent = ilk ? `${degisen} hücre değişti` : `${degisen} atama`;
-        const {kritik, tercihler} = sonListeKontrol(taslak, sutunlar, gunSayisi, sabitler);
+        const {kritik, tercihler, araGunUyarilari} = sonListeKontrol(taslak, sutunlar, gunSayisi, sabitler);
         let kayitlar;
         try {
           kayitlar = cizelgeGecmisKayitlariniOlustur({atanan:taslak, siraliGorevler:sutunlar}, yil, ay);
         } catch (e) {
           if (!kritik.length) kritik.push(e.message);
         }
+        araGunOnayi = araGunUyarilari.length
+          ? `Ara gün uyarısı · Yalnızca bu liste için onay verebilirsiniz:\n${araGunUyarilari.join('\n')}` : '';
         sorun.classList.toggle('tercih', !kritik.length);
         sorun.textContent = kritik.length ? `${kritik.length} çakışma · Uygulamadan önce düzeltin:\n${kritik.join('\n')}`
-          : tercihler.length ? `Tercih uyarısı:\n${tercihler.join('\n')}` : '';
+          : [araGunOnayi, tercihler.length ? `Tercih uyarısı:\n${tercihler.join('\n')}` : ''].filter(Boolean).join('\n');
         sorun.scrollTop = 0;
         uygula.disabled = !degisen || !!kritik.length;
         alan('ozet').disabled = !kayitlar;
@@ -16049,7 +16057,10 @@
       uygula.onclick = () => {
         if (alan('incele').hidden || !taslak || uygula.disabled) return;
         if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
-        if (kaynak?._kismiCozum && !confirm('Salt okunur kısmi önizleme yerine Excel’den alınan tam liste kullanılacak. Devam edilsin mi?')) return;
+        const onaylar = [];
+        if (kaynak?._kismiCozum) onaylar.push('Salt okunur kısmi önizleme yerine Excel’den alınan tam liste kullanılacak.');
+        if (araGunOnayi) onaylar.push(araGunOnayi + '\nOtomatik planlamanın ara gün kuralı değişmeyecek.');
+        if (onaylar.length && !confirm(onaylar.join('\n\n') + '\n\nListeyi bu haliyle uygulamak istiyor musunuz?')) return;
         // Kayıttan açma ile aynı kimlik kontrolleri ve özet hesabı. Bu işlev
         // doğrulama bitmeden hesaplananListe veya atananlar'ı değiştirmez.
         if (!cizelgeSonucSnapshotGeriYukle({

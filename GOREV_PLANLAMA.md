@@ -149,8 +149,12 @@ Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda 
    görevi sütun belirler. Yeşil hücreler değişen yerleri gösterir. **Geri al** son işlemi
    geri alır, **Vazgeç** taslağı kapatır. **Kişi özeti** gün tiplerini, saatleri ve görevleri
    yeni hücrelerden hesaplar. Resmî tatiller ayarlarınızdaki gün tipiyle sayılır.
-4. Eksik veya çift atama, izin, ara gün, görev yetkisi, sabit atama ve günlük iki KVC sınırı
-   gibi çakışmaları giderin. **Listeye uygula** düzenlenen çizelgeyi dönem kaydına alır.
+4. Eksik veya çift atama, izin, peş peşe nöbet, görev yetkisi, sabit atama ve günlük iki KVC
+   sınırı gibi çakışmaları giderin. Arada en az bir boş gün varsa ancak **Min. Ara Gün**
+   sağlanmıyorsa sarı bir uyarı görürsünüz. Örneğin kural 2 günken ayın 2 ve 4’ünde aynı
+   kişi nöbet tutacaksa **Listeye uygula**’ya basıp yalnız bu liste için onay verebilirsiniz.
+   İptal ederseniz taslak açık kalır. Onay, otomatik planlamanın ara gün kuralını değiştirmez.
+   **Listeye uygula** düzenlenen çizelgeyi dönem kaydına alır.
    Çözücüyü yeniden çalıştırmaz; hedefleri ve geçmişi değiştirmez. **Excel İndir** artık bu listeyi kullanır.
 5. **Geçmişe kaydet** ile onaylayın. O ayın gün ve görev sayıları son listeyle değiştirilir;
    ikinci kez kaydetmek sayıları artırmaz. Listede daha sonra değişiklik yaparsanız geçmişi
