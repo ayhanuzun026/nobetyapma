@@ -12,10 +12,13 @@ from flask import Flask, request
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "functions"))
 
 import main
+from gun_iskelet_planlayici import GunIskeletPlanlayici
+from hedef_hesaplayici import HedefHesaplayici
+from kapasite import gun_bazli_fizibilite_kontrolu
 from ortools_solver import NobetSolver
 from parsers import parse_solver_gorevler_nobet_coz, parse_solver_personeller_coz
 from planlayici import plan_girdi_hash
-from solver_models import SolverAtama
+from solver_models import SolverAtama, SolverKural
 
 
 class PlanTesti(unittest.TestCase):
@@ -132,6 +135,78 @@ class YedekHavuzu(PlanTesti):
             sayilar = Counter(a["slot_idx"] for a in sonuc.atamalar if a["personel_id"] == 1)
             self.assertEqual(sayilar[0] + sayilar[1], 1)
             self.assertEqual(sayilar[2], 2)
+
+
+class KvcGunlukSinir(PlanTesti):
+    def setUp(self):
+        super().setUp()
+        self.data = dict(
+            sozlesmeSurumu=2, yil=2027, ay=1, slotSayisi=3, araGun=2, adilDagitim=True,
+            personeller=[dict(id=i, ad=f"P{i}") for i in range(1, 22)],
+            gorevler=[dict(ad=ad) for ad in ("KVC", "Mavi Kod #1", "Mavi Kod #2")],
+            gorevKisitlamalari=[dict(personelId=str(i), gorevAdi="KVC", tasmaGorevi="Mavi Kod")
+                                for i in range(1, 4)],
+        )
+        self.gorevler = parse_solver_gorevler_nobet_coz(self.data, 3)
+        self.kisiler = parse_solver_personeller_coz(self.data, self.gorevler)
+        self.temel = dict(gun_sayisi=1, gun_tipleri={1: "hici"}, ara_gun=0, gorevler=self.gorevler)
+        self.hedefler = {i: dict(hedef_toplam=1, hedef_tipler=dict(hici=1)) for i in range(1, 7)}
+
+    def test_kvc_ve_iki_mavi_kod_destek_kapaliyken_de_uc_kvc_olamaz(self):
+        sabit = [SolverAtama(1, 1, 0), SolverAtama(2, 1, 1)]
+        # Sadece KVC yetkisi olması P4'ü ekibe dahil etmez.
+        self.kisiler[3].yetkili_gorevler = {"KVC", "Mavi Kod"}
+        for n in (3, 4):
+            with self.subTest(kisi_sayisi=n):
+                kisiler = self.kisiler[:n]
+                kapasite = gun_bazli_fizibilite_kontrolu(1, kisiler, 3, manuel_atamalar=sabit)
+                self.assertEqual(kapasite["durum"], "INFEASIBLE" if n == 3 else "FEASIBLE")
+                hedef = HedefHesaplayici(**self.temel, personeller=kisiler, manuel_atamalar=sabit).hesapla()
+                self.assertEqual(hedef.basarili, n == 4, hedef.mesaj)
+                for eylem in ("minimum_bosluk_coz", "coz"):
+                    solver = NobetSolver(**self.temel, personeller=kisiler, manuel_atamalar=sabit,
+                                         hedefler=self.hedefler, max_sure_saniye=2)
+                    sonuc = getattr(solver, eylem)()
+                    self.assertTrue(sonuc.basarili, sonuc.mesaj)
+                    self.assertEqual({a["slot_idx"]: a["personel_id"] for a in sonuc.atamalar},
+                                     {0: 1, 1: 2} if n == 3 else {0: 1, 1: 2, 2: 4})
+                    if n == 3:
+                        self.assertEqual(sonuc.istatistikler["takas_onerileri"], [])
+                        self.assertIn("KVC", sonuc.istatistikler["bos_slot_aciklamalari"][0]["aciklama"])
+
+    def test_uc_kvc_birlikte_tercihi_hedef_iskelet_ve_cozumde_siniri_asamaz(self):
+        kurallar = [SolverKural("birlikte", [1, 2, 3], politika="soft", hedef_gun_sayisi="hepsi")]
+        veri = dict(self.temel, gun_sayisi=2, gun_tipleri={1: "hici", 2: "hici"}, personeller=self.kisiler[:6])
+        for p in veri["personeller"]:
+            p.min_nobet = p.max_nobet = 1
+        hedef = HedefHesaplayici(**veri, birlikte_kurallar=kurallar).hesapla()
+        self.assertTrue(hedef.basarili, hedef.mesaj)
+        gunler = Counter(g for h in hedef.hedefler if h["id"] <= 3 for g in h["adalet"]["hedef_gunler"])
+        self.assertEqual(sorted(gunler.values()), [1, 2])
+        iskelet = GunIskeletPlanlayici(**veri, kurallar=kurallar, hedefler_map=self.hedefler).planla()
+        gunler = Counter(g for i in ("1", "2", "3") for g in iskelet["personel_gunleri"][i])
+        self.assertEqual(sorted(gunler.values()), [1, 2])
+        sonuc = NobetSolver(**veri, kurallar=kurallar, hedefler=self.hedefler, max_sure_saniye=2).coz()
+        self.assertTrue(sonuc.basarili, sonuc.mesaj)
+        self.assertEqual(len(sonuc.atamalar), 6)
+        gunler = Counter(a["gun"] for a in sonuc.atamalar if a["personel_id"] <= 3)
+        self.assertEqual(sorted(gunler.values()), [1, 2])
+
+    def test_manuel_ve_kilitli_uc_kvc_icin_gun_bildirilir(self):
+        self.data.update(
+            manuelAtamalar=[dict(gun=7, slotIdx=0, personelId=1), dict(gun=7, slotIdx=1, personelId=2)],
+            oncekiAtamalar=[dict(gun=7, slotIdx=2, personelId=3)],
+            kilitler=[dict(tur="hucre", gun=7, slotIdx=2)],
+        )
+        hedef = self.cagir(main.nobet_hedef_hesapla)
+        self.assertEqual(hedef["durum"], "INFEASIBLE")
+        self.assertRegex(hedef["mesaj"], r"7\. gün KVC.*3 kişi.*en fazla 2")
+        sabit = [SolverAtama(i, 1, i-1) for i in (1, 2, 3)]
+        solver = NobetSolver(**self.temel, personeller=self.kisiler[:4], manuel_atamalar=sabit,
+                             hedefler=self.hedefler)
+        sonuc = solver.coz()
+        self.assertFalse(sonuc.basarili)
+        self.assertEqual(sonuc.istatistikler["manual_conflicts"][0]["code"], "KVC_GUNLUK_SINIR")
 
 
 class EkipDestegi(PlanTesti):
@@ -254,6 +329,8 @@ class EkipDestegi(PlanTesti):
         sonuc = self.cagir(main.nobet_coz)
         self.assertTrue(sonuc["basari"], sonuc["mesaj"])
         self.assertEqual(len(sonuc["atamalar"]), 124)
+        kvc = Counter(a["gun"] for a in sonuc["atamalar"] if a["personel_id"] <= 12)
+        self.assertEqual(Counter(kvc.values()), {2: 29, 1: 2})
         rapor, = sonuc["istatistikler"]["ekip_destekleri"]
         self.assertEqual(len(rapor["destekli_gunler"]), 29, rapor)
         self.assertEqual(len(rapor["tek_kisi_gunleri"]), 2)

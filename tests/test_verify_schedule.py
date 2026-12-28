@@ -85,6 +85,18 @@ class VerifyScheduleTests(unittest.TestCase):
         self.assertEqual(groups["gruplar"][0]["ust_sinir"], 10)
         self.assertNotIn("SYNTHETIC", json.dumps(report))
 
+    def test_kvc_limit_counts_people_not_slots_or_secondary_roles(self):
+        self.req["gorevKisitlamalari"] = [
+            dict(personelId="12.5", gorevAdi="KVC", tasmaGorevi="Ameliyathane"),
+            dict(personelId=2, gorevAdi="Mavi Kod", tasmaGorevi="KVC"),
+            dict(personelId=3, gorevAdi="KVC"),
+        ]
+        self.check()
+        self.req["gorevKisitlamalari"][1].update(gorevAdi="KVC", tasmaGorevi="Mavi Kod")
+        report = self.check("kvc_gunluk_sinir")
+        self.assertEqual(report["ihlaller"]["kvc_gunluk_sinir"], 11)
+        self.assertEqual(report["birlikte"]["gruplar"][0]["ust_sinir"], 0)
+
     def test_same_family_requires_all_three_and_does_not_lower_target(self):
         self.req["gorevler"][2]["gorevAilesi"] = "Special"
         report = self.check()

@@ -1,4 +1,36 @@
-"""Günlük ekip desteğini hedef ve çizelge modellerinde aynı şekilde ölç."""
+"""Günlük ekip sınırlarını ve destek tercihlerini hedef ve çizelgede ortak uygula."""
+
+from utils import canonicalize_role_name, normalize_id
+
+
+KVC_GUNLUK_SINIR = 2
+
+
+def kvc_uyeleri(personeller, gorev_kisitlamalari=None):
+    """Üyelik ana göreve bağlıdır; taşma, istisna ve destek ayarı bunu değiştirmez."""
+    roller = {
+        normalize_id(pid): k.get("gorevAdi") if isinstance(k, dict) else k
+        for pid, k in (gorev_kisitlamalari or {}).items()
+    }
+    return {
+        p.id for p in personeller
+        if canonicalize_role_name(p.kisitli_gorev or roller.get(normalize_id(p.id))) == "KVC"
+    }
+
+
+def kvc_gunluk_sinirlari(uyeler, gunler, kisi_gun):
+    """Hedef, kapasite ve çizelge modellerinde kişi-gün tüm sütunları kapsar."""
+    if len(uyeler) <= KVC_GUNLUK_SINIR:
+        return
+    sirali = sorted(uyeler, key=str)
+    for gun in gunler:
+        yield sum(kisi_gun[pid, gun] for pid in sirali) <= KVC_GUNLUK_SINIR
+
+
+def kvc_sabit_atama_hatasi(gun, sayi):
+    return (f"{gun}. gün KVC ekibinden {sayi} kişi sabitlenmiş. "
+            f"Tüm görevlerde aynı gün en fazla {KVC_GUNLUK_SINIR} KVC çalışanı olabilir. "
+            "Manuel atamaları veya hücre kilitlerini kontrol edin.")
 
 
 def ekip_gruplari(personeller):

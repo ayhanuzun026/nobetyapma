@@ -7,6 +7,7 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from utils import GUN_TIPLERI, find_matching_id
+from ekip_destegi import KVC_GUNLUK_SINIR, kvc_gunluk_sinirlari, kvc_sabit_atama_hatasi, kvc_uyeleri
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel
 
 
@@ -1139,7 +1140,14 @@ def gun_bazli_fizibilite_kontrolu(
             or (pid, gun) in onayli_mazeret_gunleri
         )
 
+    kvc = kvc_uyeleri(personeller)
     for gun in gunler:
+        sabit = sum(gun in manuel_gunler[pid] for pid in kvc)
+        if sabit > KVC_GUNLUK_SINIR:
+            return _fizibilite_sonucu(
+                'INFEASIBLE', kod='KVC_GUNLUK_SINIR', mesaj=kvc_sabit_atama_hatasi(gun, sabit),
+                oneri='Fazla sabit nöbeti başka bir güne taşıyın.', detay={'gun': gun},
+            )
         musait_ids = [pid for pid in pids if musait_mi(pid, gun)]
         if len(musait_ids) < slot_sayisi:
             mazeretli_ids = [pid for pid in pids if pid not in set(musait_ids)]
@@ -1297,6 +1305,9 @@ def gun_bazli_fizibilite_kontrolu(
             sum(kisi_gun[pid, gun] for pid in pids) == slot_sayisi
         ).OnlyEnforceIf(varsayim('GUNLUK_DOLULUK'))
 
+    for sinir in kvc_gunluk_sinirlari(kvc, gunler, kisi_gun):
+        model.Add(sinir).OnlyEnforceIf(varsayim('KVC_GUNLUK_SINIR'))
+
     for grup_bilgi in hard_gruplar:
         grup = grup_bilgi['kisiler']
         for idx, referans_id in enumerate(grup):
@@ -1386,6 +1397,10 @@ def gun_bazli_fizibilite_kontrolu(
     pencere_aciklari = ara_gun_pencere_aciklari()
 
     neden_map = {
+        'KVC_GUNLUK_SINIR': (
+            'KVC_GUNLUK_SINIR',
+            f'Aynı gün KVC ekibinden en fazla {KVC_GUNLUK_SINIR} kişiyle tüm görevler doldurulamıyor.',
+        ),
         'MAZERET': (
             'MAZERET_KAPASITE_CAKISMASI',
             'Mazeret dağılımı günlük görevlerin tamamını doldurmaya izin vermiyor.',
@@ -1429,6 +1444,8 @@ def gun_bazli_fizibilite_kontrolu(
         oneriler.append('riskli günlerdeki mazeretleri gözden geçirin')
     if 'MANUEL_ATAMA' in core_gruplari:
         oneriler.append('manuel atamaları farklı günlere taşıyın')
+    if 'KVC_GUNLUK_SINIR' in core_gruplari:
+        oneriler.append('KVC dışından uygun personel ekleyin')
     if 'ARA_GUN' in core_gruplari:
         oneriler.append('ara gün koşulunu sağlayacak ek adayları veya alternatif tarihleri inceleyin')
     if 'HARD_BIRLIKTE' in core_gruplari:

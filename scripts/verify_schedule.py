@@ -241,7 +241,7 @@ def verify_schedule(request, result):
     violations = Counter(dict.fromkeys((
         "hatali_atama", "tekrar_slot", "cift_gorev", "mazeret", "ara_gun", "yetki",
         "manuel", "ayri", "zorunlu_birlikte", "kilitli_hedef", "kota", "min_max",
-        "plan", "cizelge", "kural_uyesi",
+        "plan", "cizelge", "kural_uyesi", "kvc_gunluk_sinir",
     ), 0))
     if len(jobs) != int(req.get("slotSayisi", len(jobs))):
         violations["hatali_atama"] += 1
@@ -343,6 +343,10 @@ def verify_schedule(request, result):
         grid[day, slot] = pid
         days[pid][day] = slot
     violations["manuel"] += sum(grid.get((d, s)) != p for p, d, s in manual)
+    # Count distinct people with KVC as their main role across all columns.
+    kvc = {pid for pid, k in restrictions.items() if _role(k.get("gorevAdi")).upper() == "KVC"}
+    kvc_counts = Counter(day for pid in kvc if pid in people for day in days[pid])
+    violations["kvc_gunluk_sinir"] = sum(count > 2 for count in kvc_counts.values())
     if "cizelge" in result:
         violations["cizelge"] += len(result["cizelge"]) != len(types)
         for d in types:
@@ -443,6 +447,10 @@ def verify_schedule(request, result):
     def can_share(members, day):
         # Match every member to a distinct slot in one family. Manual cells
         # and hard separate pairs can also remove an otherwise available date.
+        fixed = {p for p, d, _ in manual if d == day}
+        if len(kvc & fixed.union(members)) > 2:
+            return False
+
         def place(i, chosen):
             if i == len(members):
                 return True

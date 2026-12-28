@@ -737,7 +737,7 @@
     #portal-ozet-mesaj:not(:empty) { margin-top:8px; }
     #portal-dosya { border-top:1px solid #b1dbcb; padding-top:12px; margin-top:14px; }
     #portal-dosya .btn { flex:1 1 155px; }
-    #portal-dosya-mesaj { margin-top:8px; }
+    #portal-dosya-mesaj, #portal-dosya-fark { margin-top:8px; white-space:normal; }
     #portal-hesaplar summary { color:#145476; padding:0; }
     #portal-hesaplar[open] summary { margin-bottom:10px; }
     #portal-hesaplar .portal-satir > .btn { flex:0 1 188px; }
@@ -1497,7 +1497,9 @@
           <h5>Aynı gün ekip desteği</h5>
           <div class="help">Planlayıcı aylık nöbet sayılarını artırmadan ana görevdeki ekip üyesiyle
             aynı güne ikinci bir ekip üyesi yazmaya çalışır. İkinci kişi için ekip üyelerinin taşma
-            görevlerinden seçim yapın. Aynı görevin tüm sütunları eşit önceliktedir. Kişilerin yetkileri değişmez.</div>
+            görevlerinden seçim yapın. Aynı görevin tüm sütunları eşit önceliktedir. Kişilerin yetkileri değişmez.
+            <br><strong>KVC:</strong> Destek kapalı olsa da aynı gün tüm görevlerde KVC ekibinden en fazla 2 kişi
+            nöbet tutabilir. Manuel atamalar da bu sınıra dahildir.</div>
           <div class="havuz-form">
             <label>Ana görev
               <select id="ekip-ana" onchange="ekipSecildi()"></select>
@@ -4213,7 +4215,9 @@
       const gun = getGunSayisi(yil, ay);
       const tavanlar = grup.map(k => k.nobetSayisi?.max ?? personel.get(String(k.personelId))?.maxNobet);
       if (gun && tavanlar.every(n => Number.isInteger(n) && n > 0)) {
-        const toplam = tavanlar.reduce((s, n) => s + n, 0);
+        const kisiToplami = tavanlar.reduce((s, n) => s + n, 0);
+        const toplam = canonicalizeBirlikteGorevAdi(ana) === 'KVC'
+          ? Math.min(kisiToplami, gun * KVC_GUNLUK_SINIR) : kisiToplami;
         metin += ` Her gün iki kişi için ${gun * 2} nöbet gerekir. Ekibin üst sınırı ${toplam} nöbet.`;
         if (toplam >= gun && toplam < gun * 2) {
           metin += ` Ana görev her gün ekiple dolarsa en çok ${toplam - gun} gün ikinci kişi olabilir.`;
@@ -4526,6 +4530,33 @@
     // ============================================
     // MANUEL ATAMA
     // ============================================
+    const KVC_GUNLUK_SINIR = 2;
+
+    function kvcUyeIdleri() {
+      return new Set(gorevKisitlamalari.filter(k => canonicalizeBirlikteGorevAdi(k.gorevAdi) === 'KVC')
+        .map(k => String(k.personelId)));
+    }
+
+    function kvcSiniriAsildiMi(uyeler, ids) {
+      return new Set(ids.map(String).filter(id => uyeler.has(id))).size > KVC_GUNLUK_SINIR;
+    }
+
+    function kvcSinirAsimGunleri(atanan) {
+      const uyeler = kvcUyeIdleri();
+      return Object.entries(atanan)
+        .filter(([, satir]) => kvcSiniriAsildiMi(uyeler, Object.values(satir || {})))
+        .map(([gun]) => Number(gun)).sort((a, b) => a - b);
+    }
+
+    function manuelKvcSinirUyarisi(eklenecek) {
+      const gunluk = {};
+      for (const {gun, personelId} of eklenecek) (gunluk[Number(gun)] ??= []).push(personelId);
+      for (const {gun, personelId} of manuelAtamalar) gunluk[Number(gun)]?.push(personelId);
+      const asim = kvcSinirAsimGunleri(gunluk);
+      return asim.length ? `Aynı gün tüm görevlerde KVC ekibinden en fazla ${KVC_GUNLUK_SINIR} kişi olabilir. ` +
+        `Sınırı aşan günler: ${asim.join(', ')}. Yeni atama kaydedilmedi.` : '';
+    }
+
     function manuelAtamaEkle() {
       const personelIdStr = document.getElementById('manuel-personel').value;
       const gun = parseInt(document.getElementById('manuel-gun').value);
@@ -4546,6 +4577,9 @@
 
       const gorev = gorevler[gorevIdx];
       if (!gorev) return alert('Görev bulunamadı!');
+
+      const kvcUyarisi = manuelKvcSinirUyarisi([{gun, personelId: personel.id}]);
+      if (kvcUyarisi) return alert(kvcUyarisi);
 
       // KISITLAMA KONTROLÜ: Bu kişi başka bir göreve kısıtlı mı?
       const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
@@ -5630,7 +5664,8 @@
     function nobetAtamaSor(nobetler, mazeretSayisi) {
       _pendingNobetler = nobetler; // Veriyi closure'da tut
 
-      const gorevSecenekleri = gorevler.map((g, idx) => `<option value="${idx}">${escapeHtml(g.ad)}</option>`).join('');
+      const gorevSecenekleri = gorevler.map((g, idx) => `<option value="${idx}">${escapeHtml(g.ad)}</option>`).join('')
+        + '<option value="">Bu kaydı atla</option>';
 
       let html = `
     <div style="max-height:400px; overflow-y:auto;">
@@ -5685,46 +5720,14 @@
     }
 
     function nobetAtamalariKaydetSafe(btn) {
-      const modal = btn.closest('.modal');
-      const nobetler = _pendingNobetler;
-
-      if (!nobetler) {
-        modal.remove();
-        return;
-      }
-
-      nobetler.forEach((n, idx) => {
-        const gorevIdx = parseInt(document.getElementById(`nobet-gorev-${idx}`).value);
-        const personel = personelListesi.find(p => String(p.id) === String(n.personel.id));
-        const gorev = gorevler[gorevIdx];
-
-        if (personel && !isNaN(gorevIdx) && gorev) {
-          // BUG FIX (A): gorevId kullan
-          const mevcutAtama = manuelAtamalar.find(m => m.gun === n.gun && m.gorevId === gorev.id);
-          if (!mevcutAtama) {
-            manuelAtamalar.push({
-              personelId: personel.id,
-              gun: n.gun,
-              gorevId: gorev.id,
-              gorevIdx: gorevIdx,
-              gorevAdi: gorev.ad
-            });
-          }
-        }
-      });
-
-      hedefleriBayatIsaretle('Excel üzerinden manuel atama eklendi.');
-
-      _pendingNobetler = null; // Temizle
-      manuelAtamaListesiGuncelle();
-      kaydetDebounced();
-      modal.remove();
-      alert(`${nobetler.length} nöbet ataması eklendi!`);
+      if (!_pendingNobetler) return btn.closest('.modal').remove();
+      nobetAtamalariKaydet(_pendingNobetler, btn);
     }
 
-    // Eski fonksiyon geriye uyumluluk için (kullanılmıyor artık)
     function nobetAtamalariKaydet(nobetler, btn) {
       const modal = btn.closest('.modal');
+      // Tüm satırları birlikte kontrol et; hata varsa yarım aktarım yapma.
+      const eklenecek = [];
 
       nobetler.forEach((n, idx) => {
         const gorevIdx = parseInt(document.getElementById(`nobet-gorev-${idx}`).value);
@@ -5732,9 +5735,9 @@
         const gorev = gorevler[gorevIdx];
 
         if (personel && !isNaN(gorevIdx) && gorev) {
-          const mevcutAtama = manuelAtamalar.find(m => m.gun === n.gun && m.gorevId === gorev.id);
-          if (!mevcutAtama) {
-            manuelAtamalar.push({
+          const ayniHucre = m => m.gun === n.gun && m.gorevId === gorev.id;
+          if (!manuelAtamalar.some(ayniHucre) && !eklenecek.some(ayniHucre)) {
+            eklenecek.push({
               personelId: personel.id,
               gun: n.gun,
               gorevId: gorev.id,
@@ -5745,12 +5748,16 @@
         }
       });
 
+      const kvcUyarisi = manuelKvcSinirUyarisi(eklenecek);
+      if (kvcUyarisi) return alert(kvcUyarisi + ' Fazla nöbet için “Bu kaydı atla” seçeneğini kullanabilirsiniz.');
+      manuelAtamalar.push(...eklenecek);
+      _pendingNobetler = null;
       hedefleriBayatIsaretle('Excel üzerinden manuel atama eklendi.');
 
       manuelAtamaListesiGuncelle();
       kaydetDebounced();
       modal.remove();
-      alert(`${nobetler.length} nöbet ataması eklendi!`);
+      alert(`${eklenecek.length} nöbet ataması eklendi!`);
     }
 
     // ============================================
@@ -6356,6 +6363,7 @@
       const hazirla = alan('ozet-hazirla'), metin = alan('ozet-metin'), whatsapp = alan('whatsapp');
       let ozetSira = 0, ozetBekliyor = false;
       const indir = alan('dosya-indir'), paylas = alan('dosya-paylas'), dosyaMesaj = alan('dosya-mesaj');
+      const farkSecimi = alan('dosya-fark');
       let dosya = null, dosyaSira = 0;
       async function portalExcelManuelSatirlari(y, a) {
         let kisiler, izler;
@@ -6381,8 +6389,8 @@
         dosyaSira++;
         dosya = null;
         dosyaMesaj.textContent = '';
-        paylas.hidden = true;
-        indir.disabled = false;
+        paylas.hidden = farkSecimi.hidden = true;
+        indir.hidden = indir.disabled = false;
       }
       const ozetMumkun = () => yetkiliOturum() && !yaziliyor && !yukleniyor && !CANLI_TEST_MODU &&
         kayit !== undefined && donem.value === secili && !degisti() && portalDefterDurumu(kayit) === 'Kapalı';
@@ -6395,8 +6403,12 @@
         whatsapp.removeAttribute?.('href');
         hazirla.textContent = 'WhatsApp özeti hazırla';
       };
-      indir.onclick = async () => {
-        if (!ozetMumkun() || indir.disabled) return;
+      indir.onclick = () => excelIndir();
+      alan('dosya-cizelge').onclick = () => excelIndir('cizelge');
+      alan('dosya-portal').onclick = () => excelIndir('portal');
+      alan('dosya-vazgec').onclick = dosyayiTemizle;
+      async function excelIndir(cakismaOnceligi) {
+        if (!ozetMumkun() || indir.disabled || (cakismaOnceligi && farkSecimi.hidden)) return;
         dosyayiTemizle();
         const istek = dosyaSira, [y, a] = secili.split('-').map(Number);
         indir.disabled = true;
@@ -6405,11 +6417,16 @@
           const manuel = await portalExcelManuelSatirlari(y, a);
           if (istek !== dosyaSira || !ozetMumkun()) return;
           const yanit = await authFetch(BACKEND_URL_MAZERET_EXCEL, {
-            method:'POST', cache:'no-store', body:JSON.stringify({yil:y, ay:a, manuel})
+            method:'POST', cache:'no-store', body:JSON.stringify({yil:y, ay:a, manuel, cakismaOnceligi})
           });
           if (!yanit.ok) {
             const hata = await yanit.json().catch(() => null);
-            if (istek === dosyaSira) dosyaMesaj.textContent = hata?.error || 'Dosya hazırlanamadı. Defter ayarlarını yenileyin.';
+            if (istek !== dosyaSira || !ozetMumkun()) return;
+            dosyaMesaj.textContent = hata?.error || 'Dosya hazırlanamadı. Defter ayarlarını yenileyin.';
+            if (yanit.status === 409 && hata?.kod === 'DEFTER_TUR_FARKI') {
+              indir.hidden = true;
+              farkSecimi.hidden = false;
+            }
             return;
           }
           const blob = await yanit.blob();
@@ -6439,7 +6456,7 @@
         } finally {
           if (istek === dosyaSira) indir.disabled = false;
         }
-      };
+      }
       paylas.onclick = async () => {
         if (!ozetMumkun() || !dosya || paylas.disabled) return;
         const istek = dosyaSira;
@@ -7295,6 +7312,14 @@
                   <button type="button" class="btn btn-secondary" id="portal-dosya-paylas" hidden>Dosyayı paylaş</button>
                 </div>
                 <div class="portal-bilgi" id="portal-dosya-mesaj" role="status"></div>
+                <div class="portal-dikkat" id="portal-dosya-fark" hidden>
+                  <span>Seçiminiz yalnızca farklı işaretlenen günlerin Excel çıktısını etkiler. İki işareti de “Çakışan günler” sayfasında görebilirsiniz. Kayıtlar değişmez.</span>
+                  <div class="portal-eylem">
+                    <button type="button" class="btn btn-primary" id="portal-dosya-cizelge">Çizelgeyi kullan ve indir</button>
+                    <button type="button" class="btn btn-primary" id="portal-dosya-portal">Portalı kullan ve indir</button>
+                    <button type="button" class="btn btn-secondary" id="portal-dosya-vazgec">Vazgeç</button>
+                  </div>
+                </div>
               </div>
             </section>
             ${CANLI_TEST_MODU ? '<div class="portal-dikkat">Canlı test modunda ayarlar ve bildirimler yalnızca görüntülenebilir.</div>' : ''}
@@ -11260,6 +11285,7 @@
     // BUG FIX (F): Birlikte tutma kurallarını güçlendirilmiş şekilde uygula
     // Hedef: Grubun minimum hedefi kadar birlikte gün bulmaya çalış
     function birlikteTutmaUygula(atanan, kisiAtama, siraliGorevler, gunSirasi) {
+      const kvc = kvcUyeIdleri();
       const { yil, ay } = getYilAy();
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
       const ozelGorevler = getOzelGorevler();
@@ -11316,6 +11342,7 @@
             // Bu günde zaten birlikte mi?
             const mevcutDetay = grupGunBirlikteDetayi(atanan[gun], grupUyeIds, siraliGorevler);
             if (mevcutDetay.uyumlu) continue; // Zaten birlikte
+            if (kvcSiniriAsildiMi(kvc, [...Object.values(atanan[gun]), ...grupUyeIds])) continue;
 
             // Tüm grup üyeleri müsait mi?
             const tumMusait = grupUyeleri.every(p => {
@@ -12152,6 +12179,7 @@
         mazeret: 'Mazeret / izin',
         gorev_uygun_degil: 'Görev uygunluğu / havuz',
         aday_yok: 'Hiç aday yok',
+        kvc_gunluk_sinir: 'Günlük KVC sınırı',
         zaten_atandi: 'Aynı gün başka nöbet',
         hedef_dolu: 'Kota dolu',
         ara_gun: 'Ara gün kuralı',
@@ -12640,6 +12668,7 @@
         mazeret: 'Mazeret / izin',
         gorev_uygun_degil: 'Görev uygunluğu / havuz',
         aday_yok: 'Hiç aday yok',
+        kvc_gunluk_sinir: 'Günlük KVC sınırı',
         zaten_atandi: 'Aynı gün başka nöbet',
         hedef_dolu: 'Kota dolu',
         ara_gun: 'Ara gün kuralı',
@@ -14347,6 +14376,9 @@
 
     // Yerel algoritma (VBA mantığı ile)
     function listeOlusturYerel() {
+      const kvc = kvcUyeIdleri();
+      const kvcUyarisi = manuelKvcSinirUyarisi(manuelAtamalar);
+      if (kvcUyarisi) return alert(kvcUyarisi);
       const { yil, ay } = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       const araGun = (() => { const v = parseInt(document.getElementById('inp-aragun').value); return isNaN(v) ? 2 : v; })();
@@ -14555,6 +14587,7 @@
       // Kişinin belirli bir günde atanabilir olup olmadığını kontrol et
       function kisiAtanabilirMi(p, gun, gorev, isOzelGorev, mevcutAraGun = araGun) {
         if (Object.values(atanan[gun]).includes(p.id)) return false;
+        if (kvc.has(String(p.id)) && kvcSiniriAsildiMi(kvc, [...Object.values(atanan[gun]), p.id])) return false;
         if (personelIzinliMi(p, gun)) return false;
 
         // Ara gün kontrolü (minimum 1 gün ara ZORUNLU)
@@ -14637,7 +14670,7 @@
 
       // 2. BİRLİKTE TUTULACAKLARI REZERVE GÜNLERE YERLEŞTİR (YENİ MANTIK)
       birlikteGrupBilgileriYerel.forEach(grupBilgi => {
-        const { kisiler, rezerveGunler } = grupBilgi;
+        const { kisiler, kisilerIds, rezerveGunler } = grupBilgi;
 
         rezerveGunler.forEach(gun => {
           const tip = getGunTipi(yil, ay, gun);
@@ -14656,6 +14689,7 @@
           );
 
           if (siraliBosSlotlar.length < kisiler.length) return;
+          if (kvcSiniriAsildiMi(kvc, [...Object.values(atanan[gun]), ...kisilerIds])) return;
 
           // Tüm kişiler bu güne atanabilir mi?
           const hepsiAtanabilir = kisiler.every(p => {
@@ -15003,12 +15037,20 @@
 
     // Kayıtlı veya elle düzenlenmiş çizelgelerde de güncel hücrelerden say.
     function ekipOzetHtml(atanan, sutunlar, gunSayisi) {
-      return Object.entries(ekipDestekleri).map(([ana, tercihler]) => {
+      // Kayıtlı eski çizelgeyi değiştirme; sınır dışı günleri destek olarak sayma.
+      const fazla = kvcSinirAsimGunleri(atanan);
+      const uyari = fazla.length ? `<div class="ekip-rapor" role="alert">
+        <strong class="eksik">Günlük KVC sınırı (${KVC_GUNLUK_SINIR} kişi) aşıldı. Günler: ${fazla.join(', ')}.</strong>
+        <div>Sabit atamaları kontrol edin, hedefleri yeniden hesaplayıp listeyi tekrar oluşturun.</div>
+      </div>` : '';
+      return uyari + Object.entries(ekipDestekleri).map(([ana, tercihler]) => {
+        const kvc = canonicalizeBirlikteGorevAdi(ana) === 'KVC';
         const uyeler = new Set(gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, ana))
           .map(k => String(k.personelId)));
         const tek = [], eksik = [], cift = [];
         const sayilar = tercihler.map(() => 0);
         for (let gun = 1; gun <= gunSayisi; gun++) {
+          if (kvc && fazla.includes(gun)) continue;
           const hucreler = Object.entries(atanan[gun] || {}).filter(([, id]) => uyeler.has(String(id)));
           if (!hucreler.some(([slot]) => gorevRolleriAyni(sutunlar[slot], ana))) {
             eksik.push(gun);
@@ -15025,7 +15067,7 @@
         const diger = cift.length - sayilar.reduce((s, n) => s + n, 0);
         if (tercihler.length && diger) detay.push(`Diğer görevler · ${diger} gün`);
         return `<div class="ekip-rapor">
-          <strong>${escapeHtml(ana)} · ${cift.length}/${gunSayisi} gün ekipten en az iki kişi nöbette</strong>
+          <strong>${escapeHtml(ana)} · ${cift.length}/${gunSayisi} gün ekipten ${kvc ? 'iki' : 'en az iki'} kişi nöbette</strong>
           ${detay.length ? `<div>${detay.join(' / ')}</div>` : ''}
           ${tek.length ? `<div class="eksik">Tek kişi kalan günler (${tek.length}) · ${tek.join(', ')}</div>` : ''}
           ${eksik.length ? `<div class="eksik">Ana görevde ekip üyesi olmayan günler (${eksik.length}) · ${eksik.join(', ')}</div>` : ''}

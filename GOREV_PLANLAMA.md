@@ -24,6 +24,13 @@ Tam 2 yedek nöbet için iki kutuya da 2 yazın. Eski havuzları **Düzenle** il
 
 ## KVC için mümkün olduğunca çok gün iki çalışan
 
+**Aynı gün tüm görevlerde KVC ekibinden en fazla iki kişi nöbet tutabilir.**
+Kişinin ana görevi KVC ise hangi sütunda çalışırsa çalışsın bu sınıra dahildir.
+Örneğin KVC ve Mavi Kod 1'de birer KVC çalışanı varsa Mavi Kod 2'ye ekip dışından biri gerekir.
+Bu sınır ekip desteği kapalıyken de geçerlidir. Manuel atamalar ve kilitli hücreler sayılır.
+Üç kişi sabitlenmişse önce o günün atamalarını düzeltin. Eski listeler kendiliğinden değişmez;
+önizlemedeki uyarıyı kontrol edip hedefleri yeniden hesaplayın ve listeyi tekrar oluşturun.
+
 1. **2. Görevler** bölümünde iki Mavi Kod sütununun görev ailesini **Mavi Kod**,
    tüm ameliyathane sütunlarının görev ailesini **Ameliyathane** olarak tanımlayın.
    Çizelgedeki her sütun ayrı kalır. Ekip desteği listesinde her görev bir kez görünür.

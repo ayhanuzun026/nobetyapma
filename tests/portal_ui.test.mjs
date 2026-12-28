@@ -2138,6 +2138,49 @@ portalTest('Yedek havuzu yalnız seçilen görev için sayı alır, önizleme, d
   assert.deepEqual(await p.evaluate(()=>[gorevHavuzlari,gorevHavuzSinirlari]),[{},{}]);
 });
 
+portalTest('KVC günlük sınırı destek kapalıyken manuel, Excel ve eski çizelgede de kontrol edilir', async t => {
+  const p = await kisitEkrani(t);
+  await p.evaluate(() => {
+    gorevler = ['KVC', 'Mavi Kod #1', 'Mavi Kod #2']
+      .map((ad, i) => ({id:i+1, ad, ozel:true, baseName:ad.split(' #')[0]}));
+    document.getElementById('inp-gunluk').value = '3';
+    gorevKisitlamalari = ['1',2,'3'].map(personelId => ({
+      personelId, gorevAdi:'KVC', tasmaGorevi:'Mavi Kod'
+    }));
+    ekipDestekleri = {};
+    window.uyarilar = [];
+    window.alert = metin => uyarilar.push(metin);
+    selectleriGuncelle();
+  });
+  const ata = async (id, slot) => {
+    await p.selectOption('#manuel-personel',String(id));
+    await p.fill('#manuel-gun','10');
+    await p.selectOption('#manuel-gorev',String(slot));
+    await p.click('[onclick="manuelAtamaEkle()"]');
+  };
+  await ata(1,0);
+  await ata(2,1);
+  await ata(3,2);
+  assert.match(await p.evaluate(() => uyarilar[0]), /KVC.*en fazla 2.*günler: 10/);
+  assert.deepEqual(await p.evaluate(() => manuelAtamalar.map(a => a.personelId)), [1,2]);
+  await ata(4,2);
+  assert.deepEqual(await p.evaluate(() => manuelAtamalar.map(a => a.personelId)), [1,2,4]);
+  assert.equal(await p.evaluate(() => ekipOzetHtml({10:{0:1,1:2,2:4}},gorevler,31)), '');
+  assert.match(await p.evaluate(() => ekipOzetHtml({10:{0:1,1:'2',2:3}},gorevler,31)), /KVC sınırı.*Günler: 10/);
+
+  await p.evaluate(() => nobetAtamaSor(personelListesi.slice(0,3).map(personel =>
+    ({gun:15, personel, deger:'N'})), 0));
+  await p.selectOption('#nobet-gorev-1','1');
+  await p.selectOption('#nobet-gorev-2','2');
+  await p.click('#nobet-kaydet-btn');
+  assert.match(await p.evaluate(() => uyarilar.at(-1)), /KVC.*en fazla 2.*günler: 15/);
+  assert.equal(await p.evaluate(() => manuelAtamalar.length), 3);
+  assert.equal(await p.isVisible('#nobet-kaydet-btn'),true);
+  await p.selectOption('#nobet-gorev-2',{label:'Bu kaydı atla'});
+  await p.click('#nobet-kaydet-btn');
+  assert.deepEqual(await p.evaluate(() => manuelAtamalar.filter(a => a.gun === 15).map(a => a.personelId)), [1,2]);
+});
+
 portalTest('Günlük destek her görevi bir kez sunar, tüm sütunlarını sayar ve kişi yetkisini korur', async t => {
   const p = await kisitEkrani(t);
   await p.evaluate(() => {
@@ -2198,8 +2241,9 @@ portalTest('Günlük destek her görevi bir kez sunar, tüm sütunlarını sayar
   const rapor = await p.evaluate(()=> ekipOzetHtml({
     1:{0:1,4:2},2:{0:3,1:1},3:{0:4},4:{0:5,3:7},5:{1:1},6:{0:3,2:4},7:{0:1,2:4,3:2}
   },gorevler,7));
-  assert.match(rapor,/5\/7 gün/);
-  assert.match(rapor,/Mavi Kod · 3 gün.*Ameliyathane · 2 gün/);
+  assert.match(rapor,/KVC sınırı.*Günler: 7/);
+  assert.match(rapor,/4\/7 gün/);
+  assert.match(rapor,/Mavi Kod · 2 gün.*Ameliyathane · 2 gün/);
   assert.doesNotMatch(rapor,/sütun|Diğer görevler/);
   assert.match(rapor,/Tek kişi kalan günler \(1\) · 3/);
   assert.match(rapor,/Ana görevde ekip üyesi olmayan günler \(1\) · 5/);
@@ -3096,6 +3140,60 @@ portalTest('Kapalı ayın Excel dosyası yalnız açık seçimle indirilir ve ay
   assert.deepEqual(await p.evaluate(()=>excelIstekleri[2][1]),{yil:2026,ay:9,manuel:{yil:2026,ay:9,satirlar:[{
     ad:'Ada Örnek', sicil:'', mazeret:[3], yillik:[4], nobetizni:[5]
   }]}});
+});
+
+portalTest('Defter Excel tür farkı yalnızca o indirme için seçim sunar; ay değişince veya başka hatada sıfırlanır', async t => {
+  const {p} = await sayfa(t, '/index.html');
+  const indirilen = [];
+  p.on('download', d => indirilen.push(d.suggestedFilename()));
+  await p.evaluate(() => {
+    auth = {currentUser:{uid:'yonetici',isAnonymous:false}};
+    getYilAy = () => ({yil:2027,ay:1});
+    aktifDonem = getYilAy();
+    veriYuklendi = true;
+    personelListesi = [{id:1,ad:'Ada Örnek',mazeretler:[1],yillikIzinler:[2]}];
+    portalIzleri = [{pid:1,ref:'MZ0001',gunler:[1]}];
+    db = {collection:()=>({doc:()=>({get:async()=>({exists:false})})})};
+    window.istekler = [];
+    authFetch = async (_, opts) => {
+      const veri = JSON.parse(opts.body);
+      istekler.push(veri.cakismaOnceligi || null);
+      if (!veri.cakismaOnceligi) {
+        const hata = window.kapaliDegil ? {error:'Önce defteri kapatın.'}
+          : {kod:'DEFTER_TUR_FARKI',error:'1 kişide toplam 1 gün farklı.'};
+        return Response.json(hata, {status:409});
+      }
+      if (veri.manuel.satirlar[0].mazeret.length) throw Error('Portal günü elle eklenmiş');
+      return new Response('PK-test',{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+    };
+    portalModalCiz(2027,1);
+  });
+  const fark = p.locator('#portal-dosya-fark');
+  for (const secim of ['cizelge','portal']) {
+    await p.click('#portal-dosya-indir');
+    await fark.waitFor({state:'visible'});
+    assert.match(await p.textContent('#portal-dosya-mesaj'), /1 gün/);
+    assert.ok(await p.isHidden('#portal-dosya-paylas'));
+    const dosya = p.waitForEvent('download');
+    await p.click('#portal-dosya-' + secim);
+    await dosya;
+    assert.ok(await fark.isHidden());
+  }
+  assert.deepEqual(await p.evaluate(()=>istekler),[null,'cizelge',null,'portal']);
+  await p.click('#portal-dosya-indir');
+  await p.click('#portal-dosya-vazgec');
+  assert.ok(await fark.isHidden());
+  await p.click('#portal-dosya-indir');
+  await fark.waitFor({state:'visible'});
+  await p.fill('#portal-donem','2027-02');
+  assert.ok(await fark.isHidden());
+  await p.fill('#portal-donem','2027-01');
+  await p.evaluate(()=>{window.kapaliDegil=true;});
+  await p.click('#portal-dosya-indir');
+  await p.waitForSelector('#portal-dosya-indir:enabled');
+  assert.ok(await fark.isHidden());
+  assert.match(await p.textContent('#portal-dosya-mesaj'), /Önce defteri kapatın/);
+  assert.deepEqual(indirilen,['Mazeret_2027_01.xlsx','Mazeret_2027_01.xlsx']);
 });
 
 portalTest('Yönetici seçili defter ayındaki mesai tercihlerini görür, önceki ayın dinleyicisi kapanır', async t => {

@@ -48,17 +48,15 @@ def _gun_ozeti(gunler):
     return ", ".join(araliklar)
 
 
-def _not_sayfasi(wb, yil, ay, notlar):
-    ws = wb.create_sheet("Personel notları")
+def _liste_sayfasi(wb, donem, baslik, aciklama, sutunlar, satirlar, bos_mesaj=""):
+    """Not ve fark listelerinde kullanıcı verileri formül değil, düz metindir."""
+    ws = wb.create_sheet(baslik)
     ws.sheet_view.showGridLines = False
     ws.sheet_view.zoomScale = 90
     ws.freeze_panes = "A5"
-    ws.column_dimensions["A"].width = 28
-    ws.column_dimensions["B"].width = 18
-    ws.column_dimensions["C"].width = 22
-    ws.column_dimensions["D"].width = 15
-    ws.column_dimensions["E"].width = 18
-    ws.column_dimensions["F"].width = 72
+    son = get_column_letter(len(sutunlar))
+    for col, (_, genislik) in enumerate(sutunlar, 1):
+        ws.column_dimensions[get_column_letter(col)].width = genislik
     ince = Side(style="thin", color="D6E0E9")
     kenar = Border(bottom=ince, right=ince)
     baslik_dolgu = PatternFill("solid", fgColor=_LACIVERT)
@@ -68,30 +66,21 @@ def _not_sayfasi(wb, yil, ay, notlar):
     merkez = Alignment(horizontal="center", vertical="center", wrap_text=True)
     sol = Alignment(horizontal="left", vertical="top", wrap_text=True)
 
-    ws.merge_cells("A1:F1")
-    ws["A1"] = f"{_AYLAR[ay]} {yil} · Personel notları"
+    ws.merge_cells(f"A1:{son}1")
+    ws["A1"] = f"{donem} · {baslik}"
     ws["A1"].fill = baslik_dolgu
     ws["A1"].font = Font(name="Calibri", color=_BEYAZ, bold=True, size=16)
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 28
-    ws.merge_cells("A2:F2")
-    ws["A2"] = "Personelin bildirim sırasında yöneticiye ilettiği notlar."
+    ws.merge_cells(f"A2:{son}2")
+    ws["A2"] = aciklama
     ws["A2"].font = Font(name="Calibri", color="334155", italic=True, size=10)
     ws["A2"].alignment = sol
-    headers = ("Personel", "Bildirim türü", "Günler", "Durum", "Referans", "Personel notu")
-    for col, value in enumerate(headers, 1):
+    for col, (value, _) in enumerate(sutunlar, 1):
         hucre = ws.cell(4, col, value)
         hucre.fill, hucre.font, hucre.alignment, hucre.border = baslik_dolgu, baslik_font, merkez, kenar
     ws.row_dimensions[4].height = 24
-    for row, notu in enumerate(notlar or [], 5):
-        values = (
-            str(notu.get("ad") or ""),
-            _TUR_ADLARI.get(notu.get("tur"), str(notu.get("tur") or "")) if notu.get("gunler") else "Personel notu",
-            _gun_ozeti(notu.get("gunler") or []) or "Gün seçilmedi",
-            _DURUM_ADLARI.get(notu.get("durum"), str(notu.get("durum") or "")),
-            str(notu.get("referans") or ""),
-            str(notu.get("not") or ""),
-        )
+    for row, values in enumerate(satirlar, 5):
         ws.row_dimensions[row].height = 34
         for col, value in enumerate(values, 1):
             hucre = ws.cell(row, col, value)
@@ -100,24 +89,38 @@ def _not_sayfasi(wb, yil, ay, notlar):
             hucre.fill = acik_dolgu if row % 2 else PatternFill("solid", fgColor=_BEYAZ)
             hucre.alignment = sol if col in (1, 6) else merkez
             hucre.border = kenar
-    if not notlar:
-        ws.merge_cells("A5:F5")
-        ws["A5"] = "Bu ay için personel notu bulunmuyor."
+    if not satirlar:
+        ws.merge_cells(f"A5:{son}5")
+        ws["A5"] = bos_mesaj
         ws["A5"].font = govde_font
         ws["A5"].alignment = sol
-    son_satir = max(5, 4 + len(notlar or []))
-    if notlar:
-        ws.auto_filter.ref = f"A4:F{son_satir}"
+    son_satir = max(5, 4 + len(satirlar))
+    if satirlar:
+        ws.auto_filter.ref = f"A4:{son}{son_satir}"
     ws.page_setup.orientation = "landscape"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.print_title_rows = "1:4"
-    ws.print_area = f"A1:F{son_satir}"
+    ws.print_area = f"A1:{son}{son_satir}"
     ws.page_margins = PageMargins(left=.3, right=.3, top=.4, bottom=.45, header=.15, footer=.2)
-    ws.oddFooter.left.text = f"{_AYLAR[ay]} {yil} · Personel notları"
+    ws.oddFooter.left.text = f"{donem} · {baslik}"
     ws.oddFooter.right.text = "&P / &N"
+
+
+def _not_sayfasi(wb, donem, notlar):
+    satirlar = [(
+        str(n.get("ad") or ""),
+        _TUR_ADLARI.get(n.get("tur"), str(n.get("tur") or "")) if n.get("gunler") else "Personel notu",
+        _gun_ozeti(n.get("gunler") or []) or "Gün seçilmedi",
+        _DURUM_ADLARI.get(n.get("durum"), str(n.get("durum") or "")),
+        str(n.get("referans") or ""),
+        str(n.get("not") or ""),
+    ) for n in notlar or []]
+    _liste_sayfasi(wb, donem, "Personel notları", "Personelin bildirim sırasında yöneticiye ilettiği notlar.",
+                   [("Personel", 28), ("Bildirim türü", 18), ("Günler", 22), ("Durum", 15),
+                    ("Referans", 18), ("Personel notu", 72)], satirlar, "Bu ay için personel notu bulunmuyor.")
 
 
 def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | None = None) -> bytes:
@@ -186,9 +189,13 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | N
         ws.column_dimensions[get_column_letter(c)].width = 7
         hucre(5, c, kod, *_KODLAR.get(kod, (_LACIVERT, _BEYAZ)), kalin=True)
 
+    farklar = []
     for r in range(6, son_kisi + 1):
         kisi = satirlar[r - 6] if satirlar else {}
         isaretler = _isaretler(kisi, gun_sayisi)
+        for gun, (portal, elle) in sorted(kisi.get("farklar", {}).items()):
+            farklar.append((kisi["ad"], f"{gun:02d}.{ay:02d}.{yil}",
+                            _TURLER[portal], _TURLER[elle], isaretler[gun]))
         ws.row_dimensions[r].height = 21
         zemin = _BEYAZ if r % 2 == 0 else "F3F7FA"
         ad = hucre(r, 1, kisi.get("ad"), zemin, kalin=True)
@@ -242,7 +249,12 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | N
     ws.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
     ws.oddFooter.left.text = donem
     ws.oddFooter.right.text = "&P / &N"
-    _not_sayfasi(wb, yil, ay, notlar)
+    _not_sayfasi(wb, donem, notlar)
+    if farklar:
+        ws["A2"] = f"{len(farklar)} fark için Çakışan günler sayfasına bakın."
+        _liste_sayfasi(wb, donem, "Çakışan günler", "MZ: Mazeret   ·   Yİ: Yıllık izin   ·   Nİ: Nöbet izni",
+                       [("Personel", 32), ("Tarih", 16), ("Portal", 16), ("Çizelge", 16), ("Excel'e alınan", 20)],
+                       farklar)
     cikti = BytesIO()
     wb.save(cikti)
     return cikti.getvalue()

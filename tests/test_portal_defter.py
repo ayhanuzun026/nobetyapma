@@ -206,6 +206,65 @@ class DefterApiTest(unittest.TestCase):
             with self.subTest(manuel=manuel):
                 self.assertEqual(_istek({**DONEM, "manuel":manuel}).status_code, 409)
 
+    def test_kaynaklar_farkliysa_yonetici_secimi_yalniz_exceli_etkiler(self):
+        # Aynı gün aynı işaret (1), farklı işaretler (2, 3, 4), yalnız
+        # çizelgede (5) ve yalnız portalda (6) olan günler.
+        self.sorgu.return_value = [_belge(b) for b in (
+            KAYIT, dict(KAYIT, tur="nobetizni", gunler=[4, 6]),
+            dict(KAYIT, durum="bekliyor", gunler=[7], oncekiOnay={"tur": "yillik", "gunler": [3]}),
+        )]
+        veri = {**DONEM, "manuel": {**DONEM, "satirlar": [
+            {"ad": "Ada Ornek", "mazeret": [1, 4], "yillik": [2, 5], "nobetizni": [3]},
+        ]}}
+        uyari = _istek(veri)
+        self.assertEqual(uyari.status_code, 409)
+        self.assertEqual(uyari.get_json()["kod"], "DEFTER_TUR_FARKI")
+        self.assertIn("3", uyari.get_json()["error"])
+        self.assertNotIn("Content-Disposition", uyari.headers)
+        for alan in ("ad", "sicil", "not", "kadroDocId"):
+            self.assertNotIn(KAYIT[alan], str(uyari.get_json()))
+
+        for secim, beklenen in (("cizelge", ["Yİ", "Nİ", "MZ"]), ("portal", ["MZ", "Yİ", "Nİ"])):
+            with self.subTest(secim=secim):
+                yanit = _istek({**veri, "cakismaOnceligi": secim})
+                self.assertEqual(yanit.status_code, 200)
+                wb = load_workbook(BytesIO(yanit.data))
+                self.assertEqual(wb.sheetnames, ["Mazeret defteri", "Personel notları", "Çakışan günler"])
+                self.assertEqual([c.value for c in wb.active[6][:8]],
+                                 ["Ada Örnek", "MZ", *beklenen, "Yİ", "Nİ", None])
+                self.assertEqual(wb["Personel notları"]["F5"].value, KAYIT["not"])
+                fark = wb["Çakışan günler"]
+                self.assertEqual(list(fark.iter_rows(min_row=5, values_only=True)), [
+                    ("Ada Örnek", "02.10.2026", "MZ", "Yİ", beklenen[0]),
+                    ("Ada Örnek", "03.10.2026", "Yİ", "Nİ", beklenen[1]),
+                    ("Ada Örnek", "04.10.2026", "Nİ", "MZ", beklenen[2]),
+                ])
+                with ZipFile(BytesIO(yanit.data)) as z:
+                    icerik = b"".join(z.read(k) for k in z.namelist())
+                for alan in ("sicil", "telefon", "kadroDocId", "birim"):
+                    self.assertNotIn(KAYIT[alan].encode(), icerik)
+        self.db.transaction.assert_called_with(read_only=True)
+
+    def test_kaynak_secimi_kendi_icinde_celisen_kaydi_veya_acik_defteri_atlamaz(self):
+        satir = {"ad": "Ada Örnek", "nobetizni": [1]}
+        veri = {**DONEM, "manuel": {**DONEM, "satirlar": [satir]}}
+        for gecersiz in ("", "diger", None, True, []):
+            self.assertEqual(_istek({**veri, "cakismaOnceligi": gecersiz}).status_code, 400)
+        self.client.assert_not_called()
+        for secim in ("portal", "cizelge"):
+            for belgeler, ek, ayar in (
+                    ([KAYIT, dict(KAYIT, tur="yillik")], satir, KAPALI),
+                    ([KAYIT], dict(satir, yillik=[1]), KAPALI),
+                    ([KAYIT], satir, dict(KAPALI, bitis=SIMDI + timedelta(hours=1)))):
+                with self.subTest(secim=secim, ek=ek, ayar=ayar):
+                    self.sorgu.return_value = list(map(_belge, belgeler))
+                    self.ayar.return_value = _belge(ayar)
+                    yanit = _istek({**DONEM, "manuel": {**DONEM, "satirlar": [ek]},
+                                    "cakismaOnceligi": secim})
+                    self.assertEqual(yanit.status_code, 409)
+                    self.assertNotEqual(yanit.get_json().get("kod"), "DEFTER_TUR_FARKI")
+                    self.assertNotIn("Content-Disposition", yanit.headers)
+
 
 class DefterEmulatorTest(unittest.TestCase):
     def test_kapanis_sorgusu_yalniz_secilen_ayin_guncel_belgelerini_okur(self):

@@ -6,7 +6,10 @@ Gorev kotalari + Gun tipi kotalari dahil
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any, List, Dict, Set, Tuple
-from ekip_destegi import ekip_destek_puani, ekip_destek_raporu, ekip_gruplari
+from ekip_destegi import (
+    KVC_GUNLUK_SINIR, ekip_destek_puani, ekip_destek_raporu, ekip_gruplari,
+    kvc_gunluk_sinirlari, kvc_sabit_atama_hatasi, kvc_uyeleri,
+)
 from nobet_dengesi import gorev_yuku_cezasi, tercih_puani
 import time
 import math
@@ -174,6 +177,7 @@ class NobetSolver:
         self.esdeger_tipler = esdeger_tip_gruplari(self.saat)
         self.personeller = {p.id: p for p in personeller}
         self.personel_listesi = personeller
+        self.kvc_uyeleri = kvc_uyeleri(personeller)
         self.gorevler = gorevler
         self.kurallar = kurallar or []
         self.gorev_havuzlari = gorev_havuzlari if isinstance(gorev_havuzlari, dict) else {}
@@ -414,11 +418,14 @@ class NobetSolver:
         birlikte_uye_ids = set(valid_ids)
         uygun_gunler: Set[int] = set()
         sabit_slot = {}
+        sabit_kvc = {}
         sabit_gunler = {pid: {} for pid in valid_ids}
         for atama in self.manuel_atamalar:
             pid = find_matching_id(atama.personel_id, self.personeller.keys())
             if pid is not None and 0 <= atama.slot_idx < self.slot_sayisi:
                 sabit_slot[atama.gun, atama.slot_idx] = pid
+                if pid in self.kvc_uyeleri:
+                    sabit_kvc.setdefault(atama.gun, set()).add(pid)
                 if pid in sabit_gunler:
                     sabit_gunler[pid][atama.gun] = atama.slot_idx
 
@@ -431,6 +438,8 @@ class NobetSolver:
         )
 
         for gun in range(1, self.gun_sayisi + 1):
+            if len(self.kvc_uyeleri.intersection(valid_ids) | sabit_kvc.get(gun, set())) > KVC_GUNLUK_SINIR:
+                continue
             if istisna_izinli and any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids):
                 continue
             if any(self._ara_gun_cakismasi_var_mi(pid, gun, sabit)
@@ -1019,7 +1028,7 @@ class NobetSolver:
                             "ara_gun": self.ara_gun,
                         })
 
-        # Ayrı kuralı: aynı gün iki kişi de manuel atanmış mı?
+        # Ekip sınırı ve ayrı kuralı için günün tüm sabit kişilerini say.
         daily_manual_people = {}
         for (pid, gun), cnt in per_person_day.items():
             if cnt > 0:
@@ -1028,6 +1037,13 @@ class NobetSolver:
                 daily_manual_people[gun].add(pid)
 
         for gun, pid_set in daily_manual_people.items():
+            kvc_sayisi = len(pid_set & self.kvc_uyeleri)
+            if kvc_sayisi > KVC_GUNLUK_SINIR:
+                conflicts.append({
+                    "code": "KVC_GUNLUK_SINIR",
+                    "mesaj": kvc_sabit_atama_hatasi(gun, kvc_sayisi),
+                    "gun": gun,
+                })
             for p1, p2 in ayri_pairs:
                 if p1 in pid_set and p2 in pid_set:
                     ortak_binalar = (
@@ -1583,6 +1599,9 @@ class NobetSolver:
                     harita.setdefault(b, set()).add(a)
         return harita
 
+    def _kvc_siniri_asiliyor(self, atananlar, *adaylar):
+        return len(self.kvc_uyeleri.intersection(atananlar.union(adaylar))) > KVC_GUNLUK_SINIR
+
     def _bos_slot_aciklamalari(
         self,
         atamalar: List[Dict],
@@ -1595,6 +1614,7 @@ class NobetSolver:
           - mazeret            : kişi o gün müsait değil (izin/mazeret)
           - gorev_uygun_degil  : görev kısıtı/havuz/exclusive nedeniyle uygun değil
           - zaten_atandi       : kişi o gün başka nöbette
+          - kvc_gunluk_sinir   : o gün KVC ekibinden iki kişi zaten nöbette
           - hedef_dolu         : kişi nöbet kotasını (hedef_toplam, KN3) doldurdu
           - ara_gun            : yakın günde nöbeti var, ara gün kuralına takılı
           - ayri               : 'ayrı' kuralındaki biri o gün nöbette
@@ -1641,6 +1661,8 @@ class NobetSolver:
             # 1) O gün zaten başka nöbette
             if pid in atananlar:
                 return ('zaten_atandi', f"{ad} (o gün başka nöbette)")
+            if self._kvc_siniri_asiliyor(atananlar, pid):
+                return ('kvc_gunluk_sinir', f"{ad} (KVC günlük {KVC_GUNLUK_SINIR} kişi sınırı dolu)")
             # 2) Kota (hedef_toplam) dolu — KN3 sert üst sınırı
             hedef_toplam = int((self.hedefler.get(pid, {}) or {}).get('hedef_toplam', 0) or 0)
             if kisi_atama_sayisi.get(pid, 0) >= hedef_toplam:
@@ -1777,7 +1799,7 @@ class NobetSolver:
             return 'aday_yok'
 
         # Aynı öncelik sırası _kisi_engeli ve _bos_slot_cumle ile uyumludur.
-        for kod in ('zaten_atandi', 'hedef_dolu', 'ara_gun', 'ayri', 'serbest'):
+        for kod in ('kvc_gunluk_sinir', 'zaten_atandi', 'hedef_dolu', 'ara_gun', 'ayri', 'serbest'):
             if sebep_sayilari.get(kod, 0):
                 return kod
         return 'bilinmeyen'
@@ -1799,7 +1821,7 @@ class NobetSolver:
 
         # Aday vardı ama hepsi bir engele takıldı — engelli adayları say/isimle
         engelli = []
-        for kod in ('zaten_atandi', 'hedef_dolu', 'ara_gun', 'ayri', 'serbest'):
+        for kod in ('kvc_gunluk_sinir', 'zaten_atandi', 'hedef_dolu', 'ara_gun', 'ayri', 'serbest'):
             engelli.extend(sebepler.get(kod, []))
         if not engelli:
             return f"{baslik} — {aday_sayisi} uygun aday vardı."
@@ -1870,7 +1892,7 @@ class NobetSolver:
             # Yapısal uygunluk (mazeret/havuz/exclusive/kısıtlı görev)
             if not self._person_can_take_slot_on_day(pid, s, g, exclusive_roles, birlikte_uye_ids):
                 return False
-            if pid in gunku_atananlar:
+            if pid in gunku_atananlar or self._kvc_siniri_asiliyor(gunku_atananlar, pid):
                 return False
             if kisi_atama_sayisi.get(pid, 0) >= _hedef_toplam(pid):
                 return False
@@ -1910,7 +1932,7 @@ class NobetSolver:
                     gece.append(pid)  # gece çıkışı ertesi nöbete çakışmasın
             for d in gunduz:
                 for n in gece:
-                    if d == n or n in ayri_map.get(d, set()):
+                    if d == n or n in ayri_map.get(d, set()) or self._kvc_siniri_asiliyor(atananlar_g, d, n):
                         continue
                     return {
                         'tur': 'yari_vardiya',
@@ -1969,7 +1991,7 @@ class NobetSolver:
                     pid = p.id
                     if not self._person_can_take_slot_on_day(pid, s, g, exclusive_roles, birlikte_uye_ids):
                         continue
-                    if pid in atananlar_g:
+                    if pid in atananlar_g or self._kvc_siniri_asiliyor(atananlar_g, pid):
                         continue
                     if ayri_map.get(pid, set()) & atananlar_g:
                         continue
@@ -2430,6 +2452,9 @@ class NobetSolver:
             for g in range(1, self.gun_sayisi + 1):
                 kisi_gun_atama[p.id, g] = sum(x[p.id, g, s] for s in range(self.slot_sayisi))
                 model.Add(kisi_gun_atama[p.id, g] <= 1)
+        for sinir in kvc_gunluk_sinirlari(self.kvc_uyeleri, range(1, self.gun_sayisi + 1), kisi_gun_atama):
+            hard_add(model.Add(sinir), 'H3_KVC_GUNLUK_SINIR', 'kvc_atamalarini_incele',
+                     f'Aynı gün KVC ekibinden en fazla {KVC_GUNLUK_SINIR} kişi')
 
         # Kişi-görev-gün tipi dağılımı. Hedef hesaplama aşamasında kullanılan
         # sınırın final çizelge modelinde de hard olarak uygulanması gerekir.

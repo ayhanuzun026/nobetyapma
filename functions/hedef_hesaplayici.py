@@ -18,7 +18,10 @@ from solver_models import (
     HedefSonuc, WEIGHT_MESAI_MIN, kisit_nobet_araligi,
 )
 from hedef_teshis import build_hedef_infeasible_debug, hedef_infeasible_insan_dili
-from ekip_destegi import ekip_destek_puani, ekip_gruplari
+from ekip_destegi import (
+    KVC_GUNLUK_SINIR, ekip_destek_puani, ekip_gruplari, kvc_gunluk_sinirlari,
+    kvc_sabit_atama_hatasi, kvc_uyeleri,
+)
 from nobet_dengesi import besinci_nobet_tercihi, gorev_yuku_cezasi, tercih_puani
 
 # Lazy import for ortools (Firebase deploy timeout fix) — thread-safe
@@ -87,6 +90,7 @@ class HedefHesaplayici:
         self.birlikte_kurallar = birlikte_kurallar or []
         self.kurallar = list(kurallar or self.birlikte_kurallar)
         self.gorev_kisitlamalari = gorev_kisitlamalari or {}
+        self.kvc_uyeleri = kvc_uyeleri(personeller, self.gorev_kisitlamalari)
         self.nobet_sayilari = {
             p.id: p.kisit_nobet_sayisi for p in personeller if p.kisit_nobet_sayisi
         }
@@ -96,6 +100,11 @@ class HedefHesaplayici:
                 if pid is not None:
                     self.nobet_sayilari[pid] = aralik
         self.manuel_atamalar = manuel_atamalar or []
+        self.sabit_kvc = {}
+        for atama in self.manuel_atamalar:
+            pid = find_matching_id(atama.personel_id, self.kvc_uyeleri)
+            if pid is not None:
+                self.sabit_kvc.setdefault(atama.gun, set()).add(pid)
         self.ara_gun = ara_gun
         self.saat = normalize_saat_degerleri(saat_degerleri)
         self.gorev_kota_overrides = gorev_kota_overrides or {}
@@ -825,6 +834,7 @@ class HedefHesaplayici:
         for gun, tip in self.gun_tipleri.items():
             if (
                 tip not in GUN_TIPLERI
+                or len(self.kvc_uyeleri.intersection(valid_ids) | self.sabit_kvc.get(gun, set())) > KVC_GUNLUK_SINIR
                 or any(gun not in self.personeller[pid].musait_gunler for pid in valid_ids)
                 or any((pid, gun) in self.birlikte_istisna_set for pid in valid_ids)
             ):
@@ -1199,6 +1209,10 @@ class HedefHesaplayici:
                 'adalet': {'sinirlar': personel_sinirlar, 'uyarilar': adalet_uyarilari},
             }, mesaj)
 
+        for gun, sabit in sorted(self.sabit_kvc.items()):
+            if len(sabit) > KVC_GUNLUK_SINIR:
+                return engel(kvc_sabit_atama_hatasi(gun, len(sabit)))
+
         # 112 mesai borcu hedefleri: {pid: min_nobet}. Alt sınır olarak
         # dayatılmaz; 4b bloğunda ceza değişkenine bağlanır (soft).
         mesai_min_hedefleri = {}
@@ -1345,6 +1359,17 @@ class HedefHesaplayici:
         gunler = sorted(self.gun_tipleri.keys())
         kisi_gun = {}
 
+        kvc_min = sum(
+            sum(self.personeller[pid].hedef_tipler.values()) if pid in kilitli_ids
+            else personel_sinirlar[pid]['uygulanan_alt_sinir']
+            for pid in self.kvc_uyeleri
+        )
+        kvc_kapasite = KVC_GUNLUK_SINIR * len(gunler)
+        if kvc_min > kvc_kapasite:
+            return engel(f"KVC ekibine en az {kvc_min} nöbet gerekiyor. Günlük en fazla "
+                         f"{KVC_GUNLUK_SINIR} kişiyle bu ay en fazla {kvc_kapasite} nöbet mümkün. "
+                         "Alt sınırları ve kilitli hedefleri kontrol edin.")
+
         for p in self.personel_listesi:
             pid = p.id
             manuel_gun_set = set(manuel_gunler[pid])
@@ -1372,6 +1397,8 @@ class HedefHesaplayici:
         # Her gün tanımlı tüm görev slotları kadar farklı personel seçilmeli.
         for gun in gunler:
             model.Add(sum(kisi_gun[pid, gun] for pid in pids) == self.slot_sayisi)
+        for sinir in kvc_gunluk_sinirlari(self.kvc_uyeleri, gunler, kisi_gun):
+            model.Add(sinir)
 
         # Toplam slot tutmalı
         model.Add(sum(t[pid] for pid in pids) == self.toplam_slot)

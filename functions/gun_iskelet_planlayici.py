@@ -12,6 +12,7 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Dict, List, Optional, Set, Tuple
 
+from ekip_destegi import KVC_GUNLUK_SINIR, kvc_uyeleri
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel
 from solver_models import (
     gorev_rol_adi, yetkili_roller, kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
@@ -58,6 +59,7 @@ class GunIskeletPlanlayici:
         self.saat = normalize_saat_degerleri(saat_degerleri)
         self.esdeger_tipler = esdeger_tip_gruplari(self.saat)
         self.gorev_kisitlamalari = gorev_kisitlamalari or {}
+        self.kvc_uyeleri = {normalize_id(pid) for pid in kvc_uyeleri(personeller, self.gorev_kisitlamalari)}
         self.gorev_havuzlari = gorev_havuzlari or {}
         # Hazırlık iskeleti, hedef ve gerçek solver ile aynı onaylı
         # istisna bağlamını kullanmalıdır. Kimlikleri burada tekrar normalize
@@ -278,8 +280,11 @@ class GunIskeletPlanlayici:
                 return True
         return False
 
-    def _gun_kapasitesi_var_mi(self, gun: int, eklenecek: int = 1) -> bool:
-        return len(self.gun_yuku[gun]) + eklenecek <= self.gunluk_kapasite
+    def _gun_kapasitesi_var_mi(self, gun: int, eklenecek: List[int]) -> bool:
+        # Birlikte yerleşen grubun tamamını o gün sabit olanlarla birlikte say.
+        kisiler = self.gun_yuku[gun].union(eklenecek)
+        return (len(kisiler) <= self.gunluk_kapasite
+                and len(kisiler & self.kvc_uyeleri) <= KVC_GUNLUK_SINIR)
 
     def _personel_rol_kisitlari(self, pid: int) -> Tuple[Optional[str], Optional[str]]:
         personel = self.personeller.get(pid)
@@ -358,7 +363,7 @@ class GunIskeletPlanlayici:
             return False
         if gun in personel.mazeret_gunleri:
             return False
-        if not self._gun_kapasitesi_var_mi(gun):
+        if not self._gun_kapasitesi_var_mi(gun, [pid]):
             return False
         if self._ara_gun_ihlali_var_mi(pid, gun):
             return False
@@ -435,7 +440,7 @@ class GunIskeletPlanlayici:
             # bağımsız aday olarak değerlendirilecektir.
             if any((pid, gun) in getattr(self, "birlikte_istisna_set", set()) for pid in grup):
                 continue
-            if not self._gun_kapasitesi_var_mi(gun, len(grup)):
+            if not self._gun_kapasitesi_var_mi(gun, grup):
                 continue
 
             kaynak_tipleri: Dict[int, Optional[str]] = {}

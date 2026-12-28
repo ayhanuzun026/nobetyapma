@@ -12,7 +12,21 @@ def _satirlar(belgeler, yil, ay):
     return satirlar
 
 
-def _rapor_satirlari(belgeler, yil, ay, manuel=None):
+def _manuel_gunleri_ekle(hedef, ek, oncelik):
+    """Yalnız iki geçerli kaynağın farklı işaretlerini Excel için uzlaştır."""
+    portal = {g: tur for tur in kp.GECERLI_TURLER for g in hedef[tur]}
+    for tur in kp.GECERLI_TURLER:
+        for gun in ek[tur]:
+            eski = portal.get(gun)
+            if eski and eski != tur:
+                hedef.setdefault("farklar", {})[gun] = (eski, tur)
+                if oncelik != "cizelge":
+                    continue
+                hedef[eski].remove(gun)
+            hedef[tur].add(gun)
+
+
+def _rapor_satirlari(belgeler, yil, ay, manuel=None, *, oncelik=None):
     kisiler = {}
     siciller = {}
     notlar = []
@@ -53,11 +67,14 @@ def _rapor_satirlari(belgeler, yil, ay, manuel=None):
             siciller[kisi] = sicil
         satir = kisiler[kisi]
         etkin_gunler = kp.gunleri_dogrula(etkin.get("gunler"), yil, ay)
+        if any(not satir[t].isdisjoint(etkin_gunler) for t in kp.GECERLI_TURLER if t != etkin["tur"]):
+            raise ValueError("Portal bildirimleri kendi içinde çakışıyor.")
         satir[etkin["tur"]].update(etkin_gunler)
     satirlar = list(kisiler.values())
     if manuel:
         adlar = Counter(kp.normal_ad(s["ad"]) for s in manuel)
         numaralar = Counter(s["sicil"] for s in manuel if s["sicil"])
+        eslesenler = set()
         for ek in manuel:
             if not any(ek[t] for t in kp.GECERLI_TURLER):
                 continue
@@ -71,11 +88,20 @@ def _rapor_satirlari(belgeler, yil, ay, manuel=None):
                 adaylar = [k for k, s in kisiler.items() if kp.normal_ad(s["ad"]) == ad
                            and (not sicil or k not in siciller)]
             if len(adaylar) == 1:
-                hedef = kisiler[adaylar[0]]
-                for tur in kp.GECERLI_TURLER:
-                    hedef[tur].update(ek[tur])
+                kisi = adaylar[0]
+                if kisi in eslesenler:
+                    raise ValueError("Bir portal kaydı birden fazla çizelge satırıyla eşleşti.")
+                eslesenler.add(kisi)
+                _manuel_gunleri_ekle(kisiler[kisi], ek, oncelik)
             else:
                 satirlar.append({"ad": ek["ad"], **{tur: set(ek[tur]) for tur in kp.GECERLI_TURLER}})
+    farklar = [s["farklar"] for s in satirlar if "farklar" in s]
+    if farklar and oncelik not in ("cizelge", "portal"):
+        raise kp.BildirimEngeli(
+            409, f"{len(farklar)} kişide toplam {sum(map(len, farklar))} gün için portal ve çizelgedeki "
+                 "işaretler farklı. Excel'de hangi kaynağı kullanmak istediğinizi seçin.",
+            "DEFTER_TUR_FARKI",
+        )
     for satir in satirlar:
         for tur in kp.GECERLI_TURLER:
             satir[tur] = sorted(satir[tur])
@@ -123,7 +149,7 @@ def manuel_satirlari_dogrula(raw, yil, ay):
     return sonuc
 
 
-def kapanis_raporu(yil, ay, manuel=None):
+def kapanis_raporu(yil, ay, manuel=None, *, oncelik=None):
     """Kapanan ayın takvim satırlarını ve personel notlarını birlikte okur."""
     db = firestore.client()
     belge_id = f"{yil:04d}-{ay:02d}"
@@ -143,6 +169,6 @@ def kapanis_raporu(yil, ay, manuel=None):
             d = ayar.to_dict()
             if not kp._donem_gecerli(belge_id, d) or d["bitis"] > kp._simdi():
                 raise kp.BildirimEngeli(409, "Önce seçili ayın mazeret defterini kapatın.")
-        return _rapor_satirlari(tx.get(sorgu), yil, ay, manuel)
+        return _rapor_satirlari(tx.get(sorgu), yil, ay, manuel, oncelik=oncelik)
 
     return oku(db.transaction(read_only=True))

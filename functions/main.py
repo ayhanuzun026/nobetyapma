@@ -1730,9 +1730,12 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     from http_helpers import CORS_HEADERS
 
     veri = req.get_json(silent=True)
-    if not isinstance(veri, dict) or not set(veri).issubset({"yil", "ay", "manuel"}) \
+    if not isinstance(veri, dict) or not set(veri).issubset({"yil", "ay", "manuel", "cakismaOnceligi"}) \
             or not {"yil", "ay"}.issubset(veri):
         return _portal_yaniti({"error": "Defter yılını ve ayını seçin."}, 400)
+    oncelik = veri.get("cakismaOnceligi")
+    if "cakismaOnceligi" in veri and ("manuel" not in veri or oncelik not in ("cizelge", "portal")):
+        return _portal_yaniti({"error": "Excel için çizelgeyi veya portalı seçin."}, 400)
     try:
         yil, ay = kp.yil_ay_dogrula(veri["yil"], veri["ay"])
         if not 2000 <= yil <= 2200:
@@ -1741,10 +1744,10 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
         return _portal_yaniti({"error": "Geçerli bir defter ayı seçin."}, 400)
     try:
         manuel = manuel_satirlari_dogrula(veri["manuel"], yil, ay) if "manuel" in veri else None
-        satirlar, notlar = kapanis_raporu(yil, ay, manuel)
+        satirlar, notlar = kapanis_raporu(yil, ay, manuel, oncelik=oncelik)
         dosya = defter_excel(yil, ay, satirlar, notlar)
     except kp.BildirimEngeli as exc:
-        return _portal_yaniti({"error": str(exc)}, exc.durum)
+        return _portal_yaniti({"error": str(exc), "kod": exc.kod}, exc.durum)
     except ValueError:
         return _portal_yaniti({"error": "Defterde eksik veya çakışan kayıt var. Bildirimleri kontrol edin."}, 409)
     except Exception as exc:
