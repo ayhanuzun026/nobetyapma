@@ -60,6 +60,24 @@ Bu sayım yalnızca çizelgedeki görevleri gösterir. Ekip üyelerinin fiilen b
 Kartları sürükleyerek veya **Göreve göre grupla** ile düzenlemek yalnızca görünüm sırasını değiştirir.
 **Önceki aydan çek** ile kopyalanan aylık sınırları ve görev tercihlerini yeni ayın koşullarına göre gözden geçirin.
 
+## 4. Kısıtlar bölümünde birlikte nöbet hedefi
+
+**Birlikte Tutmalılar** bölümünde grubu ekleyin. Her grubun satırındaki **Ortak gün**
+alanından ayrı bir tercih seçebilirsiniz.
+
+- **Otomatik** seçeneğinde planlayıcı, ortak günleri diğer grupların tercihleriyle ve görev dağılımıyla birlikte değerlendirir.
+- **Hepsi** seçeneğinde en az nöbeti olan üyenin tüm nöbetlerine öncelik verilir.
+  Bir üyenin 4, diğerinin 5 nöbeti varsa hedef 4 ortak gündür.
+- **1–31 gün** arasından bir sayı seçerseniz o sayıya kadar öncelik verilir.
+  Örneğin 2 gün seçtiğinizde üçüncü bir ortak gün de çıkabilir.
+
+Bir günün sayılması için grubun tüm üyeleri aynı gün aynı görev ailesinde çalışmalıdır.
+KVC, Mavi Kod ve Ameliyathane birlikte nöbet hesabında aynı aileye girer.
+İzinler, görev yetkileri, ara günler, elle girilen kotalar ve sabit atamalar korunur.
+Tek KVC sütunu varsa iki kişinin bütün günlerini eşleştirmek birine daha fazla Mavi Kod nöbeti getirebilir.
+Seçimden sonra **5. Hedefler → Yeniden Hesapla** ile otomatik kotaları güncelleyin.
+Listeyi oluşturduğunuzda **6. Önizleme** bölümünde ortak günleri ve varsa sınırın nedenini görebilirsiniz.
+
 ## 5. Hedefler bölümünde görevleri dengeleme
 
 **Yeniden Hesapla** sarı hücrelerdeki elle girilmiş kotaları, sabit atamaları ve kilitli gün
@@ -73,6 +91,30 @@ yükler eşitse kişi başına önce 4 nöbet, ardından kalan 8 nöbet için bi
 Yalnızca Ameliyathane tutabilen birinin eksik nöbeti varsa iki göreve de uygun bir kişi
 Mavi Kod'a kaydırılabilir. Elle sabitlenen kotalar bu değişime engel oluyorsa ilgili hücreyi kontrol edin.
 
+**Beşinci nöbetler.** Genel profilde 4–5 nöbet aralığındaki kişilerin önce 4 nöbete ulaşması hedeflenir.
+İlk beş ek nöbetin sırası **KVC → normal → KVC → 2 Eylül → KVC** şeklindedir.
+Sonra **normal → KVC → 2 Eylül** sırası tekrarlanır. Normal, ana görev kısıtı olmayan personeldir.
+KVC ekibinin yarısına (aşağı yuvarlanır), 2 Eylül ekibinin yaklaşık %40'ına kadar öncelik verilir.
+Bu ekipler varsa en az birer sıra ayrılır. Payı dolan veya uygun kişisi olmayan ekip atlanır.
+Öncelikli turlar bittikten sonra kalan nöbetlerde normal personel öne geçer. Bunlar zorunlu kotalar değildir.
+
+Örneğin KVC'de 9, 2 Eylül'de 5 kişi varsa ilk 5 ek nöbeti KVC'den 3, 2 Eylül'den 1 ve
+normal personelden 1 kişi alır. 11 ek nöbet için aynı sırayla 4, 2 ve 5 kişi hedeflenir.
+Kilitli hedefler, elle girilen görev kotaları ve sabit günlerle zaten 5 nöbete çıkanlar kendi ekibinin
+payına dahildir. Başka bir görevdeki sabit 5 nöbet (örneğin AMATEM) bu üç grubun sırasını tüketmez.
+
+**Ekip içi rotasyon.** KVC dahil her ekipte son 12 ayda daha seyrek 5 veya daha fazla nöbet
+tutanlara öncelik verilir. Önceki ay iki kez sayılır. Oran eşitse en uzun süredir 5 nöbet
+tutmayan kişi öne geçer. Yalnızca kayıtlı gün sayıları kullanılır. Geçmişi olmayan kişi,
+hiç 5 tutmamış sayılmak yerine ekip ortalamasında değerlendirilir.
+Ocak ayında da önceki yılın kayıtları rotasyona dahildir. Yıllık toplamlar ise ocakta sıfırlanır.
+Kesinleşen listeyi **6. Önizleme → Geçmişe kaydet** ile kaydedin. Yeni ayda **5. Hedefler → Yeniden Hesapla**
+sonrasında **Yıllık denge ve gün seçenekleri** bölümünden kişi bazında rotasyon bilgisini görebilirsiniz.
+
+Mavi Kod ve AMATEM her kişi için ayrı ayrı dengelenir. Aynı görevin farklı sütunları
+birlikte sayılır. Planlayıcı, özellikle üçüncü ve sonraki nöbetleri başka uygun
+kişilere dağıtmaya çalışır. Öncelik verdiğiniz ortak günler bu dağılımı etkileyebilir.
+
 - Kayıtlı kapasiteler başka bir aya aitse **Takvime uyarla** ile bu ayın gün sayılarını kullanın.
   İki Mavi Kod sütunu 31 günlük bir ayda 62 nöbet gerektirir.
 - Kapalı bir ekipte kayıtlı yedeğe elle nöbet girdiyseniz **Yedeklerini kullan** seçeneği
@@ -82,3 +124,19 @@ Mavi Kod'a kaydırılabilir. Elle sabitlenen kotalar bu değişime engel oluyors
   sütunlarında yedekler devre dışı kalır. Farklı kartlarda farklı seçimler olduğunda da
   uygun yedek varsa 5. aşamada bu ayarı kontrol edebilirsiniz.
 - Değişikliklerin ardından **Yeniden Hesapla** ile gün ve görev toplamlarını kontrol edin.
+
+## 6. Önizleme bölümünden Excel indirme
+
+**Excel İndir** düğmesi aynı dosyada üç sayfa oluşturur.
+
+- **Nöbet Listesi** her günün görev sütunlarını ayrı ayrı gösterir.
+- **Aylık Özet** çizelgedeki dolu hücrelerden kişi başına gün tiplerini, nöbet sayısını,
+  saati ve görev sayılarını hesaplar. Örneğin iki Mavi Kod sütunu burada tek başlıktadır.
+- **Yıllık Özet** ocaktan seçili aya kadar kayıtlı geçmişi ve ekrandaki ayı toplar.
+  Geçmişte aynı ayın kaydı varsa o ay için yalnızca ekrandaki listeyi kullanır.
+  Önceki yılları ve sonraki ayları kapsamaz. Saatler seçili dönemin saat ayarlarıyla hesaplanır.
+
+Özetlerdeki **Genel toplam** satırı tüm personeli kapsar.
+Yıllık sayfanın son iki sütunu gün ve görev kaydı bulunan ay sayılarını ayrı ayrı verir.
+Eksik ay varsa ilgili sayı sarı görünür. Yalnızca gün veya görev çetelesi girilmiş aylarda
+iki toplam farklı olabilir. Excel indirmek geçmişe kayıt yapmaz.

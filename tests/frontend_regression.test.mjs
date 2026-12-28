@@ -299,6 +299,98 @@ test('historical summary includes only earlier months of the selected year', () 
   assert.equal(displayed.aySayisi, 1);
 });
 
+function excelFixture() {
+  const roles = [{ad: 'Mavi Kod #1'}, {ad: 'Mavi Kod #2'}, {ad: 'KVC'}];
+  const staff = [
+    {id: 1, ad: 'Örnek', yillikGecmis: {
+      2026: {12: {cum: 20, gorevler: {KVC: 20}}},
+      2027: {1: {prs: 3, gorevler: {'MAVİ KOD #1': 2, AMATEM: 1}}, 2: {pzr: 1},
+        3: {cmt: 40, gorevler: {KVC: 40}}, 4: {cum: 30}}
+    }},
+    {id: 2, ad: 'Örnek', yillikGecmis: {2027: {2: {gorevler: {KVC: 2}}}}},
+    {id: 3, ad: 'Başka'}, {id: 4, ad: 'Boş'}
+  ];
+  const context = vm.createContext({
+    GUN_TIPLERI: ['hici', 'prs', 'cum', 'cmt', 'pzr'], GECMIS_DONEM_POLITIKASI: 'secili_yil',
+    getSaatDeger: tip => tip === 'pzr' ? 10 : 8, getGunSayisi: () => 2,
+    resmiTatiller: [{gun: 1, tip: 'pzr'}], personelListesi: staff, gorevler: roles,
+    hesaplananListe: {siraliGorevler: roles, atanan: {1: {0: 1, 1: 2, 2: 3}, 2: {0: 2, 1: '1'}},
+      _kismiCozum: true, kisiAtama: {1: {tipSayilari: {cmt: 999}}}}
+  });
+  for (const fn of ['getGunTipi', 'normalizeAd', 'normalizeGorevAdi', 'gorevRolAnahtari',
+    'cizelgeGecmisKayitlariniOlustur', 'gecmisOzetOlustur', 'nobetExcelOzeti']) {
+    vm.runInContext(functionSource(fn), context);
+  }
+  return context;
+}
+
+test('Excel özetinde sütunlar görev bazında birleşir, gün tipleri ve saatler gerçek atamalardan alınır', () => {
+  const ctx = excelFixture();
+  const rapor = ctx.nobetExcelOzeti(ctx.hesaplananListe, 2027, 3);
+  assert.equal(rapor.bos, 1);
+  assert.deepEqual([...rapor.aylik.basliklar].slice(8), ['Mavi Kod', 'KVC', 'Görev toplamı']);
+  assert.deepEqual([...rapor.aylik.satirlar[0]], ['Örnek (1)', 1, 0, 0, 0, 1, 2, 18, 2, 0, 2]);
+  assert.deepEqual([...rapor.aylik.satirlar[3]], ['Boş', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...rapor.aylik.toplam], ['Genel toplam', 2, 0, 0, 0, 3, 5, 46, 4, 1, 5]);
+  assert.throws(() => ctx.cizelgeGecmisKayitlariniOlustur(ctx.hesaplananListe, 2027, 3), /eksiksiz/);
+  ctx.hesaplananListe.atanan[2][2] = 1;
+  assert.throws(() => ctx.nobetExcelOzeti(ctx.hesaplananListe, 2027, 3), /mükerrer/);
+});
+
+test('Excel yıllık özetinde önceki kayıtlar ve seçili çizelge bir kez sayılır, eksik geçmiş ayrılır', () => {
+  const ctx = excelFixture();
+  const once = JSON.stringify(ctx.personelListesi);
+  const {yillik} = ctx.nobetExcelOzeti(ctx.hesaplananListe, 2027, 3);
+  assert.deepEqual([...yillik.basliklar].slice(8), ['Mavi Kod', 'KVC', 'AMATEM', 'Görev toplamı',
+    'Gün kaydı (ay)', 'Görev kaydı (ay)']);
+  assert.deepEqual([...yillik.satirlar[0]], ['Örnek (1)', 1, 3, 0, 0, 2, 6, 52, 4, 0, 1, 5, 3, 2]);
+  assert.deepEqual([...yillik.satirlar[1]], ['Örnek (2)', 1, 0, 0, 0, 1, 2, 18, 2, 2, 0, 4, 1, 2]);
+  assert.deepEqual([...yillik.toplam], ['Genel toplam', 2, 3, 0, 0, 4, 9, 80, 6, 3, 1, 10, null, null]);
+  const ocak = ctx.nobetExcelOzeti(ctx.hesaplananListe, 2027, 1);
+  assert.deepEqual(ocak.yillik.toplam.slice(0, -2), ocak.aylik.toplam);
+  assert.equal(JSON.stringify(ctx.personelListesi), once);
+});
+
+test('Excel indirme başında ve dosya hazırlanırken değişen çizelgeyi indirmez', async () => {
+  let gecerli = false;
+  const uyarilar = [];
+  const ctx = vm.createContext({
+    hesaplananListe: {}, cozumGecerliMi: () => gecerli, cozumuGecersizKil() {},
+    alert: message => uyarilar.push(message), getYilAy: () => ({yil: 2027, ay: 1}),
+    nobetExcelOlustur: () => ({xlsx: {writeBuffer: async () => { gecerli = false; }}})
+  });
+  vm.runInContext('async ' + functionSource('listeyiIndir'), ctx);
+  await ctx.listeyiIndir();
+  assert.match(uyarilar[0], /güncel değil/);
+  gecerli = true;
+  await ctx.listeyiIndir();
+  assert.match(uyarilar[1], /değişti/);
+});
+
+test('Beşinci nöbet yükü yıl sınırını geçer, eksik ayları ve seçili ayı saymaz', () => {
+  const context = vm.createContext({
+    GUN_TIPLERI: ['hici', 'prs', 'cum', 'cmt', 'pzr'], GECMIS_DONEM_POLITIKASI: 'yil_basi_onceki_ay'
+  });
+  vm.runInContext(functionSource('gecmisOzetOlustur'), context);
+  const person = { yillikGecmis: {
+    2025: { 12: { hici: 5 } },
+    2026: { 1: { hici: 4 }, 2: { gorevler: { Acil: 5 } }, 3: { cmt: null }, 12: { hici: '3', cmt: 2 } },
+    2027: { 1: { hici: 6 }, 2: { hici: 0 } }
+  } };
+  const january = context.gecmisOzetOlustur(person, 2027, 1);
+  assert.equal(january.besinciNobetYuku, 67); // Aralık iki kat, önceki Ocak bir kat.
+  assert.equal(january.sonBesinciNobetAyFarki, 1);
+  assert.equal(january.gecmisVeriOzeti.aySayisi, 0);
+  assert.equal(january.yillikGerceklesen.hici, 0);
+  assert.equal(context.gecmisOzetOlustur(person, 2027, 2).besinciNobetYuku, 100);
+  assert.equal(context.gecmisOzetOlustur(person, 2027, 3).besinciNobetYuku, 50);
+  assert.equal(context.gecmisOzetOlustur(person, 2027, 3).sonBesinciNobetAyFarki, 2);
+  assert.equal(context.gecmisOzetOlustur(person, 2028, 1).sonBesinciNobetAyFarki, 12);
+  assert.equal(context.gecmisOzetOlustur(person, 2028, 2).besinciNobetYuku, 0);
+  assert.equal(context.gecmisOzetOlustur(person, 2028, 2).sonBesinciNobetAyFarki, null);
+  assert.equal(context.gecmisOzetOlustur(person, 2028, 3).besinciNobetYuku, null);
+});
+
 test('joint duties require the entire group and respect exceptions and explicit families', () => {
   const context = vm.createContext({
     escapeHtml: String,
@@ -316,7 +408,7 @@ test('joint duties require the entire group and respect exceptions and explicit 
   });
   for (const name of ['normalizeGorevAdi', 'turkceyiAsciiYap', 'canonicalizeBirlikteGorevAdi',
     'birlikteAileAnahtari', 'birlikteGrupAnahtari', 'birlikteKuralUyeIds', 'grupGunBirlikteDetayi',
-    'hesaplaGercekBirlikteGunMap', 'birlikteOzetHtml']) {
+    'hesaplaGercekBirlikteGunMap', 'kuralPolitikaAlanlari', 'birlikteHedefiHesapla', 'birlikteOzetHtml']) {
     vm.runInContext(functionSource(name), context);
   }
   const slots = [{ ad: 'Ameliyathane #1' }, { ad: 'Mavi Kod' }, { ad: 'KVC' },
@@ -334,6 +426,49 @@ test('joint duties require the entire group and respect exceptions and explicit 
   const report = context.birlikteOzetHtml(result);
   assert.match(report, /5\/6 gün/);
   assert.match(report, /Ortak müsait gün 3 .*Aynı görev ailesine uygun gün 1 .*Üst sınır 1 gün .*Görev aileleri/);
+  context.kurallar[0].hedefGunSayisi = 2;
+  context.kurallar[1].hedefGunSayisi = 'hepsi';
+  const manual = context.birlikteOzetHtml(result);
+  assert.match(manual, /3\/4 gün .*2 ek gün/);
+  assert.match(manual, /Hepsi .*1\/2/);
+});
+
+test('group preferences survive reload and invalidate targets only on a real edit', () => {
+  const list = { appendChild(li) { this.row = li.innerHTML; } };
+  let saves = 0, invalidations = 0;
+  const context = vm.createContext({
+    document: { getElementById: () => list, createElement: () => ({ style: {} }) },
+    kurallar: [{ tur: 'birlikte', kisiler: [1, 2] }],
+    personelListesi: [{ id: 1, ad: 'A&B' }, { id: 2, ad: 'B' }],
+    escapeHtml: text => text.replaceAll('&', '&amp;'),
+    hedefleriBayatIsaretle() { invalidations++; }, kaydetDebounced() { saves++; }
+  });
+  for (const name of ['normalizeLoadedKural', 'kuralPolitikaAlanlari',
+    'birlikteKuralUyeIds', 'birlikteHedefDegistir', 'kuralListesiGuncelle']) {
+    vm.runInContext(functionSource(name), context);
+  }
+  const fields = () => context.kuralPolitikaAlanlari(context.kurallar[0]);
+  assert.equal(fields().hedefGunSayisi, undefined);
+  for (const value of ['0', '-1', '2.5', '32', 'foo']) context.birlikteHedefDegistir(0, value);
+  assert.equal(saves, 0);
+  context.birlikteHedefDegistir(0, '2');
+  context.birlikteHedefDegistir(0, '2');
+  assert.equal(fields().hedefGunSayisi, 2);
+  context.kurallar[0] = context.normalizeLoadedKural(JSON.parse(JSON.stringify(context.kurallar[0])));
+  context.kuralListesiGuncelle();
+  assert.match(list.row, /value="2" selected/);
+  assert.match(list.row, /A&amp;B/);
+  context.birlikteHedefDegistir(0, 'hepsi');
+  assert.equal(fields().hedefGunSayisi, 'hepsi');
+  context.birlikteHedefDegistir(0, '');
+  assert.equal(Object.hasOwn(context.kurallar[0], 'hedefGunSayisi'), false);
+  context.kurallar[0].politika = 'hard';
+  context.birlikteHedefDegistir(0, '3');
+  context.kuralListesiGuncelle();
+  assert.doesNotMatch(list.row, /<select/);
+  assert.equal(fields().hedefGunSayisi, undefined);
+  assert.equal(saves, 3);
+  assert.equal(invalidations, 3);
 });
 
 test('hour report uses custom hours including zero and counts Friday with weekends', () => {

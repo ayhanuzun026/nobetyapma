@@ -417,7 +417,7 @@ def plan_girdi_hash(data: Dict) -> str:
             kayit.pop("kisit_nobet_sayisi", None)
         if not kayit.get("yedek_sinirlari"):
             kayit.pop("yedek_sinirlari", None)
-        for alan in ("ikinci_tasma_gorevi", "ekip_destegi"):
+        for alan in ("ikinci_tasma_gorevi", "ekip_destegi", "besinci_nobet_yuku", "son_besinci_nobet_ay_farki"):
             if kayit.get(alan) is None:
                 kayit.pop(alan, None)
         personel_girdileri.append(kayit)
@@ -430,7 +430,9 @@ def plan_girdi_hash(data: Dict) -> str:
         'max_ara_gun': int(data.get('maxAraGun') or 0),
         'kurum_profili': parse_kurum_profili(data.get('kurumProfili')),
         'saatler': normalize_saat_degerleri(data.get('saatDegerleri')),
-        'kurallar': [asdict(k) for k in parse_kurallar(data, personeller)],
+        # Seçilmemiş hedef eski planların girdi imzasını değiştirmesin.
+        'kurallar': [{alan: deger for alan, deger in asdict(k).items() if deger is not None}
+                     for k in parse_kurallar(data, personeller)],
         'manuel': [asdict(m) for m in plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi)],
         'havuzlar': parse_gorev_havuzlari(data, gorevler, personeller),
         'kisitlama_istisnalari': parse_kisitlama_istisnalari(data, personeller, gorevler),

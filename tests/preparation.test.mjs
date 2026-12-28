@@ -89,6 +89,17 @@ test('annual panel distinguishes unavailable days, alternative hours and stale p
   assert.match(detail.innerHTML, /Pazar · -4 sa · hedefe girmedi/);
   assert.match(detail.innerHTML, /Ocak/);
   assert.match(detail.innerHTML, /&lt;A&gt;/);
+  assert.doesNotMatch(detail.innerHTML, /5\. nöbet rotasyonu/);
+  const row = ui.window.ortoolsIstatistikler.gun_tipi_dengesi[0].a;
+  row.besinci_nobet_yuku = null;
+  select.onchange();
+  assert.match(detail.innerHTML, /ekip ortalamasında/);
+  row.besinci_nobet_yuku = 0;
+  select.onchange();
+  assert.match(detail.innerHTML, /5\. nöbet rotasyonu:.*%0/);
+  Object.assign(row, {besinci_nobet_yuku: 50, son_besinci_nobet_ay_farki: 3});
+  select.onchange();
+  assert.match(detail.innerHTML, /5\. nöbet rotasyonu:.*%50.*3 ay önce/);
   ui.hedeflerBayatMi = () => true;
   ui.yillikDengeGoster();
   assert.equal(panel.hidden, true);

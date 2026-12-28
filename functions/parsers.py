@@ -119,6 +119,12 @@ def _parse_personel_adalet_alanlari(p_data: Dict, data: Dict) -> Dict:
     if gecmis_veri_durumu not in {"tam", "kismi", "yeni", "bilinmiyor"}:
         gecmis_veri_durumu = "bilinmiyor"
     gecmis_donem_raw = p_data.get("gecmisDonem")
+    besinci_nobet_yuku = p_data.get("besinciNobetYuku")
+    if type(besinci_nobet_yuku) is not int or not 0 <= besinci_nobet_yuku <= 100:
+        besinci_nobet_yuku = None
+    son_besinci = p_data.get("sonBesinciNobetAyFarki")
+    if not besinci_nobet_yuku or type(son_besinci) is not int or not 1 <= son_besinci <= 12:
+        son_besinci = None
     return {
         "yetkili_gorevler": _parse_string_set(p_data.get("yetkiliGorevler")),
         "is_yuku_katsayisi": _parse_non_negative_float(p_data.get("isYukuKatsayisi"), 1.0),
@@ -128,6 +134,8 @@ def _parse_personel_adalet_alanlari(p_data: Dict, data: Dict) -> Dict:
         "adalet_grubu": adalet_grubu,
         "gecmis_veri_durumu": gecmis_veri_durumu,
         "gecmis_donem": _gecmis_donemini_dogrula(gecmis_donem_raw, data),
+        "besinci_nobet_yuku": besinci_nobet_yuku,
+        "son_besinci_nobet_ay_farki": son_besinci,
     }
 
 
@@ -548,6 +556,7 @@ def parse_kurallar(data: Dict, personeller) -> List[SolverKural]:
                 kisiler=kisiler,
                 politika=politika,
                 asla_gevsetme=parse_bool(k_data.get("aslaGevsetme"), False) or politika == "hard",
+                hedef_gun_sayisi=k_data.get("hedefGunSayisi"),
             ))
 
     return kurallar

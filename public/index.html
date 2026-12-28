@@ -1323,6 +1323,7 @@
 
         <div class="rule-box" style="border-left:4px solid #16a34a;">
           <h4>🤝 Birlikte Tutmalılar</h4>
+          <div class="help mb-2">Her grup için ortak gün hedefini seçin. <strong>Otomatik</strong> tüm grupları birlikte değerlendirir. <strong>Hepsi</strong> grupta en az nöbeti olan kişinin tüm nöbetlerini eşleştirmeye çalışır. Sayı seçerseniz o kadar güne öncelik verilir. Kısıtlara göre daha az veya daha fazla gün eşleşebilir.</div>
           <div class="flex gap-1 flex-wrap">
             <select id="birlikte-p1" class="p-select"
               style="flex:1; min-width:80px; padding:8px; border:2px solid #e2e8f0; border-radius:8px;"></select>
@@ -1669,7 +1670,7 @@
       <div class="flex justify-between items-center flex-wrap gap-2">
         <div>
           <h2 style="margin:0;">📋 Nöbet Listesi Önizleme</h2>
-          <div class="help">Oluşturulan listeyi kontrol edin ve indirin</div>
+          <div class="help">Excel dosyasında nöbet listesi, aylık özet ve yıllık özet ayrı sayfalardadır.</div>
         </div>
         <div class="flex gap-1">
           <button class="btn btn-primary" onclick="listeOlustur()">
@@ -2113,7 +2114,18 @@
       if (Object.prototype.hasOwnProperty.call(kural || {}, 'aslaGevsetme')) {
         alanlar.aslaGevsetme = kural.aslaGevsetme;
       }
+      if (kural?.tur === 'birlikte' && alanlar.politika === 'soft' && !alanlar.aslaGevsetme) {
+        const hedef = kural.hedefGunSayisi;
+        if (hedef === 'hepsi' || (Number.isInteger(hedef) && hedef >= 1 && hedef <= 31)) {
+          alanlar.hedefGunSayisi = hedef;
+        }
+      }
       return alanlar;
+    }
+
+    function birlikteHedefiHesapla(kural, otomatikHedef) {
+      const hedef = kuralPolitikaAlanlari(kural).hedefGunSayisi;
+      return Number.isInteger(hedef) ? hedef : otomatikHedef;
     }
 
     // BUG FIX (D): XSS koruması için HTML escape fonksiyonu
@@ -3157,7 +3169,30 @@
         gorevToplam
       };
 
-      return { yillikGerceklesen, gecmisGorevler, gecmisDonem, gecmisVeriDurumu, gecmisVeriOzeti };
+      // Yıllık toplamlar Ocak'ta sıfırlanır. Beşinci nöbet sırası için yıl
+      // sınırını geçen son 12 ayı kullan, bir önceki aya iki kat ağırlık ver.
+      let kayitAgirligi = 0;
+      let besVeUstuAgirligi = 0;
+      let sonBesinciNobetAyFarki = null;
+      for (let geri = 1; geri <= 12; geri++) {
+        const ayNo = seciliAy - geri;
+        const kayit = ayNo > 0 ? yilVerisi[ayNo] : personel?.yillikGecmis?.[seciliYil - 1]?.[ayNo + 12];
+        if (!kayit) continue;
+        const sayilar = GUN_TIPLERI.map(tip => kayit[tip])
+          .filter(s => typeof s === 'number' || (typeof s === 'string' && /^\d+$/.test(s.trim())))
+          .map(Number).filter(s => Number.isSafeInteger(s) && s >= 0);
+        // Sadece görev dökümü olan bir ay sıfır nöbet sayılmaz.
+        if (!sayilar.length) continue;
+        const agirlik = geri === 1 ? 2 : 1;
+        kayitAgirligi += agirlik;
+        if (sayilar.reduce((a, b) => a + b, 0) >= 5) {
+          besVeUstuAgirligi += agirlik;
+          sonBesinciNobetAyFarki ??= geri;
+        }
+      }
+      const besinciNobetYuku = kayitAgirligi ? Math.round(100 * besVeUstuAgirligi / kayitAgirligi) : null;
+      return { yillikGerceklesen, gecmisGorevler, gecmisDonem, gecmisVeriDurumu, gecmisVeriOzeti,
+        besinciNobetYuku, sonBesinciNobetAyFarki };
     }
 
     function ozetTablosuGuncelle() {
@@ -4414,13 +4449,17 @@
         const p1 = document.getElementById('birlikte-p1').value;
         const p2 = document.getElementById('birlikte-p2').value;
         const p3 = document.getElementById('birlikte-p3').value;
-        const secilen = [p1, p2, p3].filter(v => v);
-        if (secilen.length < 2) return alert('En az 2 kişi seçiniz');
+        const secilen = [...new Set([p1, p2, p3].filter(Boolean))];
+        if (secilen.length < 2) return alert('En az 2 farklı kişi seçiniz');
+        const anahtar = birlikteGrupAnahtari(secilen);
+        if (kurallar.some(k => k.tur === 'birlikte' && birlikteGrupAnahtari(birlikteKuralUyeIds(k)) === anahtar)) {
+          return alert('Bu grup zaten listede. Ortak gün hedefini grup satırından değiştirebilirsiniz.');
+        }
         // Birlikte yazılacaklar Excel/VBA'da bir tercih ve aynı görev ailesinde
         // eşleştirme kuralıdır; grubun ayın her gününde aynı anda çalışmasını
         // zorlayan hard kısıt değildir. Mutlak eşitlik isteniyorsa kayıt daha
         // sonra açıkça `hard` politika ile işaretlenebilir.
-        kurallar.push({ tur: 'birlikte', kisiler: [...new Set(secilen)], politika: 'soft' });
+        kurallar.push({ tur: 'birlikte', kisiler: secilen, politika: 'soft' });
       }
       hedefleriBayatIsaretle('Personel kuralı eklendi.');
       kuralListesiGuncelle();
@@ -4431,6 +4470,19 @@
       kurallar.splice(idx, 1);
       hedefleriBayatIsaretle('Personel kuralı silindi.');
       kuralListesiGuncelle();
+      kaydetDebounced();
+    }
+
+    function birlikteHedefDegistir(idx, deger) {
+      const kural = kurallar[idx];
+      if (kural?.tur !== 'birlikte' || kuralPolitikaAlanlari(kural).politika !== 'soft' || kural.aslaGevsetme) return;
+      const ham = String(deger ?? '').trim();
+      const hedef = !ham ? undefined : ham === 'hepsi' ? ham : Number(ham);
+      if (ham && hedef !== 'hepsi' && (!Number.isInteger(hedef) || hedef < 1 || hedef > 31)) return;
+      if (kural.hedefGunSayisi === hedef) return;
+      if (hedef === undefined) delete kural.hedefGunSayisi;
+      else kural.hedefGunSayisi = hedef;
+      hedefleriBayatIsaretle('Birlikte nöbet hedefi değişti.');
       kaydetDebounced();
     }
 
@@ -4452,8 +4504,19 @@
         <button class="btn btn-danger btn-sm" onclick="kuralSil(${idx})"><i class="fa-solid fa-trash"></i></button>`;
           ayriListe.appendChild(li);
         } else {
-          const isimler = k.kisiler.map(id => personelListesi.find(p => p.id == id)?.ad || '?').join(' + ');
-          li.innerHTML = `<span style="flex:1;">🤝 ${escapeHtml(isimler)}</span>
+          const isimler = birlikteKuralUyeIds(k).map(id => personelListesi.find(p => p.id == id)?.ad || '?').join(' + ');
+          const { hedefGunSayisi, politika } = kuralPolitikaAlanlari(k);
+          const hedefKontrol = politika !== 'soft' || k.aslaGevsetme
+            ? '<span class="help">Zorunlu kural</span>'
+            : `<label class="help" style="display:flex;align-items:center;gap:5px;">Ortak gün
+              <select aria-label="${escapeHtml(isimler)} birlikte nöbet hedefi"
+                onchange="birlikteHedefDegistir(${idx}, this.value)" style="width:auto;padding:6px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">Otomatik</option>
+                <option value="hepsi" ${hedefGunSayisi === 'hepsi' ? 'selected' : ''}>Hepsi</option>
+                ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${hedefGunSayisi === i + 1 ? 'selected' : ''}>${i + 1} gün</option>`).join('')}
+              </select></label>`;
+          li.style.flexWrap = 'wrap';
+          li.innerHTML = `<span style="flex:1 1 150px;overflow-wrap:anywhere;">🤝 ${escapeHtml(isimler)}</span>${hedefKontrol}
         <button class="btn btn-danger btn-sm" onclick="kuralSil(${idx})"><i class="fa-solid fa-trash"></i></button>`;
           birlikteListe.appendChild(li);
         }
@@ -8032,7 +8095,7 @@
 
           // Grubun minimum hedefi (en az hedefi olan kişi kadar birlikte tutulabilir)
           const ortalamaNobet = Math.ceil((gunSayisi * gunluk) / personelListesi.length);
-          const minHedef = Math.min(ortalamaNobet, ortakMusaitlik.toplamOrtakGun);
+          const minHedef = Math.min(birlikteHedefiHesapla(kural, ortalamaNobet), ortakMusaitlik.toplamOrtakGun);
 
           // WE/WD dengesini koru - ortak günlerden WE ve WD seç
           const ortakWEGunleri = [...ortakMusaitlik.ortakGunler.cum, ...ortakMusaitlik.ortakGunler.cmt, ...ortakMusaitlik.ortakGunler.pzr];
@@ -9682,6 +9745,13 @@
         const { a } = sirali[sec.selectedIndex];
         const aylar = a.kayitli_aylar || [];
         const aylik = a.aylik_gerceklesen_hedef || {};
+        let rotasyon = '';
+        if (a.besinci_nobet_yuku === null) {
+          rotasyon = 'Son 12 ay için nöbet günleri kaydedilmemiş. Bu kişi ekip ortalamasında değerlendirilir.';
+        } else if (Number.isFinite(a.besinci_nobet_yuku)) {
+          rotasyon = `Son 12 ayın kayıtlarında 5 veya daha fazla nöbet tutulan ayların ağırlıklı oranı %${sayi(a.besinci_nobet_yuku)}. Önceki ay iki kez sayılır.`;
+          if (a.son_besinci_nobet_ay_farki) rotasyon += ` En son ${sayi(a.son_besinci_nobet_ay_farki)} ay önce 5 nöbete ulaştı.`;
+        }
         const satir = (t, baslik) => {
           const alt = a.telafi_tercihleri?.[t];
           let tercih = '';
@@ -9699,6 +9769,7 @@
           <p>Grup <b>${escapeHtml(a.adalet_grubu)}</b> · Katsayı ${sayi(a.is_yuku_katsayisi)} ·
           ${aylar.length ? 'Kayıtlı aylar ' + aylar.map(m => escapeHtml(AY_ISIMLERI[m])).join(', ') : 'Kayıtlı ay listesi yok'}</p>
           ${!a.gecmis_kullanildi ? `<p class="help">${escapeHtml(a.aciklama)}</p>` : ''}
+          ${rotasyon ? `<p class="help"><b>5. nöbet rotasyonu:</b> ${rotasyon}</p>` : ''}
           <div class="table-responsive"><table class="custom-table">
           <thead><tr><th>Gün tipi</th><th>Geçmiş</th><th>Ay ort.</th><th>Önceki fark</th><th>Aday gün</th><th>Bu ay</th><th>Yeni fark</th><th>Tercih / durum</th></tr></thead>
           <tbody>${GUN_TIPLERI.map(t => satir(t, adlar[t])).join('')}${satir('toplam', 'Nöbet sayısı')}${satir('saat', 'Saat')}</tbody></table></div>
@@ -11217,9 +11288,10 @@
         if (grupUyeleri.length < 2) return;
 
         // Grubun minimum hedefi (en az hedefi olan kadar birlikte tutulabilir)
-        const grupHedef = Math.min(...grupUyeleri.map(p => {
+        const enAzNobet = Math.min(...grupUyeleri.map(p => {
           return GUN_TIPLERI.reduce((s, t) => s + (p.hedef?.[t] || 0), 0);
         }));
+        const grupHedef = Math.min(enAzNobet, birlikteHedefiHesapla(kural, enAzNobet));
 
         // Grubun birlikte tuttuğu günleri bul
         let birlikteGunSayisi = 0;
@@ -11651,11 +11723,14 @@
           ? birlikteGrupAnahtari(g.personel_ids) === anahtar
           : Array.isArray(g.kisiler) && g.kisiler.length === ids.length &&
             adlar.every(ad => g.kisiler.includes(ad) && personelListesi.filter(p => p.ad === ad).length === 1));
-        const hedef = Number.isInteger(grup?.hedef_gun_sayisi)
+        const otomatikHedef = Number.isInteger(grup?.hedef_gun_sayisi)
           ? grup.hedef_gun_sayisi
           : Math.min(...uyeler.map(p => GUN_TIPLERI.reduce((s, t) => s + (Number(p?.hedef?.[t]) || 0), 0)));
+        const hedef = birlikteHedefiHesapla(kural, otomatikHedef);
         const gunler = gercekGunler?.[anahtar]?.gunler || [];
         const detay = [];
+        const secim = kuralPolitikaAlanlari(kural).hedefGunSayisi;
+        if (secim) detay.push(secim === 'hepsi' ? 'Hepsi' : 'Seçilen hedef');
         if (gercekGunler) {
           gerceklesen += gunler.length;
           hedefteKarsilanan += Math.min(gunler.length, hedef);
@@ -14017,23 +14092,30 @@
       return { atanan, kisiAtama, siraliGorevler };
     }
 
-    function cizelgeGecmisKayitlariniOlustur(liste, yil, ay) {
+    function cizelgeGecmisKayitlariniOlustur(liste, yil, ay, boslariAtla = false) {
       const gunSayisi = getGunSayisi(yil, ay);
+      const sutunlar = liste?.siraliGorevler || gorevler;
       const kayitlar = Object.fromEntries(personelListesi.map(p => [String(p.id), {
-        ...Object.fromEntries(GUN_TIPLERI.map(tip => [tip, 0])), gorevler: {}
+        ...Object.fromEntries(GUN_TIPLERI.map(tip => [tip, 0])), gorevler: Object.create(null)
       }]));
+      if (sutunlar.length !== gorevler.length || Object.keys(kayitlar).length !== personelListesi.length) {
+        throw new Error('Görev sütunları veya personel kimlikleri doğrulanamadı.');
+      }
       for (let gun = 1; gun <= gunSayisi; gun++) {
         const gorulen = new Set();
-        for (let slot = 0; slot < gorevler.length; slot++) {
+        const tip = getGunTipi(yil, ay, gun);
+        for (let slot = 0; slot < sutunlar.length; slot++) {
           const pid = liste?.atanan?.[gun]?.[slot];
+          // Excel kısmi çizelgeleri de gösterir. Geçmiş kaydı tam liste gerektirir.
+          if (boslariAtla && pid == null) continue;
           const kisi = String(pid);
-          if (pid === undefined || !Object.hasOwn(kayitlar, kisi) || gorulen.has(kisi)) {
-            throw new Error('Geçmişe yalnız eksiksiz ve geçerli çizelge kaydedilebilir.');
+          if (pid == null || !Object.hasOwn(kayitlar, kisi) || gorulen.has(kisi)) {
+            throw new Error(boslariAtla ? 'Çizelgede geçersiz veya mükerrer atama var.'
+              : 'Geçmişe yalnız eksiksiz ve geçerli çizelge kaydedilebilir.');
           }
           gorulen.add(kisi);
-          const tip = getGunTipi(yil, ay, gun);
           kayitlar[kisi][tip]++;
-          const gorev = gorevler[slot].baseName || gorevler[slot].ad.replace(/ #\d+$/, '');
+          const gorev = sutunlar[slot].baseName || sutunlar[slot].ad.replace(/ #\d+$/, '');
           kayitlar[kisi].gorevler[gorev] = (kayitlar[kisi].gorevler[gorev] || 0) + 1;
         }
       }
@@ -14350,7 +14432,9 @@
 
         // Grubun minimum hedefi
         const ortalamaNobet = Math.ceil((gunSayisi * parseInt(document.getElementById('inp-gunluk').value || 8)) / personelListesi.length);
-        const minHedef = Math.min(ortalamaNobet, ortakMusaitlik.toplamOrtakGun);
+        const enAzNobet = Math.min(...kisiler.map(p => p.hedef
+          ? GUN_TIPLERI.reduce((s, t) => s + (Number(p.hedef[t]) || 0), 0) : ortalamaNobet));
+        const minHedef = Math.min(ortakMusaitlik.toplamOrtakGun, enAzNobet, birlikteHedefiHesapla(kural, enAzNobet));
 
         // WE/WD dengesini koru
         const ortakWEGunleri = [...ortakMusaitlik.ortakGunler.cum, ...ortakMusaitlik.ortakGunler.cmt, ...ortakMusaitlik.ortakGunler.pzr];
@@ -15272,27 +15356,151 @@
       });
     }
 
-    async function listeyiIndir() {
-      if (!hesaplananListe || !cozumGecerliMi()) {
-        if (hesaplananListe) cozumuGecersizKil();
-        alert('Çizelge güncel değil. Listeyi yeniden oluşturun!');
-        return;
+    function nobetExcelOzeti(liste, yil, ay) {
+      const aylik = cizelgeGecmisKayitlariniOlustur(liste, yil, ay, true);
+      const rolAdlari = new Map();
+      const rolEkle = gorev => {
+        const ad = gorevRolAnahtari(gorev);
+        const anahtar = normalizeAd(ad);
+        if (anahtar && !rolAdlari.has(anahtar)) rolAdlari.set(anahtar, ad);
+        return anahtar;
+      };
+      // KVC, Mavi Kod ve Ameliyathane ayrı görevlerdir. Yalnız aynı görevin
+      // fiziksel sütunlarını aynı başlıkta topla.
+      liste.siraliGorevler.forEach(rolEkle);
+      const ayRolleri = [...rolAdlari.keys()];
+      const saatler = GUN_TIPLERI.map(getSaatDeger);
+      const gorevleriEkle = (sayac, gorevler) => {
+        for (const [gorev, sayi] of Object.entries(gorevler)) {
+          const anahtar = rolEkle(gorev);
+          if (anahtar) sayac.set(anahtar, (sayac.get(anahtar) || 0) + sayi);
+        }
+        return sayac;
+      };
+      const adSayilari = new Map();
+      for (const p of personelListesi) {
+        const ad = normalizeAd(p.ad);
+        adSayilari.set(ad, (adSayilari.get(ad) || 0) + 1);
       }
+      const adlar = new Map();
+      let atamaSayisi = 0;
+      const kisiler = personelListesi.map(p => {
+        const ad = adSayilari.get(normalizeAd(p.ad)) > 1 ? `${p.ad} (${p.id})` : p.ad;
+        adlar.set(String(p.id), ad);
+        const buAy = aylik[String(p.id)];
+        // Geçmiş özeti yalnız bu yılın seçili aydan önceki kayıtlarını içerir.
+        const once = gecmisOzetOlustur(p, yil, ay);
+        const ayTipleri = GUN_TIPLERI.map(tip => buAy[tip]);
+        const yilTipleri = GUN_TIPLERI.map(tip => buAy[tip] + once.yillikGerceklesen[tip]);
+        atamaSayisi += ayTipleri.reduce((a, b) => a + b, 0);
+        const ayGorevleri = gorevleriEkle(new Map(), buAy.gorevler);
+        const yilGorevleri = gorevleriEkle(new Map(ayGorevleri), once.gecmisGorevler);
+        let gorevAyi = 1;
+        for (let a = 1; a < ay; a++) {
+          const kayit = p.yillikGecmis?.[yil]?.[a]?.gorevler;
+          if (kayit && Object.values(kayit).some(v => Number.isInteger(Number.parseInt(v, 10)))) gorevAyi++;
+        }
+        return { ad, ayTipleri, yilTipleri, ayGorevleri, yilGorevleri,
+          gunAyi: once.gecmisVeriOzeti.aySayisi + 1, gorevAyi };
+      });
+      const bos = getGunSayisi(yil, ay) * liste.siraliGorevler.length - atamaSayisi;
+      const ozet = yillik => {
+        const roller = yillik ? [...rolAdlari.keys()] : ayRolleri;
+        const basliklar = ['Personel', 'Pzt–Çar', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar',
+          'Nöbet toplamı', 'Saat', ...roller.map(rol => rolAdlari.get(rol)), 'Görev toplamı'];
+        if (yillik) basliklar.push('Gün kaydı (ay)', 'Görev kaydı (ay)');
+        const satirlar = kisiler.map(k => {
+          const tipler = yillik ? k.yilTipleri : k.ayTipleri;
+          const sayac = yillik ? k.yilGorevleri : k.ayGorevleri;
+          const sayilar = roller.map(rol => sayac.get(rol) || 0);
+          const saat = tipler.reduce((s, adet, i) => s + adet * saatler[i], 0);
+          const satir = [k.ad, ...tipler, tipler.reduce((a, b) => a + b, 0), saat,
+            ...sayilar, sayilar.reduce((a, b) => a + b, 0)];
+          if (yillik) satir.push(k.gunAyi, k.gorevAyi);
+          return satir;
+        });
+        const sonGorev = 9 + roller.length;
+        const toplam = basliklar.map((_, i) => i === 0 ? 'Genel toplam'
+          : i < sonGorev ? satirlar.reduce((s, satir) => s + satir[i], 0) : null);
+        return { basliklar, satirlar, toplam, sonGorev, yillik };
+      };
+      return { adlar, bos, yil, ay, aylik: ozet(false), yillik: ozet(true) };
+    }
 
-      // Backend'den gelen Excel URL varsa direkt indir
-      if (window.sonExcelUrl) {
-        window.open(window.sonExcelUrl, '_blank');
-        return;
-      }
+    function nobetExcelOzetSayfasi(workbook, rapor, ozet) {
+      const { yil, ay, bos } = rapor;
+      const { basliklar, satirlar, toplam, sonGorev, yillik } = ozet;
+      const ad = yillik ? 'Yıllık Özet' : 'Aylık Özet';
+      const donem = `${yillik && ay > 1 ? 'Ocak–' : ''}${AY_ISIMLERI[ay]} ${yil}`;
+      const lacivert = 'FF183550', mavi = 'FF245993', yesil = 'FF096B68', mor = 'FF635483';
+      const ws = workbook.addWorksheet(ad, {
+        properties: { tabColor: { argb: yillik ? mor : yesil } },
+        views: [{ state: 'frozen', xSplit: 1, ySplit: 4, showGridLines: false, zoomScale: 85 }],
+        pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+          printTitlesRow: '1:4' }
+      });
+      const son = basliklar.length;
+      const dolgu = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+      const bant = (sira, ilk, bitis, metin, renk, boyut) => {
+        if (ilk !== bitis) ws.mergeCells(sira, ilk, sira, bitis);
+        const hucre = ws.getCell(sira, ilk);
+        hucre.value = metin;
+        hucre.fill = dolgu(renk);
+        hucre.font = { bold: sira !== 2, size: boyut, color: { argb: sira === 2 ? lacivert : 'FFFFFFFF' } };
+        hucre.alignment = { horizontal: sira === 3 ? 'center' : 'left', vertical: 'middle',
+          indent: sira === 3 ? 0 : 1, wrapText: sira === 2 };
+      };
+      bant(1, 1, son, `${ad}    /    ${donem}    ·    ${satirlar.length} kişi${bos ? `    ·    ${bos} boş görev` : ''}`, lacivert, 15);
+      bant(2, 1, son, yillik
+        ? 'Seçili ay bir kez sayılır. Sarı hücreler eksik ay kaydını gösterir. Gün ve görev geçmişi farklıysa toplamlar da farklı olabilir. Saatler güncel ayarlara göredir.'
+        : 'Yalnızca çizelgedeki dolu görevler sayılır. Aynı görevin tüm sütunları birleştirilir. Özel günler seçilen gün tipine göre hesaplanır.',
+        'FFEBF3FA', 10);
+      bant(3, 1, 1, 'Kadro', lacivert, 11);
+      bant(3, 2, 8, 'Gün tipleri ve süre', mavi, 11);
+      bant(3, 9, sonGorev, 'Görev tipleri', yesil, 11);
+      if (yillik) bant(3, sonGorev + 1, son, 'Kayıt kapsamı', mor, 11);
+      [34, 33, 23].forEach((h, i) => { ws.getRow(i + 1).height = h; });
+      basliklar.forEach((baslik, i) => {
+        ws.getColumn(i + 1).width = i === 0 ? 32 : Math.min(32, Math.max(13, baslik.length + 3));
+      });
+      const baslik = ws.addRow(basliklar);
+      baslik.height = 34;
+      baslik.eachCell((hucre, j) => {
+        hucre.fill = dolgu(j === 1 ? lacivert : j <= 8 ? mavi : j <= sonGorev ? yesil : mor);
+        hucre.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+        hucre.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      });
+      satirlar.forEach((satir, i) => {
+        const row = ws.addRow(satir);
+        row.height = 21;
+        row.eachCell((hucre, j) => {
+          const eksik = yillik && j > sonGorev && hucre.value < ay;
+          const vurgu = j === 7 || j === sonGorev;
+          hucre.fill = dolgu(eksik ? 'FFFFE6B2' : j === 7 ? 'FFE4EFFC' : j === sonGorev ? 'FFD9F1E9'
+            : i % 2 ? 'FFF2F6FA' : 'FFFFFFFF');
+          hucre.font = { bold: vurgu, size: 10, color: { argb: lacivert } };
+          hucre.alignment = { horizontal: j === 1 ? 'left' : 'center', vertical: 'middle', shrinkToFit: true };
+        });
+      });
+      ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + satirlar.length, column: son } };
+      const alt = ws.addRow(toplam);
+      alt.height = 25;
+      alt.eachCell({ includeEmpty: true }, (hucre, j) => {
+        hucre.fill = dolgu(lacivert);
+        hucre.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        hucre.alignment = { horizontal: j === 1 ? 'left' : 'center', vertical: 'middle' };
+      });
+    }
 
-      // Yoksa yerel olarak oluştur
-      const { yil, ay } = getYilAy();
+    function nobetExcelOlustur(liste, yil, ay) {
       const gunSayisi = getGunSayisi(yil, ay);
-      const { atanan, siraliGorevler } = hesaplananListe;
-
-      // ExcelJS ile Excel oluştur
+      const { atanan, siraliGorevler } = liste;
+      const rapor = nobetExcelOzeti(liste, yil, ay);
       const workbook = new ExcelJS.Workbook();
-      const ws = workbook.addWorksheet('Nöbet Listesi');
+      const ws = workbook.addWorksheet('Nöbet Listesi', {
+        views: [{ state: 'frozen', xSplit: 2, ySplit: 1, zoomScale: 85 }],
+        pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
+      });
 
       // Başlıklar
       const headers = ['Tarih', 'Gün', ...siraliGorevler.map(g => g.ad)];
@@ -15316,12 +15524,13 @@
         ];
 
         siraliGorevler.forEach((g, idx) => {
-          const pid = atanan[d][idx];
-          const personel = personelListesi.find(p => p.id === pid);
-          rowData.push(personel?.ad || '-');
+          const pid = atanan[d]?.[idx];
+          rowData.push(pid == null ? '-' : rapor.adlar.get(String(pid)) || '-');
         });
 
         const row = ws.addRow(rowData);
+        row.height = 21;
+        row.alignment = { horizontal: 'center', vertical: 'middle', shrinkToFit: true };
 
         // Hafta sonu sarı
         if (tip === 'cmt' || tip === 'pzr') {
@@ -15331,11 +15540,35 @@
 
       // Sütun genişlikleri
       ws.columns.forEach((col, i) => {
-        col.width = i === 0 ? 12 : (i === 1 ? 6 : 20);
+        col.width = i === 0 ? 15 : (i === 1 ? 8 : 27);
       });
+      nobetExcelOzetSayfasi(workbook, rapor, rapor.aylik);
+      nobetExcelOzetSayfasi(workbook, rapor, rapor.yillik);
+      return workbook;
+    }
 
-      // İndir
-      const buffer = await workbook.xlsx.writeBuffer();
+    async function listeyiIndir() {
+      if (!hesaplananListe || !cozumGecerliMi()) {
+        if (hesaplananListe) cozumuGecersizKil();
+        alert('Çizelge güncel değil. Listeyi yeniden oluşturun!');
+        return;
+      }
+      // Kayıttan geri açılan listelerde de üç sayfayı ekrandaki atamalardan üret.
+      const { yil, ay } = getYilAy();
+      const liste = hesaplananListe;
+      let buffer;
+      try {
+        buffer = await nobetExcelOlustur(liste, yil, ay).xlsx.writeBuffer();
+      } catch (hata) {
+        console.error('Nöbet Excel dosyası oluşturulamadı', hata);
+        alert('Excel dosyası oluşturulamadı. ' + (typeof ExcelJS === 'undefined'
+          ? 'Excel bileşeni yüklenmedi. Bağlantınızı kontrol edip sayfayı yenileyin.' : hata.message));
+        return;
+      }
+      if (liste !== hesaplananListe || !cozumGecerliMi()) {
+        alert('Çizelge değişti. Excel dosyasını yeniden indirin.');
+        return;
+      }
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

@@ -2212,6 +2212,79 @@ portalTest('Günlük destek her görevi bir kez sunar, tüm sütunlarını sayar
   assert.equal(await p.evaluate(()=>gorevKisitlamalari.length),12);
 });
 
+portalTest('Birlikte gün hedefi kaydolur, planı geçersiz kılar ve yenilemeden sonra tüm isteklere gider', async t => {
+  const {p, istekler} = await sayfa(t, '/index.html');
+  await p.setViewportSize({width: 1180, height: 960});
+  const ekranAc = () => p.evaluate(async () => {
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('main-app').style.display = 'block';
+    await yukle({yil:2027, ay:1});
+  });
+  await ekranAc();
+  await p.evaluate(() => {
+    document.getElementById('inp-gunluk').value = '3';
+    personelListesi = Array.from({length:7}, (_, i) => normalizeLoadedPersonel({id:i+1, ad:`Test ${i+1}`}));
+    gorevler = ['KVC', 'Mavi Kod', 'Ameliyathane'].map(ad => ({ad, ozel:true}));
+    kurallar = [{tur:'birlikte', kisiler:['6','7'], politika:'hard'}];
+    kuralListesiGuncelle();
+    goStep(4);
+  });
+  const ekle = async (a,b,c = '') => {
+    await p.selectOption('#birlikte-p1',a);
+    await p.selectOption('#birlikte-p2',b);
+    await p.selectOption('#birlikte-p3',c);
+    await p.click('button[onclick="kuralEkle(\'birlikte\')"]');
+  };
+  await ekle('1','2');
+  await ekle('3','4','5');
+  const ikili = p.getByRole('combobox', {name:'Test 1 + Test 2 birlikte nöbet hedefi'});
+  const uclu = p.getByRole('combobox', {name:'Test 3 + Test 4 + Test 5 birlikte nöbet hedefi'});
+  assert.equal(await p.locator('#birlikte-liste select').count(), 2);
+  assert.match(await p.locator('#birlikte-liste li').first().innerText(), /Zorunlu kural/);
+  assert.equal(await ikili.inputValue(), '');
+  assert.equal(await ikili.locator('option').count(), 33);
+  await p.evaluate(() => {
+    hedeflerImzasi = cozumGirdiImzasiOlustur();
+    aktifPlanHash = 'eski';
+    aktifPlanKontrati = {plan_hash:'eski'};
+  });
+  assert.equal(await p.evaluate(() => hedeflerBayatMi()), false);
+  await ikili.selectOption('hepsi');
+  assert.deepEqual(await p.evaluate(() => [hedeflerBayatMi(), aktifPlanHash, aktifPlanKontrati]), [true,null,null]);
+  await uclu.selectOption('3');
+  const kayit = () => p.evaluate(() => JSON.parse(localStorage.getItem(getStorageKey('LOCAL',2027,1))).kurallar);
+  assert.deepEqual((await kayit()).map(k => k.hedefGunSayisi), [undefined,'hepsi',3]);
+  await p.reload();
+  await ekranAc();
+  assert.equal(await ikili.inputValue(), 'hepsi');
+  assert.equal(await uclu.inputValue(), '3');
+  const giden = await p.evaluate(async () => {
+    const sonuc = {};
+    const dur = new Error('Test çözüm isteğini yakaladı');
+    authFetch = async (adres, ayar) => {
+      sonuc[adres.split('/').pop()] = JSON.parse(ayar.body).kurallar;
+      if (adres === BACKEND_URL_ORTOOLS) throw dur;
+      return {ok:true,status:200,json:async()=>({basari:true,durum:'FEASIBLE'})};
+    };
+    await hedefHesaplaOrtools();
+    try { await listeOlusturOrtools(2027,1,31,2,3); } catch (e) { if (e !== dur) throw e; }
+    sonuc.nobet_dagit = (await listeOlusturEskiBackend(2027,1,31,2,3)).kurallar;
+    return sonuc;
+  });
+  for (const ad of ['nobet_hedef_hesapla','nobet_kapasite','nobet_coz','nobet_dagit']) {
+    assert.deepEqual(giden[ad].map(k => k.hedefGunSayisi), [undefined,'hepsi',3], ad);
+    assert.equal(giden[ad][0].politika, 'hard');
+    const grup = giden[ad][2];
+    const uyeler = ad === 'nobet_dagit' ? ['Test 3','Test 4','Test 5'] : ['3','4','5'];
+    assert.deepEqual(grup.kisiler ?? [grup.p1,grup.p2,grup.p3], uyeler, ad);
+  }
+  await ikili.selectOption('');
+  const son = await kayit();
+  assert.equal(Object.hasOwn(son[1], 'hedefGunSayisi'), false);
+  assert.equal(son[2].hedefGunSayisi, 3);
+  assert.deepEqual(istekler, []);
+});
+
 portalTest('Kısıt sayısı hedef, kapasite ve çözüm isteklerine aynı gider, görsel sıra ayrı kalır', async t => {
   const p = await kisitEkrani(t);
   await p.selectOption('#kisitlama-personel','1');

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import Any, List, Dict, Set, Tuple
 from ekip_destegi import ekip_destek_puani, ekip_destek_raporu, ekip_gruplari
+from nobet_dengesi import gorev_yuku_cezasi, tercih_puani
 import time
 import math
 
@@ -68,6 +69,7 @@ class _SolveContext:
     penalties: List
     birlikte_gunleri: List
     eliminated_vars: int
+    tercih_puani: Any = None
     destek_puani: Any = None
     unsat_registry: Any = None
 
@@ -773,6 +775,7 @@ class NobetSolver:
             )
             hedef_toplamlari = self._birlikte_hedef_toplamlari(valid_ids)
             hedef_minimumu = min(hedef_toplamlari) if hedef_toplamlari else 0
+            grup_hedefi = kural.birlikte_hedefi(hedef_minimumu)
             # Hedef, takvim veya iskelet tarafından kırpılmaz. Ortak
             # günlere ait her zorunlu sınır ayrı bir gerekli koşuldur.
             ortak = {
@@ -792,19 +795,40 @@ class NobetSolver:
                     tip_sinirlari[tip] = min(tip_sinirlari[tip], tipler.get(tip, 0) + tolerans)
 
             sinirlar = [
-                (hedef_minimumu, ''),
+                (hedef_minimumu, 'En düşük kişi hedefi ortak nöbet sayısını sınırlıyor.'
+                 if grup_hedefi > hedef_minimumu else ''),
                 (len(ortak_musait), 'Ortak müsait günler yetersiz.'),
                 (len(ortak_uygun_gunler), 'Görev ailesi, yetki, manuel atama veya ayrı tutma kuralı ortak günleri sınırlıyor.'),
                 (maksimum_ortak_gun_sayisi, 'Ara gün kuralı ortak nöbet sayısını sınırlıyor.'),
                 (sum(tip_sinirlari.values()), 'Üyelerin gün tipi kotaları ortak nöbet sayısını sınırlıyor.'),
             ]
+            # Örneğin tek KVC sütununda iki kişi aynı gün nöbet tuttuğunda
+            # en az biri başka bir görevde olmalı. Planın zorunlu rol alt
+            # sınırları her üyeye kaç böyle gün kaldığını da sınırlar.
+            if self._plan_aktif_mi():
+                tolerans = self._plan_gorev_kota_toleransi()
+                for rol, slotlar in self.role_slots.items():
+                    diger_ihtiyac = len(valid_ids) - len(slotlar)
+                    if diger_ihtiyac <= 0:
+                        continue
+                    kalan = 0
+                    for pid, toplam in zip(valid_ids, hedef_toplamlari):
+                        kota = self.hedefler.get(pid, {}).get('gorev_kotalari', {}).get(rol, 0)
+                        kalan += max(0, toplam - max(0, kota - tolerans))
+                    sinirlar.append((
+                        kalan // diger_ihtiyac,
+                        f'{rol} için {len(slotlar)} sütun var. Her ortak günde en az '
+                        f'{diger_ihtiyac} kişi başka görevde olmalı. Kotalara göre diğer '
+                        f'görevlerde en fazla {kalan} atama yapılabilir.',
+                    ))
             ust_sinir, neden = min(sinirlar, key=lambda satir: satir[0])
-            if len(uyumlu_gunler) < ust_sinir and not neden:
+            if len(uyumlu_gunler) < min(grup_hedefi, ust_sinir) and not neden:
                 neden = 'Diğer atamalarla birlikte bu üst sınıra ulaşılabileceği kanıtlanmadı.'
             birlikte_gruplar.append({
                 'kisiler': [self.personeller[pid].ad for pid in valid_ids],
                 'personel_ids': valid_ids,
-                'hedef_gun_sayisi': hedef_minimumu,
+                'hedef_gun_sayisi': grup_hedefi,
+                'hedef_secimi': kural.hedef_gun_sayisi,
                 'hedef_minimumu': hedef_minimumu,
                 'ortak_kapasite': ortak,
                 'ortak_musait_gun_sayisi': len(ortak_musait),
@@ -815,10 +839,10 @@ class NobetSolver:
                 'ortak_uygun_gun_sayisi': len(ortak_uygun_gunler),
                 'maksimum_ortak_gun_sayisi': ust_sinir,
                 'hedef_kapasiteyle_sinirlandi': False,
-                'hedef_kapasiteyi_asiyor': ust_sinir < hedef_minimumu,
+                'hedef_kapasiteyi_asiyor': ust_sinir < grup_hedefi,
                 'hedef_fiziksel_olarak_uygulanabilir': (
-                    True if len(uyumlu_gunler) == hedef_minimumu
-                    else False if ust_sinir < hedef_minimumu else None
+                    True if len(uyumlu_gunler) >= grup_hedefi
+                    else False if ust_sinir < grup_hedefi else None
                 ),
                 'gunler': uyumlu_gunler,
                 'uyumlu_gun_sayisi': len(uyumlu_gunler),
@@ -2141,8 +2165,9 @@ class NobetSolver:
                 if len(valid_ids) < 2:
                     continue
                 ortak_gunler = self._birlikte_uygun_gunleri(valid_ids)
-                hedef = min(self._birlikte_hedef_toplamlari(valid_ids))
-                if self._birlikte_maksimum_kapasite(valid_ids, ortak_gunler) < hedef:
+                en_az = min(self._birlikte_hedef_toplamlari(valid_ids))
+                hedef = kural.birlikte_hedefi(en_az)
+                if min(en_az, self._birlikte_maksimum_kapasite(valid_ids, ortak_gunler)) < hedef:
                     dusuk_ortaklik.append({
                         'kisi_sayisi': len(valid_ids),
                         'ortak_gun': len(ortak_gunler),
@@ -2692,12 +2717,19 @@ class NobetSolver:
         plan_gun_tipi_tol = self._plan_gun_tipi_toleransi()
         plan_gorev_tol = self._plan_gorev_kota_toleransi()
         
-        # S1. Gorev kotalari ? HARD ust sinir + SOFT eksik cezasi
+        # S1. Görev kotaları ve kişiye göre aylık görev dengesi
+        gorev_yukleri = []
         for p in self.personel_listesi:
             hedef = self.hedefler.get(p.id, {})
             gorev_kotalari = hedef.get('gorev_kotalari', {})
+            rol_sayilari = {}
             for role, slot_list in self.role_slots.items():
                 role_atama = sum(x[p.id, g, s] for g in range(1, self.gun_sayisi + 1) for s in slot_list)
+                adil_slotlar = [s for s in slot_list if self.gorevler[s].adalet_hesabina_dahil]
+                if adil_slotlar:
+                    rol_sayilari[role] = role_atama if len(adil_slotlar) == len(slot_list) else sum(
+                        x[p.id, g, s] for g in range(1, self.gun_sayisi + 1) for s in adil_slotlar
+                    )
                 # Kapasite, kısmi çözüm ve plan toleransları dahil tüm yollarda
                 # aynı görevin bütün sütunlarını ve manuel atamalarını say.
                 if role in p.yedek_sinirlari:
@@ -2739,6 +2771,10 @@ class NobetSolver:
                 model.Add(eksik >= kota - role_atama)
                 slot_agirlik = self.slot_agirliklari.get(role, 1)
                 penalties.append(eksik * WEIGHT_GOREV_KOTA * slot_agirlik * plan_penalty_multiplier)
+            if self.kurum_profili == 'genel' and not p.esitlemeden_muaf:
+                gorev_yukleri.extend(gorev_yuku_cezasi(model, p.id, rol_sayilari, self.gun_sayisi))
+        if gorev_yukleri:
+            penalties.append(sum(gorev_yukleri) * WEIGHT_GOREV_KOTA)
         
         # S2. Gun tipi kotalari
         for p in self.personel_listesi:
@@ -2897,6 +2933,7 @@ class NobetSolver:
         # farklı slotlara atanması başarıdır. H1 ve H3 nedeniyle bir günde
         # aynı grup için en fazla bir aile eşleşebilir. Kısmi çiftler puan almaz.
         birlikte_gunleri = []
+        oncelikli_gruplar, otomatik_gruplar = [], []
         for idx, kural in enumerate(self.kurallar):
             if (kural.tur != 'birlikte' or str(kural.politika).strip().lower() != 'soft'
                     or kural.asla_gevsetme):
@@ -2926,7 +2963,12 @@ class NobetSolver:
                 if not collect_unsat_core:
                     model.Add(sum(eslesmeler) <= hedef)
                 # Tek geçişli modda da aynı grup başarısı değerlendirilir.
-                penalties.append((hedef - sum(eslesmeler)) * 6000)
+                puan = kural.birlikte_puani(model, sum(eslesmeler), idx)
+                if kural.hedef_gun_sayisi is not None:
+                    oncelikli_gruplar.append(puan)
+                else:
+                    otomatik_gruplar.append(puan)
+                penalties.append((min(hedef, kural.birlikte_hedefi(hedef)) - puan) * 6000)
         
         # S5. Homojen dağılım - Nöbetleri ay geneline yay (haftada ~1 nöbet hedefi)
         # Mazeretler izin veriyorsa yay, vermiyorsa sıkışık tutulabilir
@@ -3162,6 +3204,9 @@ class NobetSolver:
             cp=cp, model=model, x=x, kisi_gun_atama=kisi_gun_atama,
             bos_slotlar=bos_slotlar, penalties=penalties,
             birlikte_gunleri=birlikte_gunleri,
+            tercih_puani=(tercih_puani(oncelikli_gruplar, otomatik_gruplar, self.gun_sayisi,
+                                      gorev_yukleri, self.slot_sayisi)
+                          if oncelikli_gruplar or gorev_yukleri else None),
             destek_puani=destek_puani,
             eliminated_vars=eliminated_vars,
             unsat_registry=unsat_registry,
@@ -3264,7 +3309,7 @@ class NobetSolver:
         }
 
     def _solve(self, context: _SolveContext, deadline=None):
-        """Sırayla boşlukları, tam grup günlerini ve diğer tercihleri iyileştir.
+        """Sırayla doluluğu, ortak günlerle görev dengesini ve diğer tercihleri iyileştir.
 
         Geçişler tek bir zaman bütçesini paylaşır. Her aşamada son geçerli
         çözüm korunur. Hiçbir gruba ayrı bir zorunlu alt sınır eklenmez.
@@ -3305,34 +3350,35 @@ class NobetSolver:
         stats['cozum_asamasi'] = 'doluluk'
         self._tier1_bosluk_istatistikleri = stats
         self._kalite_solver_status = 'SKIPPED'
-        if context.birlikte_gunleri:
-            stats['birlikte_solver_status'] = 'SKIPPED'
+        # Birlikte grubu olmayan listelerde de aynı görev dengesini ara.
+        asama = 'birlikte' if context.birlikte_gunleri else 'gorev_dengesi'
+        agirlikli = context.tercih_puani is not None
+        tercih_var = bool(context.birlikte_gunleri) or agirlikli
+        if tercih_var:
+            stats[f'{asama}_solver_status'] = 'SKIPPED'
         if context.destek_puani is not None:
             stats['ekip_destek_durumu'] = 'SKIPPED'
         if status not in valid or (count and status != cp.OPTIMAL):
             return best, status
         model.Add(bosluk == count)
 
-        if context.birlikte_gunleri and time.monotonic() < deadline:
-            # Eşit dolulukta her tam grup-gün tam bir puan alır. Kalan
-            # sürenin en az yarısı iskelet, dağılım ve diğer tercihlere kalır.
-            birlikte = sum(context.birlikte_gunleri)
-            model.Maximize(birlikte)
+        if tercih_var and time.monotonic() < deadline:
+            tercih = context.tercih_puani if agirlikli else sum(context.birlikte_gunleri)
+            model.Maximize(tercih)
             candidate, code = solve(share=0.5, previous=best)
             stats.update({
-                'birlikte_solver_status': candidate.StatusName(code),
-                'birlikte_solver_wall_time_s': round(candidate.WallTime(), 3),
-                'birlikte_ust_sinir': (
+                f'{asama}_solver_status': candidate.StatusName(code),
+                f'{asama}_solver_wall_time_s': round(candidate.WallTime(), 3),
+                (f'{asama}_puan_ust_sinir' if agirlikli else 'birlikte_ust_sinir'): (
                     math.floor(candidate.BestObjectiveBound() + 1e-6) if code in valid else None
                 ),
             })
-            if code in valid and candidate.Value(birlikte) >= best.Value(birlikte):
+            if code in valid and candidate.Value(tercih) >= best.Value(tercih):
                 best, status = candidate, code
-                stats['cozum_asamasi'] = 'birlikte'
-            # Tek bir grubun hangi günlerde çalışacağı serbest kalır.
-            model.Add(birlikte >= best.Value(birlikte))
+                stats['cozum_asamasi'] = asama
+            model.Add(tercih >= best.Value(tercih))
 
-        # Yalnız aynı dolulukta ve birlikte gün sayısını azaltmadan iyileştir.
+        # Yalnız aynı dolulukta ve tercih puanını azaltmadan iyileştir.
         # Bir destekçi çıkmayan gün hiçbir aşamada çizelgeyi geçersiz kılmaz.
         if context.destek_puani is not None and time.monotonic() < deadline:
             puan = context.destek_puani
@@ -3580,6 +3626,7 @@ class NobetSolver:
                     status == cp.OPTIMAL
                     and minimum_bosluk_status == 'OPTIMAL'
                     and self._tier1_bosluk_istatistikleri.get('birlikte_solver_status', 'OPTIMAL') == 'OPTIMAL'
+                    and self._tier1_bosluk_istatistikleri.get('gorev_dengesi_solver_status', 'OPTIMAL') == 'OPTIMAL'
                     and self._tier1_bosluk_istatistikleri.get('ekip_destek_durumu', 'OPTIMAL') == 'OPTIMAL'
                     and kalite_solver_status == 'OPTIMAL'
                 )
@@ -3687,6 +3734,9 @@ class NobetSolver:
         if self._tier1_bosluk_istatistikleri is not None:
             if context.birlikte_gunleri:
                 istatistikler['birlikte_bulunan'] = int(solver.Value(sum(context.birlikte_gunleri)))
+            if context.tercih_puani is not None:
+                asama = 'birlikte' if context.birlikte_gunleri else 'gorev_dengesi'
+                istatistikler[f'{asama}_puan'] = int(solver.Value(context.tercih_puani))
             istatistikler['kalite_solver_status'] = kalite_solver_status
             istatistikler.update(self._tier1_bosluk_istatistikleri)
         return SolverSonuc(basarili=True, atamalar=atamalar, istatistikler=istatistikler,

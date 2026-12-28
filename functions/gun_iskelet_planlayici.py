@@ -160,8 +160,8 @@ class GunIskeletPlanlayici:
                 ciftler.add((p1, p2))
         return ciftler
 
-    def _birlikte_gruplari_hazirla(self) -> List[List[int]]:
-        gruplar: List[List[int]] = []
+    def _birlikte_gruplari_hazirla(self) -> List[Tuple[SolverKural, List[int]]]:
+        gruplar = []
         for kural in self.kurallar:
             if kural.tur != "birlikte":
                 continue
@@ -171,7 +171,13 @@ class GunIskeletPlanlayici:
                 if matched is not None and matched not in valid_ids:
                     valid_ids.append(matched)
             if len(valid_ids) >= 2:
-                gruplar.append(valid_ids)
+                gruplar.append((kural, valid_ids))
+        if any(k.hedef_gun_sayisi is not None for k, _ in gruplar):
+            # Önce zorunlu gruplar, sonra seçilenler ve otomatik tercihler.
+            gruplar.sort(key=lambda item: (
+                item[0].politika == "soft" and not item[0].asla_gevsetme,
+                item[0].hedef_gun_sayisi is None,
+            ))
         return gruplar
 
     def _manuel_gunleri_uygula(self) -> None:
@@ -499,19 +505,29 @@ class GunIskeletPlanlayici:
         return True
 
     def _birlikte_gunlerini_yerlestir(self) -> None:
-        for grup in self.birlikte_gruplari:
+        for kural, grup in self.birlikte_gruplari:
+            hedef = kural.birlikte_hedefi(min(
+                self.kalan_toplam[pid] + len(self.planlanan_gunler[pid]) for pid in grup
+            ))
             if len(grup) > self.gunluk_kapasite:
                 self.birlikte_raporu.append({
                     "kisiler": grup,
-                    "hedef": 0,
+                    "hedef": hedef,
                     "yerlesen": [],
                     "uyari": "Grup boyutu günlük kapasiteyi aşıyor.",
                 })
                 continue
 
-            hedef = min(self.kalan_toplam.get(pid, 0) for pid in grup)
-            yerlesen: List[int] = []
-            while len(yerlesen) < hedef:
+            # Sabit atama veya önceki bir grup isteği zaten karşılamış olabilir.
+            yerlesen = sorted(
+                gun for gun in set.intersection(*(self.planlanan_gunler[pid] for pid in grup))
+                if not any((pid, gun) in self.birlikte_istisna_set for pid in grup)
+                and len({
+                    self.role_families[self.personel_rol_gunleri[pid][gun]]
+                    for pid in grup if gun in self.personel_rol_gunleri[pid]
+                }) <= 1
+            )
+            while len(yerlesen) < hedef and all(self.kalan_toplam[pid] > 0 for pid in grup):
                 adaylar = self._birlikte_adaylari(grup)
                 if not adaylar:
                     adaylar = self._birlikte_adaylari(grup, allow_equivalent=True)
@@ -535,7 +551,7 @@ class GunIskeletPlanlayici:
                 "hedef": hedef,
                 "yerlesen": yerlesen,
                 "uyari": (
-                    None if len(yerlesen) == hedef else
+                    None if len(yerlesen) >= hedef else
                     f"Birlikte hedefi tam karşılanamadı ({len(yerlesen)}/{hedef})."
                 ),
             })

@@ -5,7 +5,7 @@ Tüm solver modülleri tarafından paylaşılan dataclass'lar burada tanımlıd�
 
 from dataclasses import asdict, dataclass, field
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Union
 
 
 # ============================================
@@ -64,6 +64,10 @@ class SolverPersonel:
     ikinci_tasma_gorevi: Optional[str] = None
     # None = kapalı. Boş tuple = görev fark etmez. Diğerleri tercih sırasındaki roller.
     ekip_destegi: Optional[tuple[str, ...]] = None
+    # Son 12 aydaki kayıtların ağırlıklı 5+ nöbet yüzdesi. None = veri yok.
+    besinci_nobet_yuku: Optional[int] = None
+    # Eşit yüzdelerde son 5+ nöbetli aydan beri geçen süre (1–12 ay).
+    son_besinci_nobet_ay_farki: Optional[int] = None
 
 
 def kisit_nobet_araligi(kisit):
@@ -146,6 +150,32 @@ class SolverKural:
     kisiler: List[int] = field(default_factory=list)
     politika: str = "kullanici_onayli"
     asla_gevsetme: bool = False
+    hedef_gun_sayisi: Optional[Union[int, str]] = None
+
+    def __post_init__(self):
+        # Yalnız tercihlerde sayı veya "hepsi" seçilebilir. Eski kayıtlarda
+        # alan yoktur ve otomatik hedef kullanılır.
+        ham = str(self.hedef_gun_sayisi).strip().lower()
+        self.hedef_gun_sayisi = None
+        if self.tur != 'birlikte' or self.politika != 'soft' or self.asla_gevsetme:
+            return
+        if ham == 'hepsi':
+            self.hedef_gun_sayisi = ham
+        elif re.fullmatch(r'[0-9]{1,2}', ham) and 1 <= int(ham) <= 31:
+            self.hedef_gun_sayisi = int(ham)
+
+    def birlikte_hedefi(self, uye_minimumu: int) -> int:
+        """İstenen sayı kapasiteden ayrı raporlanır."""
+        return self.hedef_gun_sayisi if isinstance(self.hedef_gun_sayisi, int) else uye_minimumu
+
+    def birlikte_puani(self, model, ortak_gunler, indeks):
+        """Ek ortak günleri engellemeden sayısal hedefe kadar puan ver."""
+        if not isinstance(self.hedef_gun_sayisi, int):
+            return ortak_gunler
+        puan = model.NewIntVar(0, self.hedef_gun_sayisi, f'birlikte_puan_{indeks}')
+        model.AddMinEquality(puan, [ortak_gunler, self.hedef_gun_sayisi])
+        return puan
+
 
 @dataclass
 class SolverAtama:
