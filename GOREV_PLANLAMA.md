@@ -136,14 +136,14 @@ kişilere dağıtmaya çalışır. Öncelik verdiğiniz ortak günler bu dağıl
 
 Excel’de sonradan yaptığınız değişiklikleri almak için **Listeyi Oluştur**’a tekrar basmayın.
 Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda önceki çözüm olmasa da
-**Excel’den yapıştır**’ı kullanabilirsiniz.
+**Excel’den yapıştır veya yükle** seçeneğini kullanabilirsiniz.
 
 1. Excel’in **Nöbet Listesi** sayfasında ayın tamamını kopyalayın. **Tarih, Gün ve görevler**
    birlikte seçilirse tarihler denetlenir. Yalnızca isimleri de kopyalayabilirsiniz:
    ilk satır ayın 1. günü, sütunlar ekranda yazan görev sırası kabul edilir. Başlık satırı isteğe
    bağlıdır; eklerseniz görev sırası da kontrol edilir. Özetleri eklemeyin.
    Aynı isimli kişilerde Excel’deki parantezli kimliği koruyun.
-2. **Excel’den yapıştır → Ctrl+V → Kontrol et ve önizle** ile taslağı açın.
+2. **Excel’den yapıştır veya yükle → Ctrl+V → Kontrol et ve önizle** ile taslağı açın.
    Ekrandaki mevcut tam listeyi kullanacaksanız doğrudan **Listeyi düzenle**’yi seçin.
 3. Bir ismi diğerinin üzerine sürükleyin veya iki hücreye sırayla dokunun. Tarihi satır,
    görevi sütun belirler. Yeşil hücreler değişen yerleri gösterir. **Geri al** son işlemi
@@ -156,19 +156,22 @@ Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda 
    İptal ederseniz taslak açık kalır. Onay, otomatik planlamanın ara gün kuralını değiştirmez.
    **Listeye uygula** düzenlenen çizelgeyi dönem kaydına alır.
    Çözücüyü yeniden çalıştırmaz. Hedefleri ve geçmişi değiştirmez. Önizlemeden indirilen Excel dosyaları artık bu listeyi kullanır.
-5. **Geçmişe kaydet** ile onaylayın. O ayın gün ve görev sayıları son listeyle değiştirilir;
-   ikinci kez kaydetmek sayıları artırmaz. Listede daha sonra değişiklik yaparsanız geçmişi
+5. **Geçmişe kaydet** ile onaylayın. O ayın günlük nöbetleri ve görev sayıları son listeyle güncellenir.
+   İkinci kez kaydetmek sayıları artırmaz. Listede daha sonra değişiklik yaparsanız geçmişi
    de güncellemek için tekrar **Geçmişe kaydet**’i kullanın.
 
 ## 6. Önizleme bölümünden Excel indirme
 
 ### Nöbetler ve mazeretler aynı takvimde
 
-1. **Excel’den yapıştır** ile düzenlediğiniz aylık nöbet tablosunu girip **Kontrol et ve önizle**’yi seçin.
-   Ekrandaki listeyle çalışıyorsanız **Listeyi düzenle**’yi açın.
-2. Gerekli değişiklikleri yapın. Kırmızı çakışmaları giderdikten sonra **Çalışma listesi indir**’i seçin.
+1. **Excel’den yapıştır veya yükle** ile son nöbet listenizi açın. XLSX veya XLSM dosyasında
+   **Nöbet Listesi** sayfası otomatik okunur. İsterseniz tabloyu yapıştırıp **Kontrol et ve önizle**’yi
+   seçin. Güncel bir çözüm bulunmuyorsa **Çalışma listesi indir** de bu pencereyi açar.
+2. Önizlemede **Çalışma listesi indir**’i seçin. Nöbetler 4. adımdaki güncel işaretlerle birleştirilir.
+   Görev kısıtı, mazeret veya benzeri bir kural çakışması varsa uyarıları inceleyip yalnızca çıktı için
+   devam edebilirsiniz. Eksik, tanınmayan, belirsiz veya aynı gün tekrarlanan kişileri önce düzeltin.
    Bu düğme açık taslağı kullanır. İndirmek için **Listeye uygula**’ya basmanız gerekmez.
-   Taslağı kaydetmek isterseniz indirdikten sonra **Listeye uygula**’yı seçin.
+   Taslağı kaydetmek isterseniz kritik çakışmaları giderip **Listeye uygula**’yı seçin.
 3. **Mazeret** alanı boş gelir. Bu şekilde bırakırsanız mazeret günleri yalnızca `#FFC000` dolguyla
    gösterilir. İsterseniz alana `MZ` gibi bir metin de yazabilirsiniz. Nöbet için `08:00-08:00`,
    yıllık izin için `Yİ` ve nöbet izni için `Nİ` hazır gelir. Varsa eğitim ve rapor metinlerini de
@@ -177,7 +180,13 @@ Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda 
    Nöbetlerle birlikte 4. adımdaki güncel çizelgenin işaretleri kullanılır. Çizelgeye yansımayan
    portal bildirimleri eklenmez. Mazeret gününe onaylı nöbet denk gelirse nöbet saati renkli hücrede görünür.
 
-6. adımın ana ekranındaki **Çalışma listesi indir** doğrudan önizlemedeki listeyi kullanır.
+**Geçmişe kaydet** artık kişi toplamlarıyla birlikte günlük nöbetleri de arşivler. Mazeretler değişince
+aktif çözüm geçersiz olsa bile **Geçmişteki nöbetleri önizle** ile eski atamaları güncel işaretlerle
+inceleyebilirsiniz. Bu işlem yeni bir çözüm oluşturmaz. Eski sürümde yalnızca toplamlar kaldıysa
+aynı döneme ve kişilere ait cihaz yedeği varsa **Önceki taslağı önizle** seçeneği sunulur.
+Güncel listeniz farklıysa son Excel dosyanızı seçin.
+
+6. adımın ana ekranındaki **Çalışma listesi indir** geçerli ve tam bir liste varsa doğrudan o listeyi kullanır.
 Bu dosya çıktı içindir. Özel metinler 4. adımda yeniden yüklenirken yanlış okunabilir.
 Listeyi tekrar düzenlemek için aşağıdaki dosyanın **Nöbet Listesi** sayfasını kullanın.
 

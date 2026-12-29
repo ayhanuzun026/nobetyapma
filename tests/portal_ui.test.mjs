@@ -1729,7 +1729,23 @@ portalTest('Son liste: çalışma listesi yapıştırılan ve değiştirilen tas
   await p.click('#son-oku');
   await p.click(sonHucre(1,2));
   await p.click(sonHucre(4,1));
-  assert.ok(await p.isDisabled('#son-calisma'), 'Kritik KVC çakışması varken indirilmemeli.');
+  assert.match(await p.innerText('#son-sorun'), /KVC.*en fazla 2/);
+  assert.ok(await p.isDisabled('#son-uygula'));
+  assert.ok(await p.isEnabled('#son-calisma'));
+  await p.evaluate(() => {
+    window.onaylar = [];
+    window.confirm = mesaj => { onaylar.push(mesaj); return false; };
+  });
+  await p.click('#son-calisma');
+  assert.match(await p.evaluate(() => onaylar[0]), /çakışma|KVC/i);
+  assert.ok(await p.isHidden('#calisma-liste'));
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
+  await p.evaluate(() => { window.confirm = () => true; });
+  await p.click('#son-calisma');
+  assert.ok(await p.isVisible('#calisma-liste'));
+  await p.click('#calisma-iptal');
+  assert.ok(await p.isDisabled('#son-uygula'));
+  assert.deepEqual(dosyalar, []);
   await p.click('#son-geri');
   await p.click('#son-calisma');
   await p.click('#calisma-iptal');
@@ -1752,6 +1768,39 @@ portalTest('Son liste: çalışma listesi yapıştırılan ve değiştirilen tas
   assert.deepEqual(model.satirlar.find(s => s.ad === 'Kişi 1').gunler.slice(0,8),
     [[],['mazeretler'],['yillikIzinler'],['nobet'],['nobetIzinleri'],['egitimler'],['raporlar'],['nobet']]);
   assert.deepEqual([metinler.nobet, metinler.mazeretler, metinler.yillikIzinler], ['16:00-08:00','MZ','Yıllık izin']);
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
+});
+
+portalTest('Son liste: çözümsüz ayda çalışma listesi düğmesi yapıştırılan nöbetleri güncel mazeretlerle plana ve Excel’e aktarır', async t => {
+  const p = await calismaEkrani(t, false);
+  const ilk = await p.evaluate(() => {
+    Object.assign(personelListesi[0], {mazeretler:[1,3], yillikIzinler:[4], nobetIzinleri:[5]});
+    kaydet();
+    return kayitOku();
+  });
+  await p.click('#calisma-ac');
+  await p.waitForSelector('#son-yapistir:visible');
+  await p.fill('#son-metin', Array.from({length:28}, (_, i) =>
+    [1,2,3].map(s => 'Kişi ' + (i%7*3+s)).join('\t')).join('\n'));
+  await p.click('#son-oku');
+  assert.match(await p.innerText('#son-sorun'), /Kişi 1.*mazeretli/);
+  assert.ok(await p.isDisabled('#son-uygula'));
+  assert.ok(await p.isEnabled('#son-calisma'));
+  await p.click('#son-calisma');
+  await p.click('#calisma-plan-ac');
+  await p.waitForSelector('#calisma-plan[open]');
+  await p.click('#cp-hesapla');
+  const gunler = p.locator('#cp-sonuc tbody tr:not(.cp-toplam)').first().locator('td');
+  assert.equal(await gunler.nth(0).innerText(), '08:00-08:00');
+  assert.equal(await gunler.nth(2).innerText(), '07:45-16:15');
+  for (const i of [0,2]) {
+    assert.equal(await gunler.nth(i).evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(255, 192, 0)');
+  }
+  await p.click('#cp-geri');
+  const {model} = await calismaIndir(p);
+  assert.equal(model.sayilar.nobet, 84);
+  assert.deepEqual(model.satirlar[0].gunler.slice(0,5),
+    [['nobet','mazeretler'],[],['mazeretler'],['yillikIzinler'],['nobetIzinleri']]);
   assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
 });
 
@@ -1936,6 +1985,7 @@ portalTest('Son liste: çözümsüz aya Excel yapıştırma, gerçek gün ve gö
   await p.click('#son-oku');
   assert.match(await p.innerText('#son-sorun'), /Kişi 3: 1. günde 2 atama/);
   assert.equal(await p.isDisabled('#son-uygula'),true);
+  assert.ok(await p.isDisabled('#son-calisma'));
   await p.click('#son-aktar');
   await p.fill('#son-metin',tablo);
   await p.click('#son-oku');
@@ -3812,4 +3862,102 @@ portalTest('Yönetici seçili defter ayındaki mesai tercihlerini görür, önce
   assert.deepEqual(await p.evaluate(()=>dinlenen),[{yil:2026,ay:10},{yil:2026,ay:11}]);
   await p.click('#portal-kapat');
   assert.deepEqual(await p.evaluate(()=>duran),[10,11]);
+});
+
+portalTest('Son liste: mazeret değişse de geçmişin günleri saklanır ve güncel işaretlerle ayrı taslakta açılır', async t => {
+  const p = await sonListeEkrani(t);
+  await p.click('#step-6 [onclick="cizelgeyiGecmiseKaydet()"]');
+  const once = await p.evaluate(() => {
+    const kayit = kayitOku();
+    personelListesi[0].mazeretler = [1,3];
+    kaydet();
+    return kayit.gecmisNobetListesi;
+  });
+  assert.equal(once.atanan[1][0],'1');
+  assert.equal(once.girdiImzasi,undefined);
+  assert.deepEqual(await p.evaluate(()=>[kayitOku().sonucSnapshot,kayitOku().gecmisNobetListesi]),[null,once]);
+  await p.reload();
+  await p.click('#calisma-ac');
+  assert.equal(await p.innerText('#son-arsiv'),'Geçmişteki nöbetleri önizle');
+  await p.click('#son-arsiv');
+  assert.match(await p.innerText('#son-sorun'),/mazeretli/);
+  assert.ok(await p.isDisabled('#son-uygula'));
+  assert.ok(await p.isEnabled('#son-calisma'));
+  await p.evaluate(()=>{window.confirm=()=>true;});
+  await p.click('#son-calisma');
+  assert.equal(await p.locator('#calisma-mazeretler').evaluate(g=>g.previousElementSibling.querySelector('b').textContent),'2');
+  assert.equal(await p.evaluate(()=>hesaplananListe),null);
+  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem(getStorageKey('LOCAL',2027,2))).gecmisNobetListesi),once);
+  await p.click('#calisma-iptal');
+  await p.click('#son-iptal');
+  await p.evaluate(()=>{personelListesi[0].ad='Yeni Kişi';});
+  await p.click(sonExcel);
+  assert.ok(await p.isHidden('#son-arsiv'));
+});
+
+portalTest('Son liste: eski cihaz yedeği yalnız aynı ay ve kadro için isteğe bağlı taslaktır', async t => {
+  const p = await sonListeEkrani(t);
+  await p.evaluate(()=>{
+    const k = getStorageKey('LOCAL',2027,2);
+    localStorage.setItem(k + '_recovery',localStorage.getItem(k));
+    personelListesi[0].mazeretler=[3];
+    kaydet();
+  });
+  await p.reload();
+  await p.click('#calisma-ac');
+  assert.match(await p.innerText('#son-arsiv'),/Önceki taslağı/);
+  await p.click('#son-arsiv');
+  assert.equal(await p.innerText(sonHucre(1,0)),'Kişi 1');
+  assert.equal(await p.evaluate(()=>hesaplananListe),null);
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem(getStorageKey('LOCAL',2027,2))).gecmisNobetListesi),undefined);
+  await p.click('#son-iptal');
+  await p.evaluate(()=>{
+    const k = getStorageKey('LOCAL',2027,2) + '_recovery';
+    const b = JSON.parse(localStorage.getItem(k));
+    b.ayarlar.ay='3';
+    localStorage.setItem(k,JSON.stringify(b));
+  });
+  await p.reload();
+  await p.click('#calisma-ac');
+  assert.ok(await p.isHidden('#son-arsiv'));
+});
+
+portalTest('Son liste: Excel dosyası ile pano aynı dönem kontrollerinden geçer ve eski dosya sonucu kullanılmaz', async t => {
+  const p = await sonListeEkrani(t,false);
+  await p.evaluate(()=>{
+    // CDN olmadan çalışma kitabı okuma arayüzünü taklit et.
+    window.ExcelJS = {Workbook:class {
+      constructor() {
+        this.xlsx = {load:async bytes=>{
+          const ay = new Uint8Array(bytes)[0];
+          const rows = [['Tarih','Gün','KVC','Mavi Kod #1','Mavi Kod #2'],
+            ...Array.from({length:28},(_,i)=>[new Date(Date.UTC(2027,ay-1,i+1)),
+              ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'][i%7],...[1,2,3].map(s=>'Kişi '+(i%7*3+s))])];
+          this.worksheets = [{name:'Özet'},{name:'Nöbet Listesi',eachRow:fn=>rows.forEach((r,i)=>
+            fn({cellCount:r.length+2,eachCell:cb=>[...r,'',ay===3?'Ek veri':' '].forEach((v,j)=>cb({value:v,text:String(v)},j+1))},i+1))}];
+        }};
+      }
+    }};
+  });
+  const dosya = ay => p.setInputFiles('#son-dosya',{name:'nobet.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from([ay])});
+  await p.click('#calisma-ac');
+  await dosya(1);
+  await p.waitForSelector('#son-excel-hata:has-text("tarih")');
+  assert.ok(await p.isHidden('#son-calisma'));
+  await dosya(3);
+  await p.waitForSelector('#son-excel-hata:has-text("Fazladan")');
+  assert.ok(await p.isHidden('#son-calisma'));
+  await dosya(2);
+  await p.waitForSelector('#son-calisma:enabled');
+  assert.equal(await p.innerText(sonHucre(1,0)),'Kişi 1');
+  assert.equal(await p.evaluate(()=>hesaplananListe),null);
+  await p.click('#son-aktar');
+  await p.evaluate(()=>{
+    sonListeDosyaOku = () => new Promise(resolve => { window.dosyaBitir = resolve; });
+  });
+  await dosya(2);
+  await p.waitForFunction(()=>!!window.dosyaBitir);
+  await p.evaluate(()=>{personelListesi[0].mazeretler=[8]; dosyaBitir('');});
+  await p.waitForSelector('#son-excel-hata:has-text("Dönem veya liste değişti")');
+  assert.ok(await p.isHidden('#son-calisma'));
 });

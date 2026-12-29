@@ -1117,6 +1117,7 @@ test('history writes cannot survive in the browser after the cloud refuses the c
   server.failWrites = true;
   await pc.run('cizelgeyiGecmiseKaydet()');
   assert.match(pc.alerts.at(-1), /Geçmiş kaydedilemedi/);
+  assert.equal(pc.run('gecmisNobetListesi'),null);
   assert.equal(pc.run('personelListesi[0].yillikGecmis'), undefined);
   assert.equal(pc.local.get(draftKey), before);
   assert.ok(pc.run('cozumGecerliMi()'));
@@ -1125,6 +1126,18 @@ test('history writes cannot survive in the browser after the cloud refuses the c
   assert.equal(server.docs.get(MONTH).personelListesi[0].yillikGecmis[2026][9].gorevler.A, 30);
   assert.equal(server.docs.get(MONTH).sonucSnapshot.girdiImzasi, pc.run('cozumGirdiImzasiOlustur()'));
   assert.ok(pc.run('cozumGecerliMi()'));
+  const arsiv = server.docs.get(MONTH).gecmisNobetListesi;
+  assert.equal(arsiv.atanan[1][0],'person-1');
+  pc.run('personelListesi[0].mazeretler=[3]; hedefleriBayatIsaretle();');
+  assert.ok(await pc.run('kaydetDonem(2026,9,true)'));
+  assert.equal(server.docs.get(MONTH).sonucSnapshot,null);
+  assert.deepEqual(server.docs.get(MONTH).gecmisNobetListesi,arsiv);
+  const pc2 = browser(server);
+  await pc2.run('yukle({yil:2026,ay:9})');
+  assert.equal(pc2.run('gecmisNobetListesi.atanan[1][0]'),'person-1');
+  assert.equal(pc2.run('hesaplananListe'),null);
+  await pc2.run('yukle({yil:2026,ay:10})');
+  assert.equal(pc2.run('gecmisNobetListesi'),null);
 });
 
 test('monthly leave, fixed days and quota overrides reset while fairness settings persist', async () => {

@@ -1002,6 +1002,13 @@
     #son-liste h3 { margin:0; font-size:17px; }
     #son-liste button:disabled { opacity:.55; cursor:not-allowed; transform:none; }
     #son-liste .help { color:#475569; margin:0; }
+    #son-yapistir { overflow:auto; min-height:0; }
+    #son-kaynaklar {
+      padding:10px; margin-bottom:12px; background:#ecf8f6; border-radius:8px;
+      display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    }
+    #son-kaynaklar input { max-width:100%; min-width:0; }
+    #son-kaynaklar .help { flex:1 1 280px; }
     #son-liste textarea {
       display:block; width:100%; margin:12px 0; padding:10px; resize:vertical;
       border:1px solid #9cb6cd; border-radius:8px; white-space:pre; font-size:14px;
@@ -1783,10 +1790,10 @@
       <div class="rule-box mt-3 son-liste-araclar" id="son-liste-ac">
         <div>
           <strong>Son düzenlemeler</strong>
-          <div class="help">İki nöbetin yerini değiştirin veya ayın tamamını Excel’den alın. Arşiv için son olarak <b>Geçmişe kaydet</b>’e basın.</div>
+          <div class="help">Güncel listeyi Excel’den yükleyin veya yapıştırın. 4. adımdaki mazeretlerle birleştirmek için önizlemede <b>Çalışma listesi indir</b>’i seçin.</div>
         </div>
         <button class="btn btn-secondary" onclick="sonListeyiDuzenle()">Listeyi düzenle</button>
-        <button class="btn btn-secondary" onclick="sonListeyiDuzenle(true)">Excel’den yapıştır</button>
+        <button class="btn btn-secondary" onclick="sonListeyiDuzenle(true)">Excel’den yapıştır veya yükle</button>
       </div>
 
       <!-- OR-Tools Ayarı -->
@@ -1913,7 +1920,13 @@
         <button class="btn btn-secondary" id="son-iptal">Vazgeç</button>
       </div>
       <div id="son-yapistir">
-        <label for="son-metin">Excel’de <b>Nöbet Listesi</b> sayfasını kopyalayıp buraya yapıştırın (Ctrl+V).</label>
+        <div id="son-kaynaklar">
+          <label for="son-dosya"><b>Nöbet listesi dosyası</b></label>
+          <input type="file" id="son-dosya" accept=".xlsx,.xlsm">
+          <button class="btn btn-secondary" id="son-arsiv" hidden>Geçmişteki nöbetleri önizle</button>
+          <p class="help" id="son-kaynak-bilgi"></p>
+        </div>
+        <label for="son-metin">Ya da Excel’de <b>Nöbet Listesi</b> sayfasını kopyalayıp buraya yapıştırın (Ctrl+V).</label>
         <p class="help">Tarih ve Gün sütunlarıyla birlikte veya yalnız isimleri kopyalayın.
           Başlıkları da seçerseniz görev sırası kontrol edilir. Tarihsiz listede ilk satır ayın 1. günü sayılır.
           Özetleri dahil etmeyin.</p>
@@ -1928,7 +1941,7 @@
       <div id="son-incele" hidden>
         <div class="son-liste-araclar">
           <button class="btn btn-secondary" id="son-geri">Geri al</button>
-          <button class="btn btn-secondary" id="son-aktar">Excel’den yapıştır</button>
+          <button class="btn btn-secondary" id="son-aktar">Excel’den yapıştır veya yükle</button>
           <button class="btn btn-secondary" id="son-ozet">Kişi özeti</button>
           <button class="btn" id="son-calisma" disabled>Çalışma listesi indir</button>
           <span id="son-degisim" role="status"></span>
@@ -1938,8 +1951,8 @@
         <div class="son-kaydir" id="son-izgara"><table class="custom-table"></table></div>
         <div class="son-kaydir" id="son-kisiler" hidden><table class="custom-table"></table></div>
         <div class="son-liste-araclar justify-between">
-          <div class="help" style="flex:1 1 220px;">Uygulamak mevcut listeyi değiştirir, hedefleri ve geçmişi değiştirmez.
-            Çözücü çalışmaz. Arşiv için ardından <b>Geçmişe kaydet</b>’i kullanın.</div>
+          <div class="help" style="flex:1 1 220px;"><b>Çalışma listesi indir</b> bu taslağı güncel mazeretlerle birleştirir. Kaydetmeniz gerekmez.
+            <b>Listeye uygula</b> mevcut listeyi değiştirir. Arşivlemek için ardından <b>Geçmişe kaydet</b>’i seçin.</div>
           <button class="btn btn-success" id="son-uygula" disabled>Listeye uygula</button>
         </div>
       </div>
@@ -2027,6 +2040,10 @@
     let selectedCells = [];
     let isMouseDown = false;
     let hesaplananListe = null;
+    // Güncel çözüm mazeret değişince geçersiz olur. Kullanıcının geçmişe
+    // kaydettiği gün ve görevler yalnızca yeniden önizlemek için tutulur.
+    let gecmisNobetListesi = null;
+    let oncekiNobetTaslagi = null;
     let atananlar = {}; // Step 6 önizleme için (hesaplananListe.atanan ile senkron)
     let devirListesi = [];
     let solverSorunRaporu = null;
@@ -14364,7 +14381,7 @@
         alert(error.message);
         return;
       }
-      if (!confirm(`${ay}/${yil} çizelgesini geçmişe kaydetmek istiyor musunuz? Bu ayın mevcut nöbet ve görev sayıları bu çizelgeyle değiştirilir; tekrar kaydetmek sayıları artırmaz.`)) return;
+      if (!confirm(`${ay}/${yil} çizelgesini geçmişe kaydetmek istiyor musunuz? Bu ayın günlük nöbetleri ve görev sayıları bu çizelgeyle güncellenir. Tekrar kaydetmek sayıları artırmaz.`)) return;
       const personeller = personelListesi.map(p => ({
         ...p,
         yillikGecmis: {
@@ -15789,6 +15806,95 @@
       return workbook;
     }
 
+    function gecmisNobetKopyasi(snapshot, personeller, yil, ay) {
+      if (!snapshot?.atanan || snapshot.kismiCozum || !Array.isArray(snapshot.siraliGorevler) ||
+          !Array.isArray(personeller) || personeller.some(p => p?.id == null)) return null;
+      const kimlikler = personeller.map(p => ({id:String(p.id), ad:p.ad, sicil:String(p.sicil || '')}));
+      return {yil, ay, kimlikler, atanan:snapshot.atanan, siraliGorevler:snapshot.siraliGorevler};
+    }
+
+    // Eski sürümlerde ayın günlük atamaları bazen yalnız cihaz yedeğinde kalır.
+    // Yedeği güncel dönem kaydına yazma, kullanıcı isterse taslak olarak aç.
+    function oncekiNobetKopyasi(metinler, yil, ay) {
+      for (const metin of metinler) {
+        if (!metin) continue;
+        try {
+          const veri = JSON.parse(metin);
+          if (Number(veri?.ayarlar?.yil) !== yil || Number(veri.ayarlar.ay) !== ay) continue;
+          const kopya = gecmisNobetKopyasi(veri.sonucSnapshot, veri.personelListesi, yil, ay);
+          if (gecmisNobetPanosu(kopya, yil, ay, gorevler)) return kopya;
+        } catch {
+          // Okunamayan yerel bir yedek ana kaydın yüklenmesini durdurmamalı.
+        }
+      }
+      return null;
+    }
+
+    // Kopyadaki eski mazeretleri, hesaplama imzasını ve hedefleri geri getirme.
+    // Kişi kimliği yeniden kullanılmışsa veya görevler değişmişse eşleştirmeyi reddet.
+    function gecmisNobetPanosu(kopya, yil, ay, sutunlar) {
+      if (kopya?.yil !== yil || kopya?.ay !== ay || !Array.isArray(kopya.kimlikler) ||
+          !Array.isArray(kopya.siraliGorevler) || kopya.siraliGorevler.length !== sutunlar.length) return null;
+      const sira = sutunlar.map(g => kopya.siraliGorevler.findIndex(t =>
+        String(t?.id) === String(g.id) && t?.ad === g.ad));
+      if (sira.includes(-1) || new Set(sira).size !== sutunlar.length) return null;
+      const eski = new Map(kopya.kimlikler.map(p => [String(p?.id), p]));
+      if (eski.size !== kopya.kimlikler.length) return null;
+      const simdi = new Map(personelListesi.map(p => [String(p.id),p]));
+      const adlar = cizelgePersonelAdlari();
+      const gunSayisi = getGunSayisi(yil, ay);
+      if (Object.keys(kopya.atanan || {}).length !== gunSayisi) return null;
+      const satirlar = [];
+      for (let d = 1; d <= gunSayisi; d++) {
+        const satir = kopya.atanan[d];
+        if (!satir || Object.keys(satir).length !== sutunlar.length) return null;
+        const isimler = [];
+        for (const slot of sira) {
+          const id = String(satir[slot]), p = simdi.get(id), onceki = eski.get(id);
+          if (!p || !onceki || normalizeAd(onceki.ad) !== normalizeAd(p.ad) ||
+              String(p.sicil || '') !== onceki.sicil) return null;
+          isimler.push(adlar.get(id));
+        }
+        satirlar.push(isimler.join('\t'));
+      }
+      return satirlar.join('\n');
+    }
+
+    // Dosya ve pano aynı tarih, sütun, personel ve tekrar kontrollerinden geçer.
+    async function sonListeDosyaOku(dosya, gunSayisi, gorevSayisi) {
+      if (!/\.xls[xm]$/i.test(dosya.name)) throw new Error('XLSX veya XLSM dosyası seçin.');
+      if (typeof ExcelJS === 'undefined') throw new Error('Excel bileşeni yüklenmedi. Tabloyu aşağıya yapıştırabilirsiniz.');
+      const kitap = new ExcelJS.Workbook();
+      try {
+        await kitap.xlsx.load(await dosya.arrayBuffer());
+      } catch {
+        throw new Error('Dosya okunamadı. Excel’deki nöbet tablosunu aşağıya yapıştırabilirsiniz.');
+      }
+      if (kitap.subject === CALISMA_RAPORU) throw new Error('Personel takvimi yerine günlük nöbet listesini seçin.');
+      const sayfalar = kitap.worksheets.filter(s => s.state !== 'hidden' && s.state !== 'veryHidden');
+      const tablo = sayfalar.find(s => normalizeAd(s.name) === normalizeAd('Nöbet Listesi')) ||
+        (sayfalar.length === 1 && sayfalar[0]);
+      if (!tablo) throw new Error('“Nöbet Listesi” sayfası bulunamadı. İlgili tabloyu aşağıya yapıştırabilirsiniz.');
+      const satirlar = [];
+      tablo.eachRow((satir, no) => {
+        const hucreler = [];
+        satir.eachCell((hucre, j) => {
+          const deger = hucre.value;
+          if (hucre.formula || deger?.sharedFormula) throw new Error(hucre.address + ' formül içeriyor. Güncel değerleri Excel’den kopyalayıp yapıştırın.');
+          const yazi = deger instanceof Date ? deger.toISOString().slice(0,10) : hucre.text;
+          // Biçimlendirme nedeniyle tablodan sonraki boş hücreler de dosyada bulunabilir.
+          if (!yazi.trim()) return;
+          if (no > gunSayisi + 1 || j > gorevSayisi + 2) {
+            throw new Error('Fazladan satır veya sütun var. Yalnız nöbet tablosunu aşağıya yapıştırın.');
+          }
+          if (/[\r\n\t]/.test(yazi)) throw new Error(hucre.address + ' içinde birden fazla satır var.');
+          hucreler[j-1] = yazi;
+        });
+        if (hucreler.length) satirlar[no-1] = hucreler.join('\t');
+      });
+      return satirlar.join('\n');
+    }
+
     // Excel'in sekmeyle ayrılan pano metni. Baştaki/sondaki boş hücre de
     // bir sütundur: tabloyu trim etmek yanlış göreve atama yapabilir.
     function sonListeExcelOku(metin, yil, ay, sutunlar) {
@@ -15946,10 +16052,11 @@
           !personelListesi.length || personelListesi.some(p => !normalizeAd(p.ad))) {
         return alert('Önce bu ayın görev sütunlarını ve personel adlarını tamamlayın.');
       }
-      const kaynak = hesaplananListe;
-      if (kaynak && !cozumGecerliMi()) return alert('Liste güncel değil. Önizleme adımını yeniden açın.');
+      const acilista = hesaplananListe;
+      const kaynak = cozumGecerliMi() ? acilista : null;
+      if (!excelden && acilista && !kaynak) return alert('Liste güncel değil. Excel’den yapıştır veya yükle seçeneğini kullanın.');
       if (!excelden && (!kaynak || kaynak._kismiCozum)) {
-        return alert('Düzenlemek için tam bir liste gerekli. Mevcut Excel’inizi “Excel’den yapıştır” ile alabilirsiniz.');
+        return alert('Düzenlemek için tam bir liste gerekli. Mevcut Excel’inizi “Excel’den yapıştır veya yükle” ile açabilirsiniz.');
       }
       const sutunlar = kaynak?.siraliGorevler || gorevler;
       const adlar = cizelgePersonelAdlari();
@@ -15973,7 +16080,7 @@
       const yukleme = _yuklemeSayaci;
       const uid = auth?.currentUser?.uid;
       const guncel = () => sonListeDonemiHazir(yil, ay) && yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
-        kaynak === hesaplananListe && cozumGirdiImzasiOlustur() === imza;
+        acilista === hesaplananListe && cozumGirdiImzasiOlustur() === imza;
       const modal = document.getElementById('son-liste-sablon').content.firstElementChild.cloneNode(true);
       const alan = id => modal.querySelector('#son-' + id);
       const izgara = alan('izgara'), kisiler = alan('kisiler'), metin = alan('metin');
@@ -15985,6 +16092,7 @@
       let taslak = kaynak?._kismiCozum ? null : ilk;
       let secili = null, suruklenen = null;
       let araGunOnayi = '';
+      let ciktiOnayi = '';
       const gecmis = [];
       const gunler = Array.from({length:gunSayisi}, (_, i) => i + 1);
       izgara.querySelector('table').innerHTML = `<thead><tr><th>Gün · Tip</th>
@@ -16033,20 +16141,28 @@
         }
         alan('degisim').textContent = ilk ? `${degisen} hücre değişti` : `${degisen} atama`;
         const {kritik, tercihler, araGunUyarilari} = sonListeKontrol(taslak, sutunlar, gunSayisi, sabitler);
-        let kayitlar;
+        let kayitlar, veriHatasi = '';
         try {
           kayitlar = cizelgeGecmisKayitlariniOlustur({atanan:taslak, siraliGorevler:sutunlar}, yil, ay);
         } catch (e) {
-          if (!kritik.length) kritik.push(e.message);
+          veriHatasi = 'Çalışma listesi için her görevde bir kişi olmalı. Bir kişi aynı gün birden fazla görevde yer alamaz.';
+          if (!kritik.length) kritik.push(veriHatasi);
         }
         araGunOnayi = araGunUyarilari.length
           ? `Ara gün uyarısı · Yalnızca bu liste için onay verebilirsiniz:\n${araGunUyarilari.join('\n')}` : '';
         sorun.classList.toggle('tercih', !kritik.length);
-        sorun.textContent = kritik.length ? `${kritik.length} çakışma · Uygulamadan önce düzeltin:\n${kritik.join('\n')}`
-          : [araGunOnayi, tercihler.length ? `Tercih uyarısı:\n${tercihler.join('\n')}` : ''].filter(Boolean).join('\n');
+        const kritikBilgisi = kritik.length ? `${kritik.length} çakışma · ` + (kayitlar
+          ? 'Listeye uygulamak için düzeltin. Çalışma listesini uyarıları inceleyerek indirebilirsiniz.'
+          : veriHatasi) : '';
+        sorun.textContent = [kritikBilgisi, ...kritik, araGunOnayi,
+          tercihler.length ? `Tercih uyarısı\n${tercihler.join('\n')}` : ''].filter(Boolean).join('\n');
+        ciktiOnayi = [kritik.length ? `${kritik.length} çakışma var. Bu işlem nöbetleri onaylamaz ve kayıtlı listeyi değiştirmez.` : '',
+          ...kritik.slice(0, 4), kritik.length > 4 ? 'Diğer çakışmalar önizlemede listelendi.' : '',
+          araGunOnayi].filter(Boolean).join('\n');
         sorun.scrollTop = 0;
-        uygula.disabled = !degisen || !!kritik.length;
-        alan('calisma').disabled = !!kritik.length || !kayitlar;
+        uygula.disabled = !degisen || !!kritik.length || !kayitlar;
+        // Tam taslağı Excel'e aktarmak plan onayı veya geçmişe kayıt değildir.
+        alan('calisma').disabled = !kayitlar;
         alan('ozet').disabled = !kayitlar;
         if (kayitlar) {
           kisiler.querySelector('table').innerHTML = document.querySelector('#kisi-ozet-table thead').outerHTML +
@@ -16118,7 +16234,7 @@
       }
       alan('aktar').onclick = yapistir;
       alan('don').onclick = incele;
-      alan('oku').onclick = () => {
+      function tabloyuAc() {
         if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
         let yeni;
         try {
@@ -16131,13 +16247,49 @@
         taslak = yeni;
         incele();
         if (!izgara.querySelector('.degisti')) {
-          alan('secim').textContent = 'Yapıştırdığınız liste mevcut listeyle aynı. Pencereyi kapatıp “Geçmişe kaydet”i kullanabilirsiniz.';
+          alan('secim').textContent = 'Liste mevcut listeyle aynı. Çalışma listesini doğrudan indirebilirsiniz.';
+        }
+      }
+      alan('oku').onclick = tabloyuAc;
+      const gecmisPano = gecmisNobetPanosu(gecmisNobetListesi, yil, ay, sutunlar);
+      const arsivPano = gecmisPano || (!kaynak && gecmisNobetPanosu(oncekiNobetTaslagi, yil, ay, sutunlar));
+      const ceteleVar = personelListesi.some(p => p.yillikGecmis?.[yil]?.[ay]);
+      alan('arsiv').hidden = !arsivPano;
+      if (!gecmisPano) alan('arsiv').textContent = 'Önceki taslağı önizle';
+      alan('kaynak-bilgi').textContent = gecmisPano
+        ? 'Arşivdeki günleri bu ayın güncel mazeretleriyle açabilir veya daha yeni bir Excel seçebilirsiniz.'
+        : arsivPano ? 'Önceki taslak güncel olmayabilir. Son düzenlemeleriniz Excel’deyse kendi dosyanızı seçin.'
+        : (ceteleVar && !kaynak ? 'Geçmişte sayılar var. Bu kadroyla eşleşen günlük liste bulunamadı. ' : '') +
+          'Excel dosyasını seçtiğinizde nöbetler önizlenir. Kayıtlarınız değişmez.';
+      alan('arsiv').onclick = () => {
+        if (!arsivPano) return;
+        metin.value = arsivPano;
+        tabloyuAc();
+      };
+      alan('dosya').onchange = async event => {
+        const dosya = event.target.files[0];
+        if (!dosya) return;
+        const dugmeler = [alan('dosya'), alan('don'), alan('oku'), alan('arsiv'), metin];
+        dugmeler.forEach(d => d.disabled = true);
+        alan('excel-hata').textContent = 'Dosya okunuyor…';
+        try {
+          const pano = await sonListeDosyaOku(dosya, gunSayisi, sutunlar.length);
+          if (!modal.open) return;
+          if (!guncel()) throw new Error('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
+          metin.value = pano;
+          alan('excel-hata').textContent = '';
+          tabloyuAc();
+        } catch (e) {
+          alan('excel-hata').textContent = e.message;
+        } finally {
+          event.target.value = '';
+          dugmeler.forEach(d => d.disabled = false);
         }
       };
       alan('calisma').onclick = () => {
         if (alan('incele').hidden || !taslak || alan('calisma').disabled) return;
         if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
-        if (araGunOnayi && !confirm(araGunOnayi + '\n\nÇalışma listesini bu haliyle indirmek istiyor musunuz?')) return;
+        if (ciktiOnayi && !confirm(ciktiOnayi + '\n\nBu taslaktaki nöbetler ve 4. adımdaki güncel mazeretlerle çalışma listesine devam edilsin mi?')) return;
         const atanan = taslak;
         calismaListesiAc({atanan, siraliGorevler:sutunlar}, () =>
           modal.open && !alan('incele').hidden && taslak === atanan && guncel());
@@ -16309,11 +16461,12 @@
 
     function calismaListesiAc(liste = hesaplananListe, taslakGuncel = null) {
       const {yil, ay} = getYilAy();
+      if (!taslakGuncel && (!cozumGecerliMi() || liste?._kismiCozum)) return sonListeyiDuzenle(true);
       const yukleme = _yuklemeSayaci, uid = auth?.currentUser?.uid;
       const guncel = taslakGuncel || (() => sonListeDonemiHazir(yil, ay) &&
         yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
         liste === hesaplananListe && cozumGecerliMi());
-      if (!guncel()) return alert('Güncel bir liste oluşturun veya “Excel’den yapıştır” ile son listeyi açın.');
+      if (!guncel()) return alert('Güncel bir liste oluşturun veya “Excel’den yapıştır veya yükle” ile son listeyi açın.');
       let model;
       try {
         model = calismaListesiModeli(liste, yil, ay);
@@ -16776,6 +16929,7 @@
         gorevKotaOverrides,
         devirListesi,
         sonucSnapshot: cizelgeSonucSnapshotOlustur(),
+        ...(gecmisNobetListesi?.yil === yil && gecmisNobetListesi.ay === ay ? {gecmisNobetListesi} : {}),
         ayarlar: {
           yil: String(yil),
           ay: String(ay),
@@ -16824,6 +16978,7 @@
           data.devirListesi = [];
         } else if (data.sonucSnapshot) {
           data.sonucSnapshot.girdiImzasi = onay.kayitImzasi;
+          data.gecmisNobetListesi = gecmisNobetKopyasi(data.sonucSnapshot, onay.personeller, yil, ay);
         }
         if (isCloudSyncEligible()) {
           // Onaylanmamış değişiklik yerel taslağa veya otomatik kayda girmesin.
@@ -16833,7 +16988,9 @@
           try {
             if (_bekleyenBulutKaydi) await bekleyenBulutKaydiniGonder();
             const yazildi = await firestoreKaydet(data, uid, yil, ay, onay);
-            return yazildi && auth.currentUser?.uid === uid && aktifDonem?.yil === yil && aktifDonem?.ay === ay;
+            const tamam = yazildi && auth.currentUser?.uid === uid && aktifDonem?.yil === yil && aktifDonem?.ay === ay;
+            if (tamam && onay.kayitImzasi) gecmisNobetListesi = data.gecmisNobetListesi;
+            return tamam;
           } finally {
             alanlar.forEach(el => { el.inert = false; });
             donemOnayiSuruyor = false;
@@ -16842,6 +16999,7 @@
       }
       try {
         donemiYereleYaz(data, uid, yil, ay);
+        if (onay?.kayitImzasi) gecmisNobetListesi = data.gecmisNobetListesi;
         if (isCloudSyncEligible()) {
           const oncekiSenkron = yerelSenkronBilgisi(key);
           const revizyon = oncekiSenkron.pending ? oncekiSenkron.revision : (_donemBulutRevizyonlari.get(key) ?? null);
@@ -16922,6 +17080,8 @@
     }
 
     function bosDonemDurumuUygula(yil, ay) {
+      gecmisNobetListesi = null;
+      oncekiNobetTaslagi = null;
       personelListesi = [];
       resmiTatiller = [];
       kurallar = [];
@@ -16967,6 +17127,8 @@
 
     async function yukle(secenekler = {}) {
       portalIzlemeyiDurdur();
+      gecmisNobetListesi = null;
+      oncekiNobetTaslagi = null;
       const yuklemeId = ++_yuklemeSayaci;
       veriYuklendi = false;
       hedefleriBayatIsaretle('Dönem verileri yükleniyor.');
@@ -17065,6 +17227,7 @@
       // Gönderilememiş yerel çalışmayı sayfa yenilenince kaybetme. İki cihaz
       // aynı tabandan ilerlemişse kullanıcı karar vermeden birini diğerine yazma.
       const yerel = localStorage.getItem(bulutKey);
+      const oncekiYedek = CANLI_TEST_MODU ? null : localStorage.getItem(bulutKey + '_recovery');
       const senkron = yerelSenkronBilgisi(bulutKey);
       if (CANLI_TEST_MODU) {
         if (!kaynakFirestore) {
@@ -17122,6 +17285,9 @@
       if (saved) {
         try {
           const data = JSON.parse(saved);
+          if (data.gecmisNobetListesi?.yil === yil && data.gecmisNobetListesi.ay === ay) {
+            gecmisNobetListesi = data.gecmisNobetListesi;
+          }
           portalIzleri = Array.isArray(data.portalIzleri) ? data.portalIzleri : [];
           personelListesi = (data.personelListesi || []).map(normalizeLoadedPersonel);
           resmiTatiller = data.resmiTatiller || [];
@@ -17187,9 +17353,10 @@
           // goStep() yalnız arayüzü kurmalı; yükleme sırasında kaydet() ile
           // buluta geri yazmayı engellemek için bayrağı sonrasında açıyoruz.
           aktifCozumIstekImzasi = null;
-          // Sonuç snapshot'ı girdilerle tekrar doğrulanır. Geçersiz/eski
-          // snapshot sessizce atlanır; kullanıcı aynı dönemi yeniden çözer.
-          cizelgeSonucSnapshotGeriYukle(data.sonucSnapshot, yil, ay);
+          // Eski çözümü aktif yapma. Günlük atamalar varsa sadece taslakta sun.
+          if (!cizelgeSonucSnapshotGeriYukle(data.sonucSnapshot, yil, ay) && !CANLI_TEST_MODU) {
+            oncekiNobetTaslagi = oncekiNobetKopyasi([saved, yerel, oncekiYedek], yil, ay);
+          }
           goStep(data.step || 1);
           veriYuklendi = true;
 
