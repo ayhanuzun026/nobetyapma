@@ -94,10 +94,12 @@ firebase deploy --only functions:kadro_dogrula --project nobetyap-29acf
 
 ## Kapanış ve paylaşım
 
-**Portal Bildirimleri** içinde **Defter ayı** alanını kontrol edip **Yenile** düğmesine basın. Bu ay açık çizelge ayından farklıysa seçilen ayın buluta kaydedilmiş çizelgesi kullanılır. Kapanış saati geçince veya **Defteri kapat** işleminden sonra **Excel indir** ile dosyayı alın. Değişikliklerden sonra güncel çıktı için tekrar indirin.
+**Portal Bildirimleri** içinde **Defter ayı** alanını kontrol edip **Yenile** düğmesine basın. Kapanış saati geçince veya **Defteri kapat** işleminden sonra **Excel indir** ile dosyayı alın. Her indirmede seçilen ayın buluta kaydedilmiş çizelgesi ve güncel portal bildirimleri birlikte okunur. Otomatik kayıt devam ediyorsa indirme kaydın bitmesini bekler. Kayıt hatası varsa önce uyarıyı giderin. Önceden indirdiğiniz dosyalar kendiliğinden güncellenmez.
 
 - İlk sayfada geçerli portal bildirimleri ve çizelgeye elle girilen mazeret (MZ), yıllık izin (Yİ) ve nöbet izni (Nİ) günleri birlikte gösterilir. Aynı kişinin aynı türdeki günü bir kez sayılır.
 - İkinci sayfada **Personel notları** bulunur. Tarihsiz notlar **Gün seçilmedi** açıklamasıyla görünür. Telefon ve sicil eklenmez. Dosyayı yalnız yetkili kişilerle paylaşın.
-- Aynı kişinin aynı günü portalda ve çizelgede farklı işaretliyse **Çizelgeyi kullan ve indir** veya **Portalı kullan ve indir** seçeneğiyle o günlerde hangi işaretin sayılacağını belirleyin. İki kaynaktaki işaretler ve Excel’e alınan tür **Çakışan günler** sayfasında yan yana gösterilir. Seçim yalnız bu indirme için geçerlidir; portal ve çizelge kayıtlarını değiştirmez. Tek kaynağın kendi içindeki çakışmaları ise önce düzeltmeniz gerekir.
+- **Çizelgeyi kullan ve indir** ile türü değişen günlerde çizelgedeki işaret kullanılır. Portaldan aktarıldıktan sonra çizelgede temizlenen günler boş kalır. Aylık personel listesinde eşleşmeyen kişilerin günleri yalnız **Çakışan günler** sayfasında gösterilir.
+- **Portalı kullan ve indir** ile bu farklarda geçerli portal günleri ilk sayfaya alınır. Her iki seçenekte de çizelgeye elle eklenen diğer günler ve eşleşen personelin henüz aktarılmamış yeni onayları korunur. Ayın personel listesi yoksa geçerli portal kayıtları kullanılır.
+- **Çakışan günler** sayfası her fark için iki kaynağı ve Excel’e yansıyan sonucu gösterir. Seçim yalnız bu indirme için geçerlidir. Portal ve çizelge kayıtları değişmez. Tek kaynağın kendi içindeki çakışmaları önce düzeltmeniz gerekir.
 - Desteklenen cihazlarda **Dosyayı paylaş** ile WhatsApp seçilebilir. Diğer cihazlarda WhatsApp’tan **Belge** olarak ekleyin. Alıcıları kontrol edin.
 - **WhatsApp özeti hazırla** yalnız toplamları ve personel bağlantısını içeren ayrı bir metin hazırlar.

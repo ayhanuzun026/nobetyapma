@@ -324,6 +324,54 @@ function excelFixture() {
   return context;
 }
 
+test('Çalışma listesi adaşları ayırır, aynı gündeki nöbet ve mazereti korur, eksik listeyi reddeder', () => {
+  const ctx = excelFixture();
+  const kaynak = html.slice(html.indexOf('const CALISMA_TURLERI ='), html.indexOf('function calismaExcelOlustur('));
+  vm.runInContext(kaynak, ctx);
+  const liste = ctx.hesaplananListe;
+  const model = () => ctx.calismaListesiModeli(liste, 2027, 3);
+  assert.throws(model, /tam bir nöbet listesi/);
+  liste._kismiCozum = false;
+  assert.throws(model, /eksiksiz/);
+  liste.atanan[2][2] = 1;
+  assert.throws(model, /eksiksiz/);
+  liste.atanan[2][2] = 3;
+  ctx.personelListesi[0].mazeretler = [1,'1',31];
+  ctx.personelListesi[3].yillikIzinler = ['2'];
+  const {satirlar, birlesen, sayilar} = JSON.parse(JSON.stringify(model()));
+  assert.deepEqual(satirlar[0], {ad:'Örnek (1)', gunler:[['nobet','mazeretler'],['nobet']]});
+  assert.deepEqual(satirlar[1], {ad:'Örnek (2)', gunler:[['nobet'],['nobet']]});
+  assert.deepEqual(satirlar[3], {ad:'Boş', gunler:[[],['yillikIzinler']]});
+  assert.deepEqual([birlesen, sayilar.nobet, sayilar.mazeretler, sayilar.yillikIzinler], [1,6,1,1]);
+});
+
+test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı günün nöbetini örtmez', () => {
+  const hucreler = {};
+  const ws = {
+    headerFooter:{}, mergeCells() {}, getColumn:() => ({}), getRow:() => ({}),
+    getCell:(r, c) => hucreler[r + ',' + c] ??= {}
+  };
+  const ctx = vm.createContext({
+    ExcelJS:{Workbook:class { addWorksheet() { return ws; } }}, AY_ISIMLERI:{1:'Ocak'}
+  });
+  vm.runInContext(html.slice(html.indexOf('const CALISMA_RAPORU ='), html.indexOf('function calismaListesiAc(')), ctx);
+  const gunler = [['nobet','mazeretler'], ['mazeretler'], [], ['yillikIzinler'], ['mazeretler','yillikIzinler']];
+  const model = {yil:2027, ay:1, gunSayisi:31, satirlar:[{ad:'Örnek',gunler}],
+    sayilar:{nobet:1, mazeretler:3, yillikIzinler:2}};
+  const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ'});
+  yaz('');
+  const hucre = c => ws.getCell(6, c);
+  assert.deepEqual([3,4,5,6,7].map(c => hucre(c).value), ['08:00-08:00',null,null,'Yİ','Yİ']);
+  for (const c of [3,4,7]) {
+    assert.equal(hucre(c).fill.pattern, 'solid');
+    assert.equal(hucre(c).fill.fgColor.argb, 'FFFFC000');
+  }
+  for (const c of [5,6]) assert.notEqual(hucre(c).fill.fgColor.argb, 'FFFFC000');
+  yaz('MZ');
+  assert.equal(hucre(3).value, '08:00-08:00\nMZ');
+  assert.equal(hucre(4).value, 'MZ');
+});
+
 test('Son liste: Excel panosunda tarihler, sıra, hücre sayısı ve aynı isimli kişiler doğrulanır', () => {
   const ctx = excelFixture();
   ctx.AY_ISIMLERI = {3: 'Mart'};

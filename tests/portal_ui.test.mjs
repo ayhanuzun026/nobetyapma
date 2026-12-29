@@ -22,7 +22,8 @@ const oturum = {
   aylar: [{yil: 2027, ay: 12}, {yil: 2028, ay: 1}, {yil: 2028, ay: 2}].map(a => ({...a, ...sure}))
 };
 const origin = 'https://portal.test';
-const files = ['/index.html', '/mazeret.html', '/mazeret.css', '/mazeret.js', '/mazeret-takvim.svg'];
+const files = ['/index.html', '/mazeret.html', '/mazeret.css', '/mazeret.js', '/mazeret-takvim.svg',
+  '/calisma-arayuz.js', '/calisma-plan.js', '/calisma-sablon.js', '/vendor/jszip.min.js', '/calisma.css'];
 const csp = JSON.parse(readFileSync('firebase.json')).hosting.headers[0].headers.find(h => h.key === 'Content-Security-Policy').value;
 
 async function sayfa(t, url = '/mazeret.html', yanitlar = [], kimlik = oturum) {
@@ -1694,6 +1695,182 @@ const sonHucre = (gun,slot) => `#son-izgara button[data-gun="${gun}"][data-slot=
 const sonAc = '#son-liste-ac button:first-of-type';
 const sonExcel = '#son-liste-ac button:last-of-type';
 
+async function calismaEkrani(t, cozum = true) {
+  const p = await sonListeEkrani(t, cozum);
+  // CDN kapalı. ExcelJS'e giden veriyi gerçek indirme üzerinden kontrol et.
+  await p.evaluate(() => {
+    window.ExcelJS = {};
+    calismaExcelOlustur = (model, metinler) => ({xlsx:{writeBuffer:async () =>
+      new TextEncoder().encode(JSON.stringify({model, metinler}))}});
+  });
+  return p;
+}
+
+async function calismaIndir(p) {
+  const bekle = p.waitForEvent('download');
+  await p.click('#calisma-indir');
+  const dosya = await bekle;
+  assert.match(dosya.suggestedFilename(), /\.xlsx$/);
+  return JSON.parse(readFileSync(await dosya.path(), 'utf8'));
+}
+
+portalTest('Son liste: çalışma listesi yapıştırılan ve değiştirilen taslağı izinlerle birlikte kaydetmeden indirir', async t => {
+  const p = await calismaEkrani(t, false);
+  const ilk = await p.evaluate(() => {
+    Object.assign(personelListesi[0], {mazeretler:[2], yillikIzinler:[3], nobetIzinleri:[5], egitimler:[6], raporlar:[7]});
+    kaydet();
+    return kayitOku();
+  });
+  const dosyalar = [];
+  p.on('download', d => dosyalar.push(d.suggestedFilename()));
+  await p.click(sonExcel);
+  await p.fill('#son-metin', Array.from({length:28}, (_, i) =>
+    [1,2,3].map(s => 'Kişi ' + (i%7*3+s)).join('\t')).join('\n'));
+  await p.click('#son-oku');
+  await p.click(sonHucre(1,2));
+  await p.click(sonHucre(4,1));
+  assert.ok(await p.isDisabled('#son-calisma'), 'Kritik KVC çakışması varken indirilmemeli.');
+  await p.click('#son-geri');
+  await p.click('#son-calisma');
+  await p.click('#calisma-iptal');
+  assert.ok(await p.isHidden('#calisma-liste'));
+  assert.deepEqual(dosyalar, []);
+  await p.click(sonHucre(1,0));
+  await p.click(sonHucre(4,1));
+  await p.click('#son-calisma');
+  await gorunum(p, 'calisma-listesi', 390, '#calisma-liste');
+  await p.fill('#calisma-nobet', '   ');
+  await p.click('#calisma-indir');
+  assert.match(await p.innerText('#calisma-hata'), /Nöbet/);
+  assert.deepEqual(dosyalar, []);
+  await p.fill('#calisma-nobet', '16:00-08:00');
+  await p.fill('#calisma-mazeretler', 'MZ');
+  await p.fill('#calisma-yillikIzinler', 'Yıllık izin');
+  const {model, metinler} = await calismaIndir(p);
+  assert.equal(dosyalar.length, 1);
+  assert.deepEqual([model.yil, model.ay, model.satirlar.length, model.sayilar.nobet], [2027,2,21,84]);
+  assert.deepEqual(model.satirlar.find(s => s.ad === 'Kişi 1').gunler.slice(0,8),
+    [[],['mazeretler'],['yillikIzinler'],['nobet'],['nobetIzinleri'],['egitimler'],['raporlar'],['nobet']]);
+  assert.deepEqual([metinler.nobet, metinler.mazeretler, metinler.yillikIzinler], ['16:00-08:00','MZ','Yıllık izin']);
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
+});
+
+portalTest('Son liste: değişmeyen liste önizlemeden varsayılan çalışma metinleriyle indirilebilir', async t => {
+  const p = await calismaEkrani(t);
+  await p.evaluate(() => {
+    personelListesi[0].mazeretler = [2];
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+  });
+  await p.click(sonAc);
+  assert.ok(await p.isDisabled('#son-uygula'));
+  assert.ok(await p.isEnabled('#son-calisma'));
+  await p.click('#son-iptal');
+  await p.click('#calisma-ac');
+  assert.deepEqual(await p.locator('#calisma-mazeretler').evaluate(e =>
+    [e.value, e.required, e.placeholder, getComputedStyle(e.previousElementSibling).backgroundColor]),
+    ['', false, 'Yalnızca renk', 'rgb(255, 192, 0)']);
+  const {model, metinler} = await calismaIndir(p);
+  assert.deepEqual([metinler.nobet, metinler.mazeretler, metinler.yillikIzinler, metinler.nobetIzinleri],
+    ['08:00-08:00','','Yİ','Nİ']);
+  assert.deepEqual(model.satirlar.find(s => s.ad === 'Kişi 1').gunler.slice(0,4), [['nobet'],['mazeretler'],[],[]]);
+});
+
+portalTest('Son liste: çalışma listesi hazırlanırken mazeret değişirse eski dosya indirilmez', async t => {
+  const p = await calismaEkrani(t);
+  const dosyalar = [];
+  p.on('download', d => dosyalar.push(d.suggestedFilename()));
+  await p.evaluate(() => {
+    calismaExcelOlustur = () => ({xlsx:{writeBuffer:() => new Promise(resolve => {window.yazimiBitir = resolve;})}});
+  });
+  await p.click(sonAc);
+  await p.click('#son-calisma');
+  await p.click('#calisma-indir');
+  await p.waitForFunction(() => !!window.yazimiBitir);
+  await p.evaluate(() => {personelListesi[0].mazeretler = [2]; yazimiBitir(new Uint8Array([1]));});
+  await p.waitForFunction(() => document.querySelector('#calisma-hata')?.textContent.trim() || uyarilar.length);
+  assert.deepEqual(dosyalar, []);
+});
+
+portalTest('Çalışma planı: mazeretli personele sınırın altında izin verilir, uyarı ve mesaiye dönüş görünür', async t => {
+  const p = await sonListeEkrani(t);
+  const ilk = await p.evaluate(() => {
+    // Kişi 1 ilk gün nöbetçi, ikinci gün nöbet ertesi. Üçüncü gün iş günü.
+    personelListesi[0].mazeretler = [3];
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+    return kayitOku();
+  });
+  await p.click(sonAc);
+  await p.click('#son-calisma');
+  await p.click('#calisma-plan-ac');
+  await p.waitForSelector('#calisma-plan[open]');
+  const kisi = p.locator('#cp-kadro [data-kisi="0"]');
+  await kisi.locator('.cp-izin').check();
+  await kisi.locator('.cp-bakiye').fill('8');
+  await p.click('#cp-hesapla');
+  const hucre = p.locator('#cp-sonuc [data-cevir="0:3"]');
+  assert.match(await hucre.innerText(), /Nöbet İzni/);
+  assert.match(await p.textContent('#cp-uyari'), /kişi eksik/);
+  assert.ok(await p.isEnabled('#cp-indir'));
+  await hucre.click();
+  assert.match(await hucre.innerText(), /07:45-16:15/);
+  await hucre.click();
+  assert.match(await hucre.innerText(), /Nöbet İzni/);
+  await gorunum(p, 'calisma-plani', 390, '#calisma-plan');
+  assert.deepEqual(await p.evaluate(() => [personelListesi[0].mazeretler, kayitOku()]), [[3], ilk]);
+});
+
+portalTest('Çalışma planı: yalnız seçili ayın doğrulanmış izin tercihleri kullanılır ve yenileme hatası eski izinleri temizler', async t => {
+  const p = await sonListeEkrani(t);
+  await p.evaluate(() => {
+    auth = {currentUser:{uid:'yonetici',isAnonymous:false}};
+    window.sorgu = {};
+    db = {collection(ad) {
+      if (ad !== 'mesai_tercihleri') throw Error('Beklenmeyen koleksiyon');
+      return {
+        where(k, op, v) { if (op === '==') sorgu[k]=v; return this; },
+        async get({source}) {
+          if (source !== 'server' || window.kesildi) throw Error('Bağlantı yok');
+          const tercihler = [
+            {ad:'KİŞİ 1',tercih:'izin'}, {ad:'Kişi 2',tercih:'mesai'},
+            {ad:'Kişi 3',tercih:'izin',ay:1}, {ad:'Kişi 4',tercih:'izin'}, {ad:'Kişi 4',tercih:'mesai'}
+          ];
+          return {docs:tercihler.map(t=>({data:()=>({yil:2027,ay:2,...t})}))};
+        }
+      };
+    }};
+  });
+  await p.click('#calisma-ac');
+  await p.click('#calisma-plan-ac');
+  await p.waitForSelector('#cp-tercih:has-text("1 kişi izin istiyor")');
+  assert.deepEqual(await p.evaluate(()=>sorgu),{yil:2027,ay:2});
+  assert.equal(await p.locator('.cp-izin:checked').count(),1);
+  assert.ok(await p.isChecked('[data-kisi="0"] .cp-izin'));
+  assert.equal(await p.inputValue('[data-kisi="0"] .cp-once'),'2');
+  await p.click('#cp-hesapla');
+  assert.ok(await p.isEnabled('#cp-indir'));
+  await p.evaluate(()=>{ window.kesildi=true; });
+  await p.click('#cp-yenile');
+  await p.waitForSelector('#cp-tercih:has-text("doğrulanamadı")');
+  assert.equal(await p.locator('.cp-izin:checked').count(),0);
+  assert.ok(await p.isDisabled('#cp-indir'));
+});
+
+portalTest('Çalışma planı: bozuk şablon seçilirse eski önizleme indirilemez', async t => {
+  const p = await sonListeEkrani(t);
+  const dosyalar = [];
+  p.on('download', d => dosyalar.push(d.suggestedFilename()));
+  await p.click('#calisma-ac');
+  await p.click('#calisma-plan-ac');
+  await p.click('#cp-hesapla');
+  assert.ok(await p.isEnabled('#cp-indir'));
+  await p.setInputFiles('#cp-dosya', {
+    name:'bozuk.xlsm', mimeType:'application/vnd.ms-excel.sheet.macroEnabled.12', buffer:Buffer.from('bozuk')
+  });
+  await p.waitForSelector('#cp-hata:has-text("Şablon okunamadı")');
+  assert.ok(await p.isDisabled('#cp-indir'));
+  assert.deepEqual(dosyalar, []);
+});
+
 portalTest('Son liste: sürükle, geri al, dokunarak takas, iptal ve KVC sınırı', async t => {
   const p = await sonListeEkrani(t);
   const ilk = await p.evaluate(() => kayitOku());
@@ -3359,15 +3536,10 @@ portalTest('Kapalı ayın Excel dosyası yalnız açık seçimle indirilir ve ay
     veriYuklendi = true;
     personelListesi = [{id:1,ad:'Ada Örnek', mazeretler:[3,6], yillikIzinler:[4], nobetIzinleri:[5]}];
     portalIzleri = [{pid:1,ref:'MZ0006',gunler:[6]}];
-    db = {collection:ad=>({doc:id=>({
-      get:async()=>({exists:false,data:()=>undefined}),
-      collection:()=>({doc:ay=>({get:async opts=>{
-        if (ad !== 'users' || id !== 'yonetici' || opts.source !== 'server') throw Error('Hatalı sorgu');
-        return {exists:ay==='2026_10',data:()=>({ayarlar:{yil:2026,ay:10},
-          personelListesi:[{id:1,ad:'Ekim Örnek',sicil:'007',mazeretler:[8,10]}],
-          portalIzleri:[{pid:1,ref:'MZ0010',gunler:[10]}]})};
-      }})})
-    })})};
+    db = {collection:ad=>{
+      if (ad !== 'mazeret_donemleri') throw Error('Çizelgeyi sunucu okuyacak.');
+      return {doc:()=>({get:async()=>({exists:false})})};
+    }};
     window.excelIstekleri = [];
     window.paylasilan = [];
     Object.defineProperty(navigator,'canShare',{value:()=>true});
@@ -3389,9 +3561,7 @@ portalTest('Kapalı ayın Excel dosyası yalnız açık seçimle indirilir ve ay
   const kayit = await p.evaluate(()=>excelIstekleri);
   assert.equal(kayit.length,1);
   assert.match(kayit[0][0],/\/mazeret_excel$/);
-  assert.deepEqual(kayit[0][1],{yil:2026,ay:10,manuel:{yil:2026,ay:10,satirlar:[{
-    ad:'Ekim Örnek', sicil:'007', mazeret:[8], yillik:[], nobetizni:[]
-  }]}});
+  assert.deepEqual(kayit[0][1],{yil:2026,ay:10,kayitliCizelge:true});
   assert.deepEqual(await p.evaluate(()=>paylasilan),[]);
   await paylas.click();
   assert.deepEqual(await p.evaluate(()=>paylasilan),[[['files'],'Mazeret_2026_10.xlsx']]);
@@ -3400,17 +3570,148 @@ portalTest('Kapalı ayın Excel dosyası yalnız açık seçimle indirilir ve ay
   const bos = p.waitForEvent('download');
   await p.click('#portal-dosya-indir');
   assert.equal((await bos).suggestedFilename(),'Mazeret_2026_11.xlsx');
-  assert.deepEqual(await p.evaluate(()=>excelIstekleri[1][1].manuel.satirlar),[]);
+  assert.deepEqual(await p.evaluate(()=>excelIstekleri[1][1]),{yil:2026,ay:11,kayitliCizelge:true});
   await p.fill('#portal-donem','2026-09');
   const aktif = p.waitForEvent('download');
   await p.click('#portal-dosya-indir');
   assert.equal((await aktif).suggestedFilename(),'Mazeret_2026_09.xlsx');
-  assert.deepEqual(await p.evaluate(()=>excelIstekleri[2][1]),{yil:2026,ay:9,manuel:{yil:2026,ay:9,satirlar:[{
-    ad:'Ada Örnek', sicil:'', mazeret:[3], yillik:[4], nobetizni:[5]
-  }]}});
+  assert.deepEqual(await p.evaluate(()=>excelIstekleri[2][1]),{yil:2026,ay:9,kayitliCizelge:true});
 });
 
-portalTest('Defter Excel tür farkı yalnızca o indirme için seçim sunar; ay değişince veya başka hatada sıfırlanır', async t => {
+portalTest('Defter Excel kaydedilen ayı bekler, yerel çakışma veya kayıt hatasında eski dosya üretmez', async t => {
+  const {p} = await sayfa(t,'/index.html');
+  await p.evaluate(() => {
+    const uid = 'yonetici';
+    auth = {currentUser:{uid,isAnonymous:false}};
+    getYilAy = () => ({yil:2027,ay:1});
+    aktifDonem = getYilAy();
+    veriYuklendi = true;
+    personelListesi = [{id:1,ad:'Ada Örnek',mazeretler:[3]}];
+    window.anahtar = getStorageKey(uid,2027,1);
+    _donemBulutRevizyonlari.set(anahtar,1);
+    window.firebase = {firestore:{FieldValue:{serverTimestamp:()=>100}}};
+    window.sira = [];
+    const ref = id => ({id,doc:ref,collection:ref,get:async()=>({exists:false})});
+    db = {collection:ref, runTransaction:async fn=>{
+      sira.push('başladı');
+      await new Promise(resolve=>{window.bitir=resolve;});
+      window.bitir = null;
+      if (window.kesinti) throw Error('Bağlantı kesildi');
+      await fn({
+        get:async()=>({data:()=>({_meta:{revision:_donemBulutRevizyonlari.get(anahtar)}})}),
+        set:(belge,veri)=>{if(belge.id==='2027_1') sira.push(veri.personelListesi[0].mazeretler);}
+      });
+    }};
+    authFetch = async (_,opts)=>{
+      sira.push(JSON.parse(opts.body));
+      return new Response('PK-test',{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+    };
+    portalModalCiz(2027,1);
+  });
+  const indir = p.locator('#portal-dosya-indir'), mesaj = p.locator('#portal-dosya-mesaj');
+  await p.evaluate(async()=>{
+    await kaydetDonem(2027,1);
+    clearTimeout(_firestoreDebounceTimer);
+  });
+  await indir.click();
+  await p.waitForFunction(()=>!!window.bitir);
+  assert.ok(await indir.isDisabled());
+  assert.deepEqual(await p.evaluate(()=>sira),['başladı']);
+  const dosya = p.waitForEvent('download');
+  await p.evaluate(()=>bitir());
+  await dosya;
+  const ilk = ['başladı',[3],{yil:2027,ay:1,kayitliCizelge:true}];
+  assert.deepEqual(await p.evaluate(()=>sira),ilk);
+
+  // İndirme, başlamış kaydı yeniden göndermesin ve başarısızsa durdursun.
+  await p.evaluate(()=>{
+    window.kesinti = true;
+    personelListesi[0].mazeretler = [4];
+    void kaydetDonem(2027,1,true);
+  });
+  await p.waitForFunction(()=>!!window.bitir);
+  await indir.click();
+  assert.ok(await indir.isDisabled());
+  await p.evaluate(()=>bitir());
+  await p.waitForSelector('#portal-dosya-indir:enabled');
+  assert.match(await mesaj.textContent(),/bulut kaydı doğrulanamadı/);
+  await p.evaluate(()=>_donemKayitHatalari.set(anahtar,'conflict'));
+  await indir.click();
+  assert.match(await mesaj.textContent(),/çakışıyor/);
+  await p.evaluate(()=>_donemKayitHatalari.delete(anahtar));
+  await indir.click();
+  assert.match(await mesaj.textContent(),/kaydedilmemiş değişiklikler/);
+  await p.evaluate(async()=>{
+    localStorage.removeItem(anahtar + '_sync');
+    window.kesinti = false;
+    window.yerelYaz = donemiYereleYaz;
+    await kaydetDonem(2027,1);
+    clearTimeout(_firestoreDebounceTimer);
+    personelListesi[0].mazeretler = [5];
+    donemiYereleYaz = () => {throw Error('Tarayıcıda yer kalmadı');};
+    await kaydetDonem(2027,1);
+  });
+  await indir.click();
+  await p.waitForFunction(()=>!!window.bitir);
+  await p.evaluate(()=>bitir());
+  await p.waitForSelector('#portal-dosya-indir:enabled');
+  assert.match(await mesaj.textContent(),/tarayıcıya kaydedilemedi/);
+  assert.deepEqual(await p.evaluate(()=>sira),[...ilk,'başladı','başladı',[4]]);
+
+  // Ocak ayındaki yerel taslak Şubat indirmesini engellemez.
+  await p.fill('#portal-donem','2027-02');
+  const subat = p.waitForEvent('download');
+  await indir.click();
+  assert.equal((await subat).suggestedFilename(),'Mazeret_2027_02.xlsx');
+  assert.deepEqual(await p.evaluate(()=>sira.at(-1)),{yil:2027,ay:2,kayitliCizelge:true});
+  await p.fill('#portal-donem','2027-01');
+  await p.evaluate(async()=>{
+    donemiYereleYaz = window.yerelYaz;
+    await kaydetDonem(2027,1);
+  });
+  const ocak = p.waitForEvent('download');
+  await indir.click();
+  await p.waitForFunction(()=>!!window.bitir);
+  await p.evaluate(()=>bitir());
+  await ocak;
+  assert.deepEqual(await p.evaluate(()=>sira.slice(-2)),[[5],{yil:2027,ay:1,kayitliCizelge:true}]);
+});
+
+portalTest('Defter Excel hazırlanırken ay, yerel kayıt veya oturum değişirse eski yanıt indirilmez', async t => {
+  const {p} = await sayfa(t,'/index.html');
+  const indirilen = [];
+  p.on('download', d => indirilen.push(d.suggestedFilename()));
+  await p.evaluate(()=>{
+    auth = {currentUser:{uid:'yonetici',isAnonymous:false}};
+    db = {collection:()=>({doc:()=>({get:async()=>({exists:false})})})};
+    authFetch = async ()=>{
+      await new Promise(resolve=>{window.yanitiVer=resolve;});
+      return new Response('PK-test',{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+    };
+    portalModalCiz(2027,1);
+  });
+  const indir = p.locator('#portal-dosya-indir');
+  await indir.click();
+  await p.fill('#portal-donem','2027-02');
+  await p.evaluate(()=>yanitiVer());
+  await indir.click();
+  await p.evaluate(()=>{
+    _donemBulutRevizyonlari.set(getStorageKey('yonetici',2027,2),2);
+    yanitiVer();
+  });
+  await p.waitForSelector('#portal-dosya-indir:enabled');
+  assert.match(await p.textContent('#portal-dosya-mesaj'),/çizelge değişti/);
+  await indir.click();
+  await p.evaluate(()=>{
+    auth.currentUser.uid = 'diger';
+    yanitiVer();
+  });
+  await p.waitForFunction(()=>!document.getElementById('portal-dosya-indir').disabled);
+  assert.ok(await p.isHidden('#portal-dosya-paylas'));
+  assert.deepEqual(indirilen,[]);
+});
+
+portalTest('Defter Excel farkları yalnızca o indirme için seçim sunar, ay değişince veya başka hatada sıfırlanır', async t => {
   const {p} = await sayfa(t, '/index.html');
   const indirilen = [];
   p.on('download', d => indirilen.push(d.suggestedFilename()));
@@ -3425,13 +3726,12 @@ portalTest('Defter Excel tür farkı yalnızca o indirme için seçim sunar; ay 
     window.istekler = [];
     authFetch = async (_, opts) => {
       const veri = JSON.parse(opts.body);
-      istekler.push(veri.cakismaOnceligi || null);
+      istekler.push(veri);
       if (!veri.cakismaOnceligi) {
         const hata = window.kapaliDegil ? {error:'Önce defteri kapatın.'}
           : {kod:'DEFTER_TUR_FARKI',error:'1 kişide toplam 1 gün farklı.'};
         return Response.json(hata, {status:409});
       }
-      if (veri.manuel.satirlar[0].mazeret.length) throw Error('Portal günü elle eklenmiş');
       return new Response('PK-test',{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
     };
     portalModalCiz(2027,1);
@@ -3441,13 +3741,16 @@ portalTest('Defter Excel tür farkı yalnızca o indirme için seçim sunar; ay 
     await p.click('#portal-dosya-indir');
     await fark.waitFor({state:'visible'});
     assert.match(await p.textContent('#portal-dosya-mesaj'), /1 gün/);
+    assert.match(await fark.textContent(),/boş bırakılan günler boş kalır/);
+    assert.match(await fark.textContent(),/eşleşmeyen kişileri yalnız “Çakışan günler”/);
     assert.ok(await p.isHidden('#portal-dosya-paylas'));
     const dosya = p.waitForEvent('download');
     await p.click('#portal-dosya-' + secim);
     await dosya;
     assert.ok(await fark.isHidden());
   }
-  assert.deepEqual(await p.evaluate(()=>istekler),[null,'cizelge',null,'portal']);
+  const istek = {yil:2027,ay:1,kayitliCizelge:true};
+  assert.deepEqual(await p.evaluate(()=>istekler),[istek,{...istek,cakismaOnceligi:'cizelge'},istek,{...istek,cakismaOnceligi:'portal'}]);
   await p.click('#portal-dosya-indir');
   await p.click('#portal-dosya-vazgec');
   assert.ok(await fark.isHidden());

@@ -1722,7 +1722,8 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
         return _cors_preflight()
     if req.method != "POST":
         return _portal_yaniti({"error": "Yalnızca POST istekleri kabul edilir."}, 405)
-    if not _admin_mi(req):
+    uid = _admin_mi(req)
+    if not uid:
         return _portal_yaniti({"error": "Yönetici yetkisi gerekli."}, 401)
     import kadro_portal as kp
     from portal_defter import kapanis_raporu, manuel_satirlari_dogrula
@@ -1730,11 +1731,18 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
     from http_helpers import CORS_HEADERS
 
     veri = req.get_json(silent=True)
-    if not isinstance(veri, dict) or not set(veri).issubset({"yil", "ay", "manuel", "cakismaOnceligi"}) \
-            or not {"yil", "ay"}.issubset(veri):
+    alanlar = {"yil", "ay", "manuel", "kayitliCizelge", "cakismaOnceligi"}
+    if (not isinstance(veri, dict) or not set(veri).issubset(alanlar)
+            or not {"yil", "ay"}.issubset(veri)):
         return _portal_yaniti({"error": "Defter yılını ve ayını seçin."}, 400)
+    # Eski sürümler yalnız elle girilen günleri gönderir. Bu listede
+    # olmayan günleri çizelgeden silinmiş kabul edemeyiz.
+    if "kayitliCizelge" in veri and (veri["kayitliCizelge"] is not True or "manuel" in veri):
+        return _portal_yaniti({"error": "Çizelge kaynağı geçersiz."}, 400)
+    cizelge_uid = uid if veri.get("kayitliCizelge") else None
     oncelik = veri.get("cakismaOnceligi")
-    if "cakismaOnceligi" in veri and ("manuel" not in veri or oncelik not in ("cizelge", "portal")):
+    if "cakismaOnceligi" in veri and (("manuel" not in veri and not cizelge_uid)
+                                     or oncelik not in ("cizelge", "portal")):
         return _portal_yaniti({"error": "Excel için çizelgeyi veya portalı seçin."}, 400)
     try:
         yil, ay = kp.yil_ay_dogrula(veri["yil"], veri["ay"])
@@ -1744,7 +1752,7 @@ def mazeret_excel(req: https_fn.Request) -> https_fn.Response:
         return _portal_yaniti({"error": "Geçerli bir defter ayı seçin."}, 400)
     try:
         manuel = manuel_satirlari_dogrula(veri["manuel"], yil, ay) if "manuel" in veri else None
-        satirlar, notlar = kapanis_raporu(yil, ay, manuel, oncelik=oncelik)
+        satirlar, notlar = kapanis_raporu(yil, ay, manuel, oncelik=oncelik, cizelge_uid=cizelge_uid)
         dosya = defter_excel(yil, ay, satirlar, notlar)
     except kp.BildirimEngeli as exc:
         return _portal_yaniti({"error": str(exc), "kod": exc.kod}, exc.durum)

@@ -137,10 +137,21 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | N
     ws.sheet_view.zoomScale = 85
     ws.freeze_panes = "B6"
     ws.column_dimensions["A"].width = 32
+    farklar = []
+    takvim = []
+    for kisi in satirlar:
+        isaretler = _isaretler(kisi, gun_sayisi)
+        eslesmedi = kisi.get("eslesmedi")
+        for gun, (portal, elle) in sorted(kisi.get("farklar", {}).items()):
+            cizelge = "Eşleşmedi" if eslesmedi else _TURLER.get(elle, "Boş")
+            farklar.append((kisi["ad"], f"{gun:02d}.{ay:02d}.{yil}", _TURLER[portal],
+                            cizelge, isaretler.get(gun, "Alınmadı" if eslesmedi else "Boş")))
+        if not eslesmedi or isaretler:
+            takvim.append((kisi["ad"], isaretler))
     son_gun = get_column_letter(gun_sayisi + 1)
     ilk_toplam = gun_sayisi + 2
     son_sutun = ilk_toplam + len(_KODLAR)
-    son_kisi = 5 + (len(satirlar) or 60)
+    son_kisi = 5 + (len(takvim) or 60)
     hafta_sonu = set()
     cizgi = Side(style="thin", color="D6E0E9")
     kenar = Border(bottom=cizgi, right=cizgi)
@@ -189,16 +200,11 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | N
         ws.column_dimensions[get_column_letter(c)].width = 7
         hucre(5, c, kod, *_KODLAR.get(kod, (_LACIVERT, _BEYAZ)), kalin=True)
 
-    farklar = []
     for r in range(6, son_kisi + 1):
-        kisi = satirlar[r - 6] if satirlar else {}
-        isaretler = _isaretler(kisi, gun_sayisi)
-        for gun, (portal, elle) in sorted(kisi.get("farklar", {}).items()):
-            farklar.append((kisi["ad"], f"{gun:02d}.{ay:02d}.{yil}",
-                            _TURLER[portal], _TURLER[elle], isaretler[gun]))
+        isim, isaretler = takvim[r - 6] if takvim else (None, {})
         ws.row_dimensions[r].height = 21
         zemin = _BEYAZ if r % 2 == 0 else "F3F7FA"
-        ad = hucre(r, 1, kisi.get("ad"), zemin, kalin=True)
+        ad = hucre(r, 1, isim, zemin, kalin=True)
         # Excel'in = ile başlayan adları dahi formül olarak çalıştırmasını engelle.
         ad.data_type = "s"
         for gun in range(1, gun_sayisi + 1):
@@ -251,8 +257,10 @@ def defter_excel(yil: int, ay: int, satirlar: list[dict], notlar: list[dict] | N
     ws.oddFooter.right.text = "&P / &N"
     _not_sayfasi(wb, donem, notlar)
     if farklar:
-        ws["A2"] = f"{len(farklar)} fark için Çakışan günler sayfasına bakın."
-        _liste_sayfasi(wb, donem, "Çakışan günler", "MZ: Mazeret   ·   Yİ: Yıllık izin   ·   Nİ: Nöbet izni",
+        kaynak = "Portal" if all(p == secilen for _, _, p, _, secilen in farklar) else "Çizelge"
+        ws["A2"] = f"{kaynak} seçildi · {len(farklar)} fark için Çakışan günler sayfasına bakın."
+        _liste_sayfasi(wb, donem, "Çakışan günler",
+                       f"{kaynak} seçildi. Önceden aktarılan ancak çizelgede artık işaretli olmayan günler “Boş” görünür.",
                        [("Personel", 32), ("Tarih", 16), ("Portal", 16), ("Çizelge", 16), ("Excel'e alınan", 20)],
                        farklar)
     cikti = BytesIO()

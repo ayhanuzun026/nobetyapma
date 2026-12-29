@@ -5,6 +5,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Nöbet Robotu Pro v2</title>
+  <link rel="stylesheet" href="/calisma.css">
+  <script defer src="/vendor/jszip.min.js"></script>
+  <script defer src="/calisma-sablon.js"></script>
+  <script defer src="/calisma-plan.js"></script>
+  <script defer src="/calisma-arayuz.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"
     integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
@@ -989,7 +994,7 @@
       border:0; border-radius:15px; padding:16px; color:#183550;
       font-size:14px; box-shadow:0 12px 54px #10243855;
     }
-    #son-liste::backdrop { background:#142837a8; }
+    #son-liste::backdrop, #calisma-liste::backdrop { background:#142837a8; }
     #son-liste[open], #son-incele:not([hidden]) {
       display:flex; flex-direction:column; gap:10px; min-height:0;
     }
@@ -1027,6 +1032,31 @@
     #son-sorun:not(:empty), #son-excel-hata:not(:empty) { background:#fff1ec; padding:8px; border-radius:6px; }
     #son-sorun.tercih { color:#854d0e; background:#fef9c3; }
     .son-gorevler { min-width:125px; font-size:12px; }
+    #calisma-liste {
+      width:min(500px, 94vw); max-width:94vw; max-height:92vh; max-height:92dvh;
+      border:0; border-radius:16px; padding:clamp(16px, 4vw, 24px); color:#183550;
+      box-shadow:0 12px 54px #10243855; font-size:14px;
+    }
+    #calisma-liste h3 { font-size:20px; margin:0 0 5px; }
+    #calisma-donem { font-size:13px; color:#0f766e; font-weight:700; }
+    #calisma-liste p { line-height:1.5; margin:14px 0; }
+    #calisma-alanlar { display:grid; gap:10px; }
+    #calisma-alanlar label {
+      display:grid; grid-template-columns:minmax(112px, 2fr) minmax(0, 3fr);
+      gap:8px; align-items:center; font-weight:700; font-size:13px;
+    }
+    #calisma-alanlar span { display:flex; align-items:center; justify-content:space-between; padding:9px; border-radius:7px; }
+    #calisma-alanlar input {
+      width:100%; min-width:0; border:1px solid #a6bccd; border-radius:7px;
+      font-size:16px; color:#173951; padding:9px 10px;
+    }
+    #calisma-alanlar input:focus { outline:2px solid #0f766e; outline-offset:1px; }
+    #calisma-liste .help { color:#475569; }
+    #calisma-hata { color:#991b1b; font-size:13px; }
+    #calisma-liste .son-liste-araclar { justify-content:flex-end; margin-top:16px; }
+    #calisma-liste .btn { min-height:42px; }
+    #calisma-liste button:disabled { opacity:.6; cursor:wait; }
+    #calisma-ac, #calisma-indir, #son-calisma { background:#0f766e; color:white; }
     @media (max-width:600px) {
       #son-liste { padding:10px; }
       #son-liste .btn, #son-liste-ac .btn { padding:8px 10px; font-size:12px; }
@@ -1730,7 +1760,8 @@
       <div class="flex justify-between items-center flex-wrap gap-2">
         <div>
           <h2 style="margin:0;">📋 Nöbet Listesi Önizleme</h2>
-          <div class="help">Excel dosyasında nöbet listesi, aylık özet ve yıllık özet ayrı sayfalardadır.</div>
+          <div class="help">Özetli nöbet listesinde görevler, aylık ve yıllık özetler yer alır.<br>
+            Çalışma listesinde nöbetler ve mazeretler kişi bazında aynı takvimde görünür.</div>
         </div>
         <div class="flex gap-1 flex-wrap">
           <button class="btn btn-primary" onclick="listeOlustur()">
@@ -1740,7 +1771,10 @@
             <i class="fa-solid fa-trash-can"></i> Sıfırla
           </button>
           <button class="btn btn-success" onclick="listeyiIndir()">
-            <i class="fa-solid fa-download"></i> Excel İndir
+            <i class="fa-solid fa-download"></i> Özetli nöbet listesi indir
+          </button>
+          <button class="btn" id="calisma-ac" onclick="calismaListesiAc()">
+            <i class="fa-solid fa-file-excel"></i> Çalışma listesi indir
           </button>
           <button class="btn btn-secondary" onclick="cizelgeyiGecmiseKaydet()">Geçmişe kaydet</button>
         </div>
@@ -1896,6 +1930,7 @@
           <button class="btn btn-secondary" id="son-geri">Geri al</button>
           <button class="btn btn-secondary" id="son-aktar">Excel’den yapıştır</button>
           <button class="btn btn-secondary" id="son-ozet">Kişi özeti</button>
+          <button class="btn" id="son-calisma" disabled>Çalışma listesi indir</button>
           <span id="son-degisim" role="status"></span>
         </div>
         <div id="son-secim" role="status"></div>
@@ -1908,6 +1943,26 @@
           <button class="btn btn-success" id="son-uygula" disabled>Listeye uygula</button>
         </div>
       </div>
+    </dialog>
+  </template>
+
+  <template id="calisma-sablon">
+    <dialog id="calisma-liste" aria-labelledby="calisma-baslik" aria-describedby="calisma-donem calisma-kaynak">
+      <form autocomplete="off">
+        <h3 id="calisma-baslik">Çalışma listesi</h3>
+        <div id="calisma-donem"></div>
+        <button type="button" class="btn" id="calisma-plan-ac">7. Çalışma planı ve Excel şablonu →</button>
+        <div class="help">Mesaileri doldurun, nöbet izni dağıtın veya kendi XLSM / XLSX dosyanıza işleyin.</div>
+        <p>Excel hücrelerinde ne yazsın? Sayılar, her tür için işaretlenen hücre sayısını gösterir.</p>
+        <div id="calisma-alanlar"></div>
+        <p class="help" id="calisma-kaynak"></p>
+        <p class="help" id="calisma-uyari" hidden>Portal veya bulut eşitlemesinde uyarı var. Son değişiklikler için 4. adımdaki çizelgeyi kontrol edin.</p>
+        <div id="calisma-hata" role="alert"></div>
+        <div class="son-liste-araclar">
+          <button type="button" class="btn btn-secondary" id="calisma-iptal">Vazgeç</button>
+          <button type="submit" class="btn" id="calisma-indir">Excel indir</button>
+        </div>
+      </form>
     </dialog>
   </template>
 
@@ -2338,6 +2393,8 @@
         }
       });
       auth.onAuthStateChanged(user => {
+        document.querySelector('#calisma-plan[open]')?.close?.();
+        document.querySelector('#calisma-liste[open]')?.close?.();
         document.querySelector('#son-liste[open]')?.close?.();
         portalIzlemeyiDurdur();
         portalKapat();
@@ -5521,6 +5578,14 @@
           const workbook = new ExcelJS.Workbook();
           await workbook.xlsx.load(e.target.result);
 
+          // Serbest etiketler eski mazeret okuyucusunda boş veya farklı bir izin sayılabilir.
+          if (workbook.subject === CALISMA_RAPORU && !confirm(
+            'Bu çalışma listesi 6. adımdan alınmış. Özel metinler, eğitim, rapor veya aynı hücredeki birden fazla kayıt yanlış okunabilir. ' +
+            'Eşleşen kişilerin mevcut mazeretleri değişecek. Yine de yüklemek istiyor musunuz?'
+          )) {
+            input.value = '';
+            return;
+          }
           const excelCellText = (value) => {
             if (value && typeof value === 'object') {
               if (Array.isArray(value.richText)) return value.richText.map(part => part?.text || '').join('');
@@ -6475,25 +6540,19 @@
       const indir = alan('dosya-indir'), paylas = alan('dosya-paylas'), dosyaMesaj = alan('dosya-mesaj');
       const farkSecimi = alan('dosya-fark');
       let dosya = null, dosyaSira = 0;
-      async function portalExcelManuelSatirlari(y, a) {
-        let kisiler, izler;
-        if (portalDonemiGuncel(y, a, uid)) {
-          kisiler = personelListesi;
-          izler = portalIzleri;
-        } else {
-          const belge = await getFirestoreDocRef(uid, y, a).get({source:'server'});
-          if (!belge.exists) return {yil:y, ay:a, satirlar:[]};
-          const veri = belge.data();
-          if (!donemVerisiEslesiyor(veri, y, a) || !Array.isArray(veri?.personelListesi)) {
-            throw new Error('Dönem doğrulanamadı.');
-          }
-          kisiler = veri.personelListesi;
-          izler = veri.portalIzleri || [];
+      function excelKaydiBekliyor(key) {
+        const bekleyen = _bekleyenBulutKaydi;
+        return bekleyen && getStorageKey(bekleyen.uid, bekleyen.yil, bekleyen.ay) === key;
+      }
+      function excelKayitUyarisi(key, basarisiz = false) {
+        const hata = _donemKayitHatalari.get(key);
+        if (hata === 'conflict') return 'Bu ayın yerel ve bulut kayıtları çakışıyor. Pencereyi kapatıp kayıt uyarısındaki adımları izleyin.';
+        if (_yerelTaslakHatalari.has(key)) return 'Son değişiklik bu tarayıcıya kaydedilemedi. Çalışmanızı yedekleyin ve kaydı tamamladıktan sonra Excel’i yeniden indirin.';
+        if (hata || basarisiz) return 'Bu ayın bulut kaydı doğrulanamadı. Bağlantıyı kontrol edip çizelgeyi kaydettikten sonra Excel’i yeniden indirin.';
+        if (excelKaydiBekliyor(key) || _donemBulutYazmalari.has(key) || yerelSenkronBilgisi(key).pending) {
+          return 'Bu ay için kaydedilmemiş değişiklikler var. Bulut kaydını tamamlayıp Excel’i yeniden indirin.';
         }
-        // Portal günlerini sunucudan güncel haliyle al. Eski bir çizelge
-        // kopyasındaki aktarılmış günler silinen talepleri geri getirmesin.
-        const satirlar = kisiler.map(p => portalElleEklenenSatir(p, izler));
-        return {yil:y, ay:a, satirlar};
+        return '';
       }
       function dosyayiTemizle() {
         dosyaSira++;
@@ -6521,17 +6580,27 @@
         if (!ozetMumkun() || indir.disabled || (cakismaOnceligi && farkSecimi.hidden)) return;
         dosyayiTemizle();
         const istek = dosyaSira, [y, a] = secili.split('-').map(Number);
+        const key = getStorageKey(uid, y, a);
+        const guncel = () => istek === dosyaSira && ozetMumkun();
         indir.disabled = true;
-        dosyaMesaj.textContent = 'Portal kayıtları ve elle girilen günler Excel için birleştiriliyor…';
         try {
-          const manuel = await portalExcelManuelSatirlari(y, a);
-          if (istek !== dosyaSira || !ozetMumkun()) return;
+          // Eski bir sekme sunucudaki düzeltmeleri ezmesin. Yalnız bu ayın
+          // daha önce sıraya alınmış otomatik kaydının bitmesini bekle.
+          dosyaMesaj.textContent = 'Çizelgenin bulut kaydı kontrol ediliyor…';
+          const yazma = excelKaydiBekliyor(key) && _donemKayitHatalari.get(key) !== 'conflict'
+            ? bekleyenBulutKaydiniGonder() : _donemBulutYazmalari.get(key);
+          const basarisiz = yazma && !(await yazma);
+          if (!guncel()) return;
+          const uyari = excelKayitUyarisi(key, basarisiz);
+          if (uyari) { dosyaMesaj.textContent = uyari; return; }
+          const revizyon = _donemBulutRevizyonlari.get(key);
+          dosyaMesaj.textContent = 'Güncel portal ve çizelge kayıtlarından Excel hazırlanıyor…';
           const yanit = await authFetch(BACKEND_URL_MAZERET_EXCEL, {
-            method:'POST', cache:'no-store', body:JSON.stringify({yil:y, ay:a, manuel, cakismaOnceligi})
+            method:'POST', cache:'no-store', body:JSON.stringify({yil:y, ay:a, kayitliCizelge:true, cakismaOnceligi})
           });
           if (!yanit.ok) {
             const hata = await yanit.json().catch(() => null);
-            if (istek !== dosyaSira || !ozetMumkun()) return;
+            if (!guncel()) return;
             dosyaMesaj.textContent = hata?.error || 'Dosya hazırlanamadı. Defter ayarlarını yenileyin.';
             if (yanit.status === 409 && hata?.kod === 'DEFTER_TUR_FARKI') {
               indir.hidden = true;
@@ -6540,7 +6609,12 @@
             return;
           }
           const blob = await yanit.blob();
-          if (istek !== dosyaSira || !ozetMumkun()) return;
+          if (!guncel()) return;
+          const sonUyari = excelKayitUyarisi(key);
+          if (sonUyari || revizyon !== _donemBulutRevizyonlari.get(key)) {
+            dosyaMesaj.textContent = sonUyari || 'Excel hazırlanırken çizelge değişti. Dosyayı yeniden indirin.';
+            return;
+          }
           if (!blob.size || !blob.type.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
             throw new Error('Geçersiz dosya');
           }
@@ -7416,14 +7490,16 @@
               <div id="portal-ozet-mesaj" class="portal-bilgi" role="status"></div>
               <div id="portal-dosya">
                 <strong>İsimli mazeret, izin ve personel notları</strong>
-                <div class="portal-bilgi">İlk sayfada portal kayıtları ve seçilen ayın çizelgesine elle girilen mazeret (MZ), yıllık izin (Yİ) ve nöbet izni (Nİ) günleri yer alır. İkinci sayfada personelin yöneticiye yazdığı notlar bulunur. Telefon ve sicil eklenmez. Dosyayı yalnız yetkililerle paylaşın.</div>
+                <div class="portal-bilgi">Her indirmede güncel portal kayıtları ile seçilen ayın buluta kaydedilmiş çizelgesi birlikte okunur. İlk sayfada mazeret (MZ), yıllık izin (Yİ) ve nöbet izni (Nİ) günleri, ikinci sayfada personel notları yer alır. Telefon ve sicil eklenmez. Dosyayı yalnız yetkililerle paylaşın.</div>
                 <div class="portal-eylem">
                   <button type="button" class="btn btn-success" id="portal-dosya-indir">Excel indir</button>
                   <button type="button" class="btn btn-secondary" id="portal-dosya-paylas" hidden>Dosyayı paylaş</button>
                 </div>
                 <div class="portal-bilgi" id="portal-dosya-mesaj" role="status"></div>
                 <div class="portal-dikkat" id="portal-dosya-fark" hidden>
-                  <span>Seçiminiz yalnızca farklı işaretlenen günlerin Excel çıktısını etkiler. İki işareti de “Çakışan günler” sayfasında görebilirsiniz. Kayıtlar değişmez.</span>
+                  <div><b>Çizelgeyi</b> seçerseniz daha önce aktarılan ve sonradan boş bırakılan günler boş kalır. Kadroda eşleşmeyen kişileri yalnız “Çakışan günler” sayfasında görürsünüz.</div>
+                  <div><b>Portalı</b> seçerseniz bu kayıtlar ilk sayfada da görünür.</div>
+                  <div>Farklı işaretlerde seçtiğiniz kaynak kullanılır. Yeni eşleşen portal günleri ve çakışmayan elle girilmiş günler korunur. Seçiminiz yalnız bu indirmeyi etkiler.</div>
                   <div class="portal-eylem">
                     <button type="button" class="btn btn-primary" id="portal-dosya-cizelge">Çizelgeyi kullan ve indir</button>
                     <button type="button" class="btn btn-primary" id="portal-dosya-portal">Portalı kullan ve indir</button>
@@ -15854,15 +15930,18 @@
       return { ...kontrol, kritik: kritik.concat(kontrol.kritik, sonListeKisitSorunlari(atamalar)) };
     }
 
+    function sonListeDonemiHazir(yil, ay) {
+      return veriYuklendi && !donemDegistiriliyor && !donemOnayiSuruyor &&
+        aktifDonem?.yil === yil && aktifDonem?.ay === ay && currentStep === 6 &&
+        !hedefHesaplamaAktif && !document.querySelector('#step-6 .btn-primary')?.disabled &&
+        !document.getElementById('hedef-kapasite-kontrol')?.disabled;
+    }
+
     function sonListeyiDuzenle(excelden = false) {
       if (CANLI_TEST_MODU) return alert('Canlı test modunda liste düzenlenemez.');
       const {yil, ay} = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
-      const donemHazir = () => veriYuklendi && !donemDegistiriliyor && !donemOnayiSuruyor &&
-        aktifDonem?.yil === yil && aktifDonem?.ay === ay && currentStep === 6 &&
-        !hedefHesaplamaAktif && !document.querySelector('#step-6 .btn-primary')?.disabled &&
-        !document.getElementById('hedef-kapasite-kontrol')?.disabled;
-      if (!donemHazir()) return alert('Önce dönem yüklemesinin veya devam eden hesabın bitmesini bekleyin.');
+      if (!sonListeDonemiHazir(yil, ay)) return alert('Önce dönem yüklemesinin veya devam eden hesabın bitmesini bekleyin.');
       if (!gorevler.length || gorevler.length !== Number(document.getElementById('inp-gunluk').value) ||
           !personelListesi.length || personelListesi.some(p => !normalizeAd(p.ad))) {
         return alert('Önce bu ayın görev sütunlarını ve personel adlarını tamamlayın.');
@@ -15893,7 +15972,7 @@
       const imza = cozumGirdiImzasiOlustur();
       const yukleme = _yuklemeSayaci;
       const uid = auth?.currentUser?.uid;
-      const guncel = () => donemHazir() && yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
+      const guncel = () => sonListeDonemiHazir(yil, ay) && yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
         kaynak === hesaplananListe && cozumGirdiImzasiOlustur() === imza;
       const modal = document.getElementById('son-liste-sablon').content.firstElementChild.cloneNode(true);
       const alan = id => modal.querySelector('#son-' + id);
@@ -15967,6 +16046,7 @@
           : [araGunOnayi, tercihler.length ? `Tercih uyarısı:\n${tercihler.join('\n')}` : ''].filter(Boolean).join('\n');
         sorun.scrollTop = 0;
         uygula.disabled = !degisen || !!kritik.length;
+        alan('calisma').disabled = !!kritik.length || !kayitlar;
         alan('ozet').disabled = !kayitlar;
         if (kayitlar) {
           kisiler.querySelector('table').innerHTML = document.querySelector('#kisi-ozet-table thead').outerHTML +
@@ -16054,6 +16134,14 @@
           alan('secim').textContent = 'Yapıştırdığınız liste mevcut listeyle aynı. Pencereyi kapatıp “Geçmişe kaydet”i kullanabilirsiniz.';
         }
       };
+      alan('calisma').onclick = () => {
+        if (alan('incele').hidden || !taslak || alan('calisma').disabled) return;
+        if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
+        if (araGunOnayi && !confirm(araGunOnayi + '\n\nÇalışma listesini bu haliyle indirmek istiyor musunuz?')) return;
+        const atanan = taslak;
+        calismaListesiAc({atanan, siraliGorevler:sutunlar}, () =>
+          modal.open && !alan('incele').hidden && taslak === atanan && guncel());
+      };
       uygula.onclick = () => {
         if (alan('incele').hidden || !taslak || uygula.disabled) return;
         if (!guncel()) return alert('Dönem veya liste değişti. Düzenleyiciyi yeniden açın.');
@@ -16090,6 +16178,245 @@
       if (excelden) metin.focus();
     }
 
+    const CALISMA_RAPORU = 'Nöbet Robotu · Çalışma Listesi';
+    const CALISMA_TURLERI = {
+      nobet:         {ad:'Nöbet',      metin:'08:00-08:00', renk:'CCFBF1'},
+      mazeretler:    {ad:'Mazeret',    metin:'',            renk:'FFC000'},
+      yillikIzinler: {ad:'Yıllık izin',metin:'Yİ',          renk:'DBEAFE'},
+      nobetIzinleri: {ad:'Nöbet izni', metin:'Nİ',          renk:'EDE9FE'},
+      egitimler:     {ad:'Eğitim',     metin:'Eğ',          renk:'E0F2FE'},
+      raporlar:      {ad:'Rapor',      metin:'Rp',          renk:'FCE7F3'}
+    };
+
+    function calismaListesiModeli(liste, yil, ay) {
+      if (!liste || liste._kismiCozum || !gorevler.length || !personelListesi.length) {
+        throw new Error('Çalışma listesi için tam bir nöbet listesi oluşturun veya Excel’den yapıştırın.');
+      }
+      // Düzenleyicideki gibi eksik, mükerrer veya tanınmayan atamaları kabul etme.
+      cizelgeGecmisKayitlariniOlustur(liste, yil, ay);
+      const gunSayisi = getGunSayisi(yil, ay);
+      const adlar = cizelgePersonelAdlari();
+      const turler = Object.keys(CALISMA_TURLERI);
+      const sayilar = Object.fromEntries(turler.map(tur => [tur, 0]));
+      const sutunlar = liste.siraliGorevler || gorevler;
+      const nobetciler = Array.from({length:gunSayisi}, (_, i) =>
+        new Set(sutunlar.map((_, slot) => String(liste.atanan[i + 1][slot]))));
+      let birlesen = 0;
+      const satirlar = personelListesi.map(p => {
+        const id = String(p.id);
+        const takvim = Object.fromEntries(turler.filter(tur => tur !== 'nobet')
+          .map(tur => [tur, new Set((p[tur] || []).map(Number))]));
+        const gunler = nobetciler.map((kisiler, i) => {
+          // Onaylı sabit nöbet aynı gündeki izin veya mazereti örtmesin.
+          const isaretler = turler.filter(tur => tur === 'nobet' ? kisiler.has(id) : takvim[tur].has(i + 1));
+          for (const tur of isaretler) sayilar[tur]++;
+          if (isaretler.length > 1) birlesen++;
+          return isaretler;
+        });
+        return {ad:adlar.get(id), gunler};
+      });
+      return {yil, ay, gunSayisi, satirlar, sayilar, birlesen};
+    }
+
+    function calismaExcelOlustur(model, metinler) {
+      const {yil, ay, gunSayisi, satirlar, sayilar} = model;
+      const workbook = new ExcelJS.Workbook();
+      workbook.subject = CALISMA_RAPORU;
+      const ws = workbook.addWorksheet('Çalışma Listesi', {
+        views:[{state:'frozen', xSplit:2, ySplit:5, zoomScale:80, showGridLines:false}],
+        pageSetup:{orientation:'landscape', paperSize:8, fitToPage:true, fitToWidth:1, fitToHeight:0,
+          printTitlesRow:'1:5', margins:{top:.35, bottom:.4, left:.25, right:.25, header:.15, footer:.2}}
+      });
+      ws.headerFooter.oddFooter = '&LÇalışma Listesi · ' + AY_ISIMLERI[ay] + ' ' + yil + '&R&P / &N';
+      const koyu = '183550', acik = 'FFFFFF';
+      const kenar = {style:'thin', color:{argb:'FFD4DFE8'}};
+      function yaz(satir, sutun, deger, zemin, renk = koyu, kalin = false, hizala = 'center', boyut = 10) {
+        const hucre = ws.getCell(satir, sutun);
+        hucre.value = deger;
+        hucre.fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FF' + zemin}};
+        hucre.font = {name:'Calibri', size:boyut, bold:kalin, color:{argb:'FF' + renk}};
+        hucre.alignment = {horizontal:hizala, vertical:'middle', shrinkToFit:true, indent:hizala === 'left' ? 1 : 0};
+        hucre.border = {bottom:kenar, right:kenar};
+        return hucre;
+      }
+      ws.getColumn(1).width = 7;
+      ws.getColumn(2).width = 32;
+      ws.mergeCells(1, 1, 1, 2);
+      yaz(1, 1, 'Çalışma Listesi', koyu, acik, true, 'left', 15);
+      ws.mergeCells(1, 3, 1, gunSayisi + 2);
+      yaz(1, 3, `${AY_ISIMLERI[ay]} ${yil}  ·  ${satirlar.length} personel  ·  ${gunSayisi} gün`, koyu, acik, true, 'left', 13);
+      ws.getRow(1).height = 32;
+
+      // Açıklamalar tablonun üstünde kalır. Günler C5'ten, personel B6'dan başlar.
+      const turler = Object.keys(CALISMA_TURLERI).filter(tur => sayilar[tur]);
+      turler.forEach((tur, i) => {
+        const {ad, renk} = model.plan ? model.plan.turler[tur] : CALISMA_TURLERI[tur];
+        const ilk = i * 2 + 1;
+        ws.mergeCells(2, ilk, 2, ilk + 1);
+        ws.mergeCells(3, ilk, 3, ilk + 1);
+        yaz(2, ilk, `${ad} · ${sayilar[tur]}`, renk, koyu, true);
+        yaz(3, ilk, metinler[tur] || null, renk);
+      });
+      ws.getRow(2).height = 19;
+      ws.getRow(3).height = 21;
+      ws.mergeCells(4, 1, 4, 2);
+      yaz(4, 1, 'Gün', '315470', acik, true);
+      yaz(5, 1, 'Sıra', koyu, acik, true);
+      yaz(5, 2, 'Personel', koyu, acik, true, 'left');
+      const gunAdlari = ['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
+      const haftaSonu = [];
+      for (let i = 0; i < gunSayisi; i++) {
+        const gun = new Date(yil, ay - 1, i + 1).getDay();
+        haftaSonu[i] = model.plan?.gunler[i].tatil ?? (gun === 0 || gun === 6);
+        ws.getColumn(i + 3).width = 14;
+        yaz(4, i + 3, gunAdlari[gun], haftaSonu[i] ? '0F766E' : '315470', acik, true);
+        yaz(5, i + 3, i + 1, haftaSonu[i] ? '115E59' : koyu, acik, true);
+      }
+      ws.getRow(4).height = ws.getRow(5).height = 20;
+      satirlar.forEach(({ad, gunler}, i) => {
+        const satir = i + 6, zemin = i % 2 ? 'F5F8FB' : acik;
+        yaz(satir, 1, i + 1, zemin);
+        yaz(satir, 2, ad, zemin, koyu, true, 'left');
+        let satirSayisi = 1;
+        gunler.forEach((isaretler, j) => {
+          const bosRenk = haftaSonu[j] ? 'E8F1F5' : zemin;
+          // Mazeret dolgu rengini belirler. Aynı gündeki nöbet veya izin metni korunur.
+          const renk = model.plan ? isaretler.renk || bosRenk :
+            isaretler.includes('mazeretler') ? CALISMA_TURLERI.mazeretler.renk :
+            isaretler.length > 1 ? 'FED7AA' : CALISMA_TURLERI[isaretler[0]]?.renk || bosRenk;
+          const degerler = model.plan ? isaretler.metin.split('\n').filter(Boolean) : isaretler.map(tur => metinler[tur]).filter(Boolean);
+          const hucre = yaz(satir, j + 3, degerler.length ? degerler.join('\n') : null, renk, koyu,
+            model.plan ? isaretler.kalin : !!degerler.length);
+          if (degerler.length) {
+            hucre.numFmt = '@';
+            const satirAdedi = degerler.reduce((n, s) => n + Math.ceil(s.length / 12), 0);
+            if (satirAdedi > 1) hucre.alignment = {horizontal:'center', vertical:'middle', wrapText:true};
+            satirSayisi = Math.max(satirSayisi, satirAdedi);
+          }
+        });
+        ws.getRow(satir).height = 8 + 15 * satirSayisi;
+      });
+      if (model.plan) {
+        ['Sabah mevcudu', 'Alt sınır', 'Eksik kişi'].forEach((ad, i) => {
+          const no = satirlar.length + 6 + i;
+          yaz(no, 2, ad, koyu, acik, true, 'left');
+          model.plan.gunler.forEach((g, j) => yaz(no, j + 3, [g.sabah,g.hedef,g.eksik][i],
+            g.eksik ? 'FEE2E2' : 'E8F1F5', koyu, true));
+        });
+      }
+      return workbook;
+    }
+
+    function calismaListesiAc(liste = hesaplananListe, taslakGuncel = null) {
+      const {yil, ay} = getYilAy();
+      const yukleme = _yuklemeSayaci, uid = auth?.currentUser?.uid;
+      const guncel = taslakGuncel || (() => sonListeDonemiHazir(yil, ay) &&
+        yukleme === _yuklemeSayaci && uid === auth?.currentUser?.uid &&
+        liste === hesaplananListe && cozumGecerliMi());
+      if (!guncel()) return alert('Güncel bir liste oluşturun veya “Excel’den yapıştır” ile son listeyi açın.');
+      let model;
+      try {
+        model = calismaListesiModeli(liste, yil, ay);
+      } catch (hata) {
+        return alert(hata.message);
+      }
+      const modal = document.getElementById('calisma-sablon').content.firstElementChild.cloneNode(true);
+      const alan = id => modal.querySelector('#calisma-' + id);
+      const indir = alan('indir'), hata = alan('hata');
+      alan('donem').textContent = `${AY_ISIMLERI[ay]} ${yil} · ${model.satirlar.length} personel · ${model.gunSayisi} gün`;
+      alan('kaynak').textContent = (taslakGuncel
+        ? 'Düzenleme ekranındaki taslak ve 4. adımdaki işaretler kullanılır. İndirmek taslağı kaydetmez.'
+        : 'Önizlemedeki nöbetler ve 4. adımdaki işaretler tek sayfada birleştirilir.') +
+        (model.birlesen ? ` ${model.birlesen} hücrede birden fazla kayıt birlikte gösterilir.` : '');
+      alan('uyari').hidden = !(portalIzleme?.uyari || portalIzleme?.hata ||
+        _donemKayitHatalari.has(getStorageKey(uid, yil, ay)));
+      const girdiler = [];
+      for (const [tur, {ad, metin, renk}] of Object.entries(CALISMA_TURLERI)) {
+        if (!model.sayilar[tur] && ['egitimler','raporlar'].includes(tur)) continue;
+        const etiket = document.createElement('label');
+        const baslik = document.createElement('span');
+        baslik.style.backgroundColor = '#' + renk;
+        baslik.textContent = ad;
+        const adet = document.createElement('b');
+        adet.textContent = model.sayilar[tur];
+        baslik.appendChild(adet);
+        const girdi = document.createElement('input');
+        girdi.id = 'calisma-' + tur;
+        girdi.name = tur;
+        girdi.value = metin;
+        girdi.maxLength = 40;
+        girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
+        if (tur === 'mazeretler') {
+          girdi.placeholder = 'Yalnızca renk';
+          girdi.title = 'Boş bırakırsanız mazeretler sadece #' + renk + ' dolguyla gösterilir.';
+        }
+        girdi.setAttribute('aria-label', ad);
+        etiket.append(baslik, girdi);
+        alan('alanlar').appendChild(etiket);
+        girdiler.push(girdi);
+      }
+      alan('iptal').onclick = () => modal.close();
+      alan('plan-ac').onclick = () => {
+        if (indir.disabled) return;
+        if (!guncel()) {
+          hata.textContent = 'Liste veya dönem değişti. Pencereyi kapatıp güncel listeyi yeniden açın.';
+          return;
+        }
+        if (!window.CalismaArayuz || !window.CalismaPlan) {
+          hata.textContent = 'Planlama bileşeni yüklenemedi. Sayfayı yenileyin.';
+          return;
+        }
+        const metinler = Object.fromEntries(girdiler.filter(g => g.value.trim() !== CALISMA_TURLERI[g.name].metin)
+          .map(g => [g.name, g.value.trim()]));
+        CalismaArayuz.ac(model, metinler, () => modal.open && guncel(), () => modal.close());
+      };
+      modal.onclose = () => {
+        document.querySelector('#calisma-plan[open]')?.close();
+        modal.remove();
+      };
+      modal.querySelector('form').onsubmit = async event => {
+        event.preventDefault();
+        if (indir.disabled || !modal.open) return;
+        const degisti = 'Liste veya dönem değişti. Pencereyi kapatıp güncel listeyi yeniden açın.';
+        if (!guncel()) {
+          hata.textContent = degisti;
+          return;
+        }
+        const bos = girdiler.find(g => g.required && !g.value.trim());
+        if (bos) {
+          hata.textContent = CALISMA_TURLERI[bos.name].ad + ' için bir metin girin.';
+          bos.focus();
+          return;
+        }
+        const metinler = Object.fromEntries(girdiler.map(g => [g.name, g.value.trim()]));
+        hata.textContent = '';
+        indir.disabled = true;
+        indir.textContent = 'Hazırlanıyor…';
+        girdiler.forEach(g => g.readOnly = true);
+        try {
+          const buffer = await calismaExcelOlustur(model, metinler).xlsx.writeBuffer();
+          if (!modal.open) return;
+          if (!guncel()) {
+            hata.textContent = degisti;
+            return;
+          }
+          excelDosyasiIndir(buffer, `Calisma_Listesi_${yil}_${String(ay).padStart(2, '0')}.xlsx`);
+          modal.close();
+        } catch (e) {
+          hata.textContent = typeof ExcelJS === 'undefined'
+            ? 'Excel bileşeni yüklenmedi. Bağlantınızı kontrol edip sayfayı yenileyin.'
+            : 'Çalışma listesi oluşturulamadı. ' + e.message;
+        } finally {
+          girdiler.forEach(g => g.readOnly = false);
+          indir.disabled = false;
+          indir.textContent = 'Excel indir';
+        }
+      };
+      document.body.appendChild(modal);
+      modal.showModal();
+      girdiler[0].select();
+    }
+
     async function listeyiIndir() {
       if (!hesaplananListe || !cozumGecerliMi()) {
         if (hesaplananListe) cozumuGecersizKil();
@@ -16112,11 +16439,17 @@
         alert('Çizelge değişti. Excel dosyasını yeniden indirin.');
         return;
       }
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      excelDosyasiIndir(buffer, `Nobet_${yil}_${ay}.xlsx`);
+    }
+
+    function excelDosyasiIndir(buffer, dosyaAdi) {
+      const type = /\.xlsm$/i.test(dosyaAdi) ? 'application/vnd.ms-excel.sheet.macroEnabled.12'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      const blob = new Blob([buffer], {type});
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Nobet_${yil}_${ay}.xlsx`;
+      a.download = dosyaAdi;
       a.click();
       URL.revokeObjectURL(url);
     }
@@ -16146,8 +16479,10 @@
     let _firestoreDebounceTimer = null;
     let _bekleyenBulutKaydi = null;
     let _bulutYazmaKuyrugu = Promise.resolve();
+    const _donemBulutYazmalari = new Map();
     const _donemBulutRevizyonlari = new Map();
     const _donemKayitHatalari = new Map();
+    const _yerelTaslakHatalari = new Set();
     let _bulutYazmaSayisi = 0;
 
     function yerelSenkronBilgisi(key) {
@@ -16213,7 +16548,11 @@
         }
       });
       _bulutYazmaKuyrugu = islem.catch(() => false);
-      try { return await islem; } finally { _bulutYazmaSayisi--; }
+      _donemBulutYazmalari.set(key, islem);
+      try { return await islem; } finally {
+        if (_donemBulutYazmalari.get(key) === islem) _donemBulutYazmalari.delete(key);
+        _bulutYazmaSayisi--;
+      }
     }
 
     function bekleyenBulutKaydiniGonder() {
@@ -16507,9 +16846,12 @@
           const oncekiSenkron = yerelSenkronBilgisi(key);
           const revizyon = oncekiSenkron.pending ? oncekiSenkron.revision : (_donemBulutRevizyonlari.get(key) ?? null);
           localStorage.setItem(`${key}_sync`, JSON.stringify({ pending: true, revision: revizyon ?? null }));
+          _yerelTaslakHatalari.delete(key);
         }
       } catch (e) {
         console.warn('Yerel kayıt yapılamadı:', e);
+        // Önceki bulut yazımının tamamlanması bu yeni taslağın hatasını silmesin.
+        if (isCloudSyncEligible()) _yerelTaslakHatalari.add(key);
         updateSyncStatus('error', 'Tarayıcı depolama alanına kayıt yapılamadı. Çalışmanızı yedek olarak indirin.');
         return false;
       }
@@ -17141,7 +17483,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
-      if (event.target.closest('#yillik-denge, #portal-modal, #son-liste')) return;
+      if (event.target.closest('#yillik-denge, #portal-modal, #son-liste, #calisma-liste, #calisma-plan')) return;
       if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });

@@ -1,0 +1,134 @@
+#calisma-plan-ac {
+  display: block;
+  margin: 16px 0 6px;
+  width: 100%;
+  color: #115e59;
+  border: 1px solid #71b9b1;
+  background: #edfdfa;
+  white-space: normal;
+}
+#calisma-plan::backdrop { background: #102839ad; }
+#calisma-plan {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  width: min(1220px, 96vw);
+  height: 94vh;
+  height: 94dvh;
+  max-height: 96dvh;
+  max-width: 96vw;
+  border-radius: 15px;
+  background: #f5f8fb;
+  color: #1e3549;
+  font: 14px/1.45 Inter, sans-serif;
+  box-shadow: 0 14px 60px #081a2b30;
+}
+#calisma-plan[open] { display: flex; flex-direction: column; }
+#calisma-plan [hidden] { display: none; }
+#calisma-plan :is(header,footer,.cp-sira) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#calisma-plan header, #calisma-plan footer {
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: white;
+  border-block: 1px solid #d4dfe8;
+  position: static;
+}
+#calisma-plan h2, #calisma-plan h3 { margin: 0; font-weight: 750; color: #163955; }
+#calisma-plan h2 { font-size: 21px; }
+#calisma-plan h3 { font-size: 16px; margin-bottom: 8px; }
+#calisma-plan small { display: block; font-size: 12px; font-weight: 600; }
+#calisma-plan header small { color: #0d6966; }
+#calisma-plan button {
+  border: 1px solid #b9cdd9;
+  border-radius: 9px;
+  font: 650 14px Inter, sans-serif;
+  padding: 10px 15px;
+  background: #fff;
+  color: #23445b;
+  cursor: pointer;
+}
+#calisma-plan button:disabled { cursor: default; opacity: .48; }
+#calisma-plan #cp-hesapla { color: #095753; border-color: #65ac9f; background: #effdfa; }
+#calisma-plan #cp-indir { color: white; background: #0b7268; border-color: #0b7268; }
+#calisma-plan button:hover:enabled { filter: brightness(.95); }
+#calisma-plan :focus-visible { outline: 3px solid #2177be; outline-offset: 1px; }
+#cp-icerik { flex: 1; padding: 0 18px 14px; overflow: auto; overscroll-behavior: contain; }
+#cp-ayar { min-width: 0; margin: 0; padding: 0; border: 0; }
+#cp-ayar > section, #cp-ayar > details, #cp-onizleme {
+  background: white;
+  border: 1px solid #dbe6ee;
+  padding: 14px 16px;
+  border-radius: 12px;
+  margin-top: 12px;
+}
+#calisma-plan summary { font-weight: 700; cursor: pointer; font-size: 15px; }
+#calisma-plan details details summary { font-size: 13px; color: #126b66; }
+#calisma-plan p { color: #486277; margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
+#calisma-plan p:empty { display: none; }
+#calisma-plan label { display: block; min-width: 0; font-size: 13px; font-weight: 600; }
+#calisma-plan input, #calisma-plan select {
+  display: block;
+  box-sizing: border-box;
+  margin: 4px 0 0;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 7px;
+  border: 1px solid #bbccd7;
+  background: white;
+  color: #183550;
+  font: 500 14px Inter, sans-serif;
+}
+#calisma-plan input[type=checkbox] { width: 20px; height: 20px; margin: auto; accent-color: #0b7268; cursor: pointer; }
+#calisma-plan .cp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 10px; margin-top: 10px; }
+#calisma-plan .cp-tablo { overflow: auto; max-height: min(55vh,540px); margin-top: 12px; border: 1px solid #c8d9e3; border-radius: 9px; }
+#calisma-plan table { border-collapse: separate; border-spacing: 0; font-size: 13px; width: 100%; margin: 0; }
+#calisma-plan th, #calisma-plan td {
+  padding: 6px 8px;
+  text-align: center;
+  border: 0;
+  border-bottom: 1px solid #dbe4eb;
+  border-right: 1px solid #dbe4eb;
+  white-space: nowrap;
+  background: white;
+  color: #173548;
+}
+#calisma-plan th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 158px;
+  max-width: 210px;
+  background: #f4f9fb;
+}
+#calisma-plan thead th { background: #234761; color: white; position: sticky; top: 0; z-index: 2; padding: 9px; }
+#calisma-plan thead th:first-child { z-index: 3; background: #234761; }
+#calisma-plan td input { width: 86px; margin: 0; }
+#calisma-plan td .cp-mesai { width: 115px; }
+#calisma-plan td select { width: 124px; margin: 0; }
+#calisma-plan td .cp-esle { width: 224px; }
+#calisma-plan .cp-atla th, #calisma-plan .cp-atla .cp-esle { background: #fff5cd; }
+#calisma-plan .cp-toplam td { background: #ecf7f8; font-weight: 650; }
+#calisma-plan .cp-toplam .cp-eksi { background: #ffe2de; color: #a3221d; }
+#cp-uyari { background: #fff5d8; color: #823e05; border-radius: 8px; padding: 10px 14px; }
+#cp-uyari ul { max-height: 116px; overflow: auto; padding-left: 19px; margin: 5px 0; overflow-wrap: anywhere; }
+#cp-hata { color: #ae1a24; font-weight: 600; flex: 1 1 220px; max-height: 16vh; overflow: auto; overflow-wrap: anywhere; }
+#cp-hata:empty { display: none; }
+#calisma-plan footer .cp-sira { margin-left: auto; }
+#calisma-plan #cp-sonuc td { white-space: pre-line; min-width: 116px; }
+#calisma-plan [data-cevir] { background: transparent; font: inherit; padding: 4px; color: inherit; border-color: #1e354944; width: 100%; }
+#calisma-plan [data-cevir] small { font-size: 11px; text-decoration: underline; margin-top: 2px; }
+@media(max-width:640px) {
+  #calisma-plan header, #calisma-plan footer { padding: 9px 10px; gap: 6px; }
+  #calisma-plan h2 { font-size: 17px; }
+  #calisma-plan button { font-size: 13px; padding: 10px; }
+  #cp-icerik { padding: 0 6px 6px; }
+  #cp-ayar > section, #cp-ayar > details, #cp-onizleme { margin-top: 8px; padding: 10px; }
+  #calisma-plan .cp-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  #calisma-plan th:first-child { min-width: 106px; max-width: 106px; font-size: 12px; }
+  #calisma-plan footer .cp-sira { justify-content: space-between; width: 100%; }
+}

@@ -24,6 +24,7 @@ import portal_defter as defter
 
 
 DONEM = {"yil": 2026, "ay": 10}
+KAYITLI = {**DONEM, "kayitliCizelge": True}
 SIMDI = datetime(2026, 9, 21, 17, tzinfo=kp.TR_TZ)
 KAPALI = {**DONEM, "baslangic": SIMDI - timedelta(days=1), "bitis": SIMDI}
 KAYIT = {**DONEM, "kadroDocId": "kadroGizli", "ad": "Ada Örnek", "tur": "mazeret",
@@ -51,6 +52,8 @@ class DefterApiTest(unittest.TestCase):
         self.db = self.client.return_value
         self.ayar = self.db.collection.return_value.document.return_value.get
         self.ayar.return_value = _belge(KAPALI)
+        self.aylar = self.db.collection.return_value.document.return_value.collection.return_value
+        self.cizelge = self.aylar.document.return_value.get
         self.sorgu = self.db.transaction.return_value.get
         self.sorgu.return_value = [_belge(KAYIT)]
 
@@ -206,6 +209,73 @@ class DefterApiTest(unittest.TestCase):
             with self.subTest(manuel=manuel):
                 self.assertEqual(_istek({**DONEM, "manuel":manuel}).status_code, 409)
 
+    def test_kayitli_cizelge_ile_manuel_veri_veya_kullanici_secilemez(self):
+        for veri in (dict(KAYITLI, manuel={**DONEM, "satirlar": []}), dict(KAYITLI, uid="diger"),
+                     dict(DONEM, kayitliCizelge=False), dict(DONEM, kayitliCizelge=1)):
+            with self.subTest(veri=veri):
+                self.assertEqual(_istek(veri).status_code, 400)
+        self.client.assert_not_called()
+
+    def test_kayitli_cizelge_yoksa_portal_kullanilir_yanlis_ay_reddedilir(self):
+        for veri in (None, {"ayarlar": DONEM, "personelListesi": []}):
+            self.cizelge.return_value = _belge(veri)
+            yanit = _istek(KAYITLI)
+            self.assertEqual(yanit.status_code, 200)
+            ws = load_workbook(BytesIO(yanit.data)).active
+            self.assertEqual([c.value for c in ws[6][:3]], ["Ada Örnek", "MZ", "MZ"])
+        self.cizelge.return_value = _belge({"ayarlar": dict(DONEM, ay=9), "personelListesi": []})
+        self.assertEqual(_istek(KAYITLI).status_code, 409)
+
+    def test_kayitli_cizelgede_eski_iz_silineni_geri_getirmez_yeni_onayi_gizlemez(self):
+        self.cizelge.return_value = _belge({
+            "ayarlar": DONEM,
+            "personelListesi": [{"id": 1, "ad": KAYIT["ad"], "mazeretler": [1, 3]}],
+            "portalIzleri": [{"pid": 1, "ref": "ESK123", "gunler": [1, 2]}],
+        })
+        self.sorgu.return_value = [_belge(dict(KAYIT, gunler=[2, 4]))]
+        yanit = _istek(KAYITLI)
+        self.assertEqual(yanit.status_code, 200)
+        ws = load_workbook(BytesIO(yanit.data)).active
+        self.assertEqual([c.value for c in ws[6][:5]], ["Ada Örnek", None, "MZ", "MZ", "MZ"])
+        self.db.collection.assert_any_call("users")
+        self.db.collection.return_value.document.assert_any_call(self.dogrula.return_value["uid"])
+        self.db.collection.return_value.document.return_value.collection.assert_called_once_with("months")
+        self.aylar.document.assert_called_once_with("2026_10")
+        self.db.transaction.assert_called_once_with(read_only=True)
+        self.assertIs(self.cizelge.call_args.kwargs["transaction"], self.db.transaction.return_value)
+
+    def test_kayitli_cizelgede_silinen_degistirilen_ve_eslesmeyen_gunler_icin_secim(self):
+        self.cizelge.return_value = _belge({
+            "ayarlar": DONEM,
+            "personelListesi": [{"id": 1, "ad": KAYIT["ad"], "yillikIzinler": [2, 3]}],
+            "portalIzleri": [{"pid": 1, "ref": KAYIT["referans"], "gunler": [1, 2]}],
+        })
+        diger = dict(KAYIT, kadroDocId="diger", ad="Bora Örnek", sicil="SCL008",
+                     tur="nobetizni", gunler=[4], referans="NOB456")
+        for kayit in (dict(KAYIT, gunler=[1]), dict(KAYIT, gunler=[2]), diger):
+            with self.subTest(gun=kayit["gunler"]):
+                self.sorgu.return_value = [_belge(kayit)]
+                uyari = _istek(KAYITLI)
+                self.assertEqual(uyari.status_code, 409)
+                self.assertEqual(uyari.get_json()["kod"], "DEFTER_TUR_FARKI")
+        self.sorgu.return_value = [_belge(KAYIT), _belge(diger)]
+        for secim in ("cizelge", "portal"):
+            with self.subTest(secim=secim):
+                yanit = _istek(dict(KAYITLI, cakismaOnceligi=secim))
+                self.assertEqual(yanit.status_code, 200)
+                wb = load_workbook(BytesIO(yanit.data))
+                portal = secim == "portal"
+                gunler = ["MZ", "MZ"] if portal else [None, "Yİ"]
+                self.assertEqual([c.value for c in wb.active[6][:4]], ["Ada Örnek", *gunler, "Yİ"])
+                self.assertEqual(wb.active["A7"].value, "Bora Örnek" if portal else "MZ toplamı")
+                if portal:
+                    self.assertEqual(wb.active["E7"].value, "Nİ")
+                self.assertCountEqual(wb["Çakışan günler"].iter_rows(min_row=5, values_only=True), [
+                    ("Ada Örnek", "01.10.2026", "MZ", "Boş", "MZ" if portal else "Boş"),
+                    ("Ada Örnek", "02.10.2026", "MZ", "Yİ", "MZ" if portal else "Yİ"),
+                    ("Bora Örnek", "04.10.2026", "Nİ", "Eşleşmedi", "Nİ" if portal else "Alınmadı"),
+                ])
+
     def test_kaynaklar_farkliysa_yonetici_secimi_yalniz_exceli_etkiler(self):
         # Aynı gün aynı işaret (1), farklı işaretler (2, 3, 4), yalnız
         # çizelgede (5) ve yalnız portalda (6) olan günler.
@@ -308,6 +378,18 @@ class DefterEmulatorTest(unittest.TestCase):
         ayar.set(KAPALI)
         self.assertEqual(defter.kapanis_satirlari(**DONEM),
                          [{"ad": "Ada Örnek", "mazeret": [1, 2], "yillik": [4], "nobetizni": [5]}])
+        # İkinci indirme aynı ayın yeni kaydını okumalı. İzlenmeyen günler
+        # ile bekleyen düzeltmenin önceki onayı da korunmalı.
+        ay = alan.collection("users").document(next(iter(main.ADMIN_UIDLER))).collection("months").document("2026_10")
+        self.addCleanup(ay.delete)
+        ay.set({"ayarlar": DONEM, "personelListesi": [{"id": 7.25, "ad": "Ada Ornek", "mazeretler": [1, 2, 6]}],
+                "portalIzleri": [{"pid": "7.25", "ref": KAYIT["referans"], "gunler": [1, 2]}]})
+        self.assertEqual(load_workbook(BytesIO(_istek(KAYITLI).data)).active["G6"].value, "MZ")
+        ay.update({"personelListesi": [{"id": 7.25, "ad": "Ada Ornek", "mazeretler": [2, 8]}]})
+        self.assertEqual(_istek(KAYITLI).get_json()["kod"], "DEFTER_TUR_FARKI")
+        yanit = _istek(dict(KAYITLI, cakismaOnceligi="cizelge"))
+        ws = load_workbook(BytesIO(yanit.data)).active
+        self.assertEqual([c.value for c in ws[6][:9]], ["Ada Örnek", None, "MZ", None, "Yİ", "Nİ", None, None, "MZ"])
         ayar.delete()
         alan.collection("mazeret_bildirimleri").document("aktif").delete()
         yanit = _istek()

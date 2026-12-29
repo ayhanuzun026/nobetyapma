@@ -1,6 +1,6 @@
 """Kapanış için etkin portal kayıtlarını aynı ayın elle girilen günleriyle birleştir."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from firebase_admin import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -12,9 +12,57 @@ def _satirlar(belgeler, yil, ay):
     return satirlar
 
 
-def _manuel_gunleri_ekle(hedef, ek, oncelik):
+def _cizelge_satirlari(veri, yil, ay):
+    """Ay belgesindeki elle girilen günleri ve sonradan boşaltılan hücreleri ayır."""
+    ayarlar = veri.get("ayarlar")
+    kisiler, izler = veri.get("personelListesi"), veri.get("portalIzleri", [])
+    if (not isinstance(ayarlar, dict) or (str(ayarlar.get("yil")), str(ayarlar.get("ay"))) != (str(yil), str(ay))
+            or not isinstance(kisiler, list) or not isinstance(izler, list)
+            or not all(isinstance(p, dict) for p in kisiler)):
+        raise ValueError("Çizelge dönemi veya personel bilgisi geçersiz.")
+    satirlar = manuel_satirlari_dogrula({"yil": yil, "ay": ay, "satirlar": [
+        {"ad": p.get("ad"), "sicil": str(p.get("sicil") or ""),
+         **{tur: p.get(alan, []) for tur, alan in kp._GUN_ALANLARI.items()}}
+        for p in kisiler
+    ]}, yil, ay)
+    aktarilan = defaultdict(lambda: defaultdict(set))
+    for iz in izler:
+        if not isinstance(iz, dict):
+            raise ValueError("Portal izi geçersiz.")
+        pid = kp.cizelge_kisi_anahtari(iz.get("pid"))
+        tur, ref, gunler = iz.get("tur") or "mazeret", iz.get("ref"), iz.get("gunler")
+        if (pid is None or tur not in kp.GECERLI_TURLER or not isinstance(ref, str)
+                or not ref or not isinstance(gunler, list)):
+            raise ValueError("Portal izi geçersiz.")
+        if gunler:
+            for gun in kp.gunleri_dogrula(gunler, yil, ay):
+                aktarilan[pid][tur, gun].add(ref)
+
+    kimlikler = [kp.cizelge_kisi_anahtari(p.get("id")) for p in kisiler]
+    tekrarlar = Counter(kimlikler)
+    for pid, satir in zip(kimlikler, satirlar):
+        if pid not in aktarilan:
+            continue
+        if tekrarlar[pid] > 1:
+            raise ValueError("Portal izine ait çizelge satırı belirsiz.")
+        iz = aktarilan[pid]
+        dolu = {g for tur in kp.GECERLI_TURLER for g in satir[tur]}
+        satir["bosaltildi"] = {(tur, gun): refs for (tur, gun), refs in iz.items() if gun not in dolu}
+        # Kaynağı portal olan hücreleri yalnız hâlâ geçerli bir onay doldurabilir.
+        for tur in kp.GECERLI_TURLER:
+            satir[tur] = [g for g in satir[tur] if (tur, g) not in iz]
+    return satirlar
+
+
+def _manuel_gunleri_ekle(hedef, ek, oncelik, referanslar):
     """Yalnız iki geçerli kaynağın farklı işaretlerini Excel için uzlaştır."""
     portal = {g: tur for tur in kp.GECERLI_TURLER for g in hedef[tur]}
+    for (tur, gun), izler in ek.get("bosaltildi", {}).items():
+        # Aynı gün için yeni bir onay geldiyse eski iz onu gizlememeli.
+        if portal.get(gun) == tur and referanslar[gun].issubset(izler):
+            hedef.setdefault("farklar", {})[gun] = (tur, None)
+            if oncelik == "cizelge":
+                hedef[tur].remove(gun)
     for tur in kp.GECERLI_TURLER:
         for gun in ek[tur]:
             eski = portal.get(gun)
@@ -26,9 +74,10 @@ def _manuel_gunleri_ekle(hedef, ek, oncelik):
             hedef[tur].add(gun)
 
 
-def _rapor_satirlari(belgeler, yil, ay, manuel=None, *, oncelik=None):
+def _rapor_satirlari(belgeler, yil, ay, manuel=None, *, oncelik=None, cizelge=None):
     kisiler = {}
     siciller = {}
+    referanslar = defaultdict(lambda: defaultdict(set))
     notlar = []
     for belge in belgeler:
         veri = belge.to_dict()
@@ -70,13 +119,20 @@ def _rapor_satirlari(belgeler, yil, ay, manuel=None, *, oncelik=None):
         if any(not satir[t].isdisjoint(etkin_gunler) for t in kp.GECERLI_TURLER if t != etkin["tur"]):
             raise ValueError("Portal bildirimleri kendi içinde çakışıyor.")
         satir[etkin["tur"]].update(etkin_gunler)
+        if cizelge is not None:
+            ref = etkin.get("referans")
+            for gun in etkin_gunler:
+                referanslar[kisi][gun].add(ref if isinstance(ref, str) else None)
     satirlar = list(kisiler.values())
+    if cizelge is not None:
+        manuel = _cizelge_satirlari(cizelge, yil, ay)
     if manuel:
         adlar = Counter(kp.normal_ad(s["ad"]) for s in manuel)
         numaralar = Counter(s["sicil"] for s in manuel if s["sicil"])
         eslesenler = set()
         for ek in manuel:
-            if not any(ek[t] for t in kp.GECERLI_TURLER):
+            dolu = any(ek[t] for t in kp.GECERLI_TURLER)
+            if not dolu and cizelge is None:
                 continue
             # Aynı adlı kişileri birleştirme. Sicil yalnızca eşleştirme için
             # kullanılır, Excel'e veya notlar sayfasına aktarılmaz.
@@ -92,14 +148,30 @@ def _rapor_satirlari(belgeler, yil, ay, manuel=None, *, oncelik=None):
                 if kisi in eslesenler:
                     raise ValueError("Bir portal kaydı birden fazla çizelge satırıyla eşleşti.")
                 eslesenler.add(kisi)
-                _manuel_gunleri_ekle(kisiler[kisi], ek, oncelik)
-            else:
+                _manuel_gunleri_ekle(kisiler[kisi], ek, oncelik, referanslar[kisi])
+            elif dolu:
                 satirlar.append({"ad": ek["ad"], **{tur: set(ek[tur]) for tur in kp.GECERLI_TURLER}})
+        if cizelge is not None:
+            # Yalnız dolu bir kadro varsa eşleşmeyen portal başvurularını
+            # ayrı göster. Çizelgesi henüz olmayan ayda tüm onaylar korunur.
+            for kisi in kisiler.keys() - eslesenler:
+                satir = kisiler[kisi]
+                satir["eslesmedi"] = True
+                satir["farklar"] = {g: (tur, None) for tur in kp.GECERLI_TURLER for g in satir[tur]}
+                if oncelik == "cizelge":
+                    for tur in kp.GECERLI_TURLER:
+                        satir[tur].clear()
     farklar = [s["farklar"] for s in satirlar if "farklar" in s]
     if farklar and oncelik not in ("cizelge", "portal"):
+        bos = sum(tur is None for s in satirlar if not s.get("eslesmedi")
+                  for _, tur in s.get("farklar", {}).values())
+        eksik = sum(len(s["farklar"]) for s in satirlar if s.get("eslesmedi"))
+        detay = f"Çizelgede {bos} gün boş. " if bos else ""
+        if eksik:
+            detay += f"{eksik} gün için personel eşleşmedi. "
         raise kp.BildirimEngeli(
-            409, f"{len(farklar)} kişide toplam {sum(map(len, farklar))} gün için portal ve çizelgedeki "
-                 "işaretler farklı. Excel'de hangi kaynağı kullanmak istediğinizi seçin.",
+            409, f"{len(farklar)} kişide toplam {sum(map(len, farklar))} gün için portal ve çizelge farklı. "
+                 f"{detay}Excel'de hangi kaynağı kullanmak istediğinizi seçin.",
             "DEFTER_TUR_FARKI",
         )
     for satir in satirlar:
@@ -149,8 +221,8 @@ def manuel_satirlari_dogrula(raw, yil, ay):
     return sonuc
 
 
-def kapanis_raporu(yil, ay, manuel=None, *, oncelik=None):
-    """Kapanan ayın takvim satırlarını ve personel notlarını birlikte okur."""
+def kapanis_raporu(yil, ay, manuel=None, *, oncelik=None, cizelge_uid=None):
+    """Defter, yönetici çizelgesi ve onayları aynı okuma işleminde al."""
     db = firestore.client()
     belge_id = f"{yil:04d}-{ay:02d}"
     donem = db.collection("mazeret_donemleri").document(belge_id)
@@ -169,6 +241,12 @@ def kapanis_raporu(yil, ay, manuel=None, *, oncelik=None):
             d = ayar.to_dict()
             if not kp._donem_gecerli(belge_id, d) or d["bitis"] > kp._simdi():
                 raise kp.BildirimEngeli(409, "Önce seçili ayın mazeret defterini kapatın.")
-        return _rapor_satirlari(tx.get(sorgu), yil, ay, manuel, oncelik=oncelik)
+        cizelge = None
+        if cizelge_uid:
+            ref = db.collection("users").document(cizelge_uid).collection("months").document(f"{yil}_{ay}")
+            belge = ref.get(transaction=tx, field_paths=["ayarlar.yil", "ayarlar.ay", "personelListesi", "portalIzleri"])
+            if belge.exists:
+                cizelge = belge.to_dict()
+        return _rapor_satirlari(tx.get(sorgu), yil, ay, manuel, oncelik=oncelik, cizelge=cizelge)
 
     return oku(db.transaction(read_only=True))

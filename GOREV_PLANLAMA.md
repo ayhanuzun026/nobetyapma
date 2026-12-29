@@ -155,14 +155,35 @@ Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda 
    kişi nöbet tutacaksa **Listeye uygula**’ya basıp yalnız bu liste için onay verebilirsiniz.
    İptal ederseniz taslak açık kalır. Onay, otomatik planlamanın ara gün kuralını değiştirmez.
    **Listeye uygula** düzenlenen çizelgeyi dönem kaydına alır.
-   Çözücüyü yeniden çalıştırmaz; hedefleri ve geçmişi değiştirmez. **Excel İndir** artık bu listeyi kullanır.
+   Çözücüyü yeniden çalıştırmaz. Hedefleri ve geçmişi değiştirmez. Önizlemeden indirilen Excel dosyaları artık bu listeyi kullanır.
 5. **Geçmişe kaydet** ile onaylayın. O ayın gün ve görev sayıları son listeyle değiştirilir;
    ikinci kez kaydetmek sayıları artırmaz. Listede daha sonra değişiklik yaparsanız geçmişi
    de güncellemek için tekrar **Geçmişe kaydet**’i kullanın.
 
 ## 6. Önizleme bölümünden Excel indirme
 
-**Excel İndir** düğmesi aynı dosyada üç sayfa oluşturur.
+### Nöbetler ve mazeretler aynı takvimde
+
+1. **Excel’den yapıştır** ile düzenlediğiniz aylık nöbet tablosunu girip **Kontrol et ve önizle**’yi seçin.
+   Ekrandaki listeyle çalışıyorsanız **Listeyi düzenle**’yi açın.
+2. Gerekli değişiklikleri yapın. Kırmızı çakışmaları giderdikten sonra **Çalışma listesi indir**’i seçin.
+   Bu düğme açık taslağı kullanır. İndirmek için **Listeye uygula**’ya basmanız gerekmez.
+   Taslağı kaydetmek isterseniz indirdikten sonra **Listeye uygula**’yı seçin.
+3. **Mazeret** alanı boş gelir. Bu şekilde bırakırsanız mazeret günleri yalnızca `#FFC000` dolguyla
+   gösterilir. İsterseniz alana `MZ` gibi bir metin de yazabilirsiniz. Nöbet için `08:00-08:00`,
+   yıllık izin için `Yİ` ve nöbet izni için `Nİ` hazır gelir. Varsa eğitim ve rapor metinlerini de
+   değiştirebilirsiniz. Yazdığınız saatler yalnızca çıktıda görünür. Saat hesapları değişmez.
+4. **Excel indir** ile tek sayfalı dosyayı alın. Her kişi ayrı satırda, her gün ayrı sütundadır.
+   Nöbetlerle birlikte 4. adımdaki güncel çizelgenin işaretleri kullanılır. Çizelgeye yansımayan
+   portal bildirimleri eklenmez. Mazeret gününe onaylı nöbet denk gelirse nöbet saati renkli hücrede görünür.
+
+6. adımın ana ekranındaki **Çalışma listesi indir** doğrudan önizlemedeki listeyi kullanır.
+Bu dosya çıktı içindir. Özel metinler 4. adımda yeniden yüklenirken yanlış okunabilir.
+Listeyi tekrar düzenlemek için aşağıdaki dosyanın **Nöbet Listesi** sayfasını kullanın.
+
+### Görevler ve özetler
+
+**Özetli nöbet listesi indir** düğmesi aynı dosyada üç sayfa oluşturur.
 
 - **Nöbet Listesi** her günün görev sütunlarını ayrı ayrı gösterir.
 - **Aylık Özet** çizelgedeki dolu hücrelerden kişi başına gün tiplerini, nöbet sayısını,
@@ -175,3 +196,39 @@ Doğru ayı açın. Personel ve görev sütunları bu ayda tanımlıysa ekranda 
 Yıllık sayfanın son iki sütunu gün ve görev kaydı bulunan ay sayılarını ayrı ayrı verir.
 Eksik ay varsa ilgili sayı sarı görünür. Yalnızca gün veya görev çetelesi girilmiş aylarda
 iki toplam farklı olabilir. Excel indirmek geçmişe kayıt yapmaz.
+
+## 7. Çalışma planı ve Excel şablonu
+
+6. adımdaki **Çalışma listesi indir** penceresinden **7. Çalışma planı ve Excel şablonu**’nu açın.
+Bu pencerede yaptığınız değişiklikler indirilecek kopya için geçerlidir. Pencere kapandığında silinir.
+
+1. **Şablon seçin.** Dosya seçmezseniz yeni bir XLSX hazırlanır. Kendi XLSM veya XLSX dosyanızda
+   “Personel” veya “Ad Soyad” başlığını ve aynı satırda 1’den başlayan gün sütunlarını kullanın.
+   Birden çok uygun sayfa varsa hedefe “Çalışma Listesi” adını verin. Şablon tarayıcıda işlenir.
+   Kopyada isim sırası, formüller, diğer sayfalar ve varsa makrolar korunur. Yalnızca güvendiğiniz
+   şablonları seçin. Eski çıktılardaki sabit toplamlar yeni aya taşınmasın diye programın oluşturduğu
+   çalışma raporları şablon olarak kabul edilmez.
+2. **Aktarımı seçin.** Tam doldurma, eşleşen satırlardaki eski ayın günlük hücrelerini yeniler.
+   Diğer dolu vardiyaları koruma seçeneğinde çizelgedeki kayıtlar ve nöbet ertesi önceliklidir.
+   Şablonun uygun alanları tanındığında dönem Q4’e, aylık saat AL5’e yazılır. Aylık saat önerisi
+   iş günü sayısının 8 ile çarpımıdır. Gerekirse değiştirin. Özel metinlerin şablonun formüllerindeki
+   metinlerle uyumlu olduğunu kontrol edin.
+3. **Eşleşmeleri gözden geçirin.** Sicil veya tekil ad eşleştirilir. Tablodan elle kişi seçebilir,
+   bir satırı olduğu gibi bırakabilir, yalnızca mevcut vardiyalarını sayabilir veya sadece mesai
+   planlayabilirsiniz. Eşleşmeyen satırlar başlangıçta sayılmaz. Kopyada önceki verileri kalır.
+   Ana ekip ilk toplamın üstündeki kişilerdir. Anestezi şablonunda bu sınır 66. satırdır.
+4. **Alt sınırları ve izinleri belirleyin.** Gerekirse gün bazında sınır girin. Sabah mevcuduna
+   ana ekipte saat 12.00’den önce başlayan vardiyalar dahildir. `08:00-08:00` ve `09:00-17:00`
+   sayılır. `12:00-16:15` ve `16:00-08:00` sayılmaz. Excel formülü farklı vardiyaları sayabilir.
+   Yönetici için o ayın portal tercihleri yüklenir. Elle düzeltme yapabilirsiniz. **Tercihleri yenile**
+   kutuları sunucudan yeniden doldurur. Fazla saat boşsa plan üzerinden tahmin edilir.
+5. **Planı önizle**’yi seçin. Normal mesai `07:45-16:15`, nöbet ertesi `__` olarak gelir.
+   Resmî tatillere ve hafta sonlarına kendiliğinden mesai konmaz. Ay sınırına bitişik hafta sonları
+   boş varsayılır. Diğer boş günleri ve önceki ayın son durumunu kontrol edin. Yıllık izin veya
+   rapordan sonraki ilk iş günü mesaiye ayrılır. Çakışan sabit kayıtlar için uyarı gösterilir.
+6. **Uyarıları inceleyin.** Yeni izinler için en az 8 saat gerekir. Otomatik izinler boşluğu
+   hafta sonları dahil dört günün üstüne çıkarmaz. Mazeretli iş gününde mesai sarıdır (`#FFC000`).
+   Aylık izin isteyenlere mazeret günlerinde önce izin verilir. Bu izinlerle sabah mevcudu sınırın
+   altına düşebilir. Diğer izinler sırayla ve sınır korunarak dağıtılır. **Nöbet İzni** kalın ve
+   açık mavidir (`#B7DEE8`). Otomatik izni **Mesaiye çevir** ile kaldırabilirsiniz.
+   Saatler ve günlük sayılar yeniden hesaplanır. **Planı indir** tek dosya üretir.
