@@ -63,7 +63,8 @@ test('Şablon aktarımı isim sırasını, formülleri, makro parçasını ve i�
         {metin:'07:45-16:15',renk:'FFC000',kalin:false},{metin:'=1+1 & <3'},
         nobet,{...nobet,renk:'FFFF00',metin:'Nİ'},
         {metin:'Yİ',renk:'123456',kalin:false,yaziRengi:'FFFFFF'},
-        {...nobet,yaziRengi:undefined},{...nobet,kalin:undefined}]};
+        {...nobet,yaziRengi:undefined},{...nobet,kalin:undefined},
+        {metin:'İ',renk:'FFFF00',kalin:true},{metin:'R',renk:'FF0000',kalin:true}]};
       const secim = {ay:2,yil:2027,gunSayisi:28,saat:160,satirlar:[satir]};
       const yaz = opts => CalismaSablon.yaz(s,{...secim,...opts});
       const hatalar = [];
@@ -101,7 +102,7 @@ test('Şablon aktarımı isim sırasını, formülleri, makro parçasını ve i�
         isimler:yeni.satirlar.map(k=>k.ad), donem:yeni.donem, saat:yeni.saat,
         formuller:[...sayfa.querySelectorAll('f')].map(f=>f.textContent),
         korunan:ilk.formuller, gunler:ilk.gunler.slice(1,7), son:ilk.gunler.slice(28,30),
-        diger:yeni.satirlar[1].gunler[0], renkler:ilk.renkler.slice(4,6),
+        diger:yeni.satirlar[1].gunler[0], renkler:ilk.renkler.slice(4,6), tatil:ilk.gunler.slice(12,14),
         renkHatalari, bicimler:['C6','D6','F6','G6','J6','K6','L6','M6','N6'].map(bicim),
         makro:[...await dosya.file('xl/vbaProject.bin').async('uint8array')],
         ozet:await dosya.file('xl/worksheets/sheet1.xml').async('string') === await zip.file('xl/worksheets/sheet1.xml').async('string'),
@@ -120,6 +121,7 @@ test('Şablon aktarımı isim sırasını, formülleri, makro parçasını ve i�
     assert.deepEqual(sonuc.korunan,[1,2,3,31]);
     assert.deepEqual(sonuc.gunler,['Birleşik','','Sabit','Nöbet İzni','07:45-16:15','=1+1 & <3']);
     assert.deepEqual(sonuc.son,['','']);
+    assert.deepEqual(sonuc.tatil,['İ','R']);
     assert.equal(sonuc.diger,'Sabit mesai');
     assert.deepEqual(sonuc.renkler,['B7DEE8','FFC000']);
     assert.equal(sonuc.renkHatalari.length,3);

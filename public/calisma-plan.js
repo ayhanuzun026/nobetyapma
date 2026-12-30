@@ -5,6 +5,11 @@
     nobet:'08:00-08:00', mazeretler:'', yillikIzinler:'İzin- Rapor', nobetIzinleri:'Nöbet İzni',
     egitimler:'Eğitim', raporlar:'Rapor', ertesi:'__'
   };
+  // Tam izin ve rapor metinleri Excel şablonunda 8 saat sayılır.
+  const tatilKodlari = Object.freeze({yillikIzinler:'İ', raporlar:'R'});
+  function gunMetni(tatil, tur, metinler) {
+    return tatil && tatilKodlari[tur] ? tatilKodlari[tur] : metinler[tur];
+  }
   const temelBicimler = {
     nobet:         {renk:'FFFFFF', kalin:true},
     mazeretler:    {renk:'FFC000', kalin:false},
@@ -66,8 +71,11 @@
     ['07:45-20:15',12], ['12:00-16:15',8], ['İzin-Rapor',8], ['Rapor',8], ['Eğitim',8],
     ['İdari İzin',8], ['Geçici Görevlendirme',8], ['Sendika İzni',8], ['Refakat izni',8]
   ]);
+  function sabitMetni(metin) {
+    return String(metin).trim().replace(/\s*[-–—]\s*/g, '-');
+  }
   function saatHesapla(metin) {
-    const s = String(metin).trim().replace(/[–—]/g, '-').replace(/\s*-\s*/g, '-').replaceAll('.', ':');
+    const s = sabitMetni(metin).replaceAll('.', ':');
     const vardiyaKodu = /^\d:/.test(s) ? '0' + s : s;
     return saatler.get(vardiyaKodu) ?? sayi((vardiya(s)?.dakika || 0) / 60);
   }
@@ -99,6 +107,8 @@
       throw new Error('Personel kimliklerini kontrol edin.');
     }
     const m = {...varsayilan,...metinler};
+    const izinMetinleri = new Set([m.yillikIzinler,m.raporlar,varsayilan.yillikIzinler,varsayilan.raporlar,'Yİ','Rp'].map(sabitMetni));
+    const tatilIzinleri = new Set([...izinMetinleri,...Object.values(tatilKodlari)]);
     const stiller = bicimler(tercih);
     const resmi = tatiller.map(Number);
     const kilitler = new Set(elleMesai);
@@ -126,7 +136,7 @@
         // Tarihli nöbet izni sabit kayıttır. Saat ve mevcut sınırları yalnızca dağıtımda uygulanır.
         const diger = [...isaretler].filter(t => t !== 'mazeretler' && t !== 'nobet');
         const sabitIzin = !nobet && !diger.length && !ertesi && sabit &&
-          [m.yillikIzinler,m.raporlar,'İzin- Rapor','Rapor','Yİ','Rp'].includes(String(sabit).trim());
+          (tatil ? tatilIzinleri : izinMetinleri).has(sabitMetni(sabit));
         const izin = isaretler.has('yillikIzinler') || isaretler.has('raporlar') || sabitIzin;
         const ilkIsGunu = donus && !tatil && !izin;
         const uyar = mesaj => uyarilar.push(ad + ' · ' + gun + '. gün · ' + mesaj);
@@ -135,16 +145,17 @@
         let renk = gunRengi(tatil, diger[0] || (nobet ? 'nobet' : null), stiller);
         if (nobet || diger.length) {
           const turler = nobet ? ['nobet',...diger] : diger;
-          metin = turler.map(t => m[t]).filter(Boolean).join('\n');
+          metin = turler.map(t => gunMetni(tatil,t,m)).filter(Boolean).join('\n');
           kalin = turler.some(t => stiller[t].kalin);
-          saatDegeri = nobet ? saatHesapla(m.nobet) : isaretler.has('nobetIzinleri') ? 0 : 8;
+          if (nobet) saatDegeri = saatHesapla(m.nobet);
+          else if (!isaretler.has('nobetIzinleri') && !(tatil && izin)) saatDegeri = 8;
           if (turler.length > 1) uyar('Aynı gündeki sabit kayıtları kontrol edin.');
           if (ertesi && nobet) uyar('Nöbet ertesi tekrar nöbet var.');
         } else if (ertesi) {
           metin = m.ertesi;
         } else {
           metin = sabit == null ? (tatil ? '' : mesai) : String(sabit);
-          saatDegeri = sabitIzin ? 8 : saatHesapla(metin);
+          saatDegeri = sabitIzin ? (tatil ? 0 : 8) : saatHesapla(metin);
         }
         if (sabit != null && metin !== String(sabit) && String(sabit).trim()) {
           uyar('Şablondaki vardiya ile çizelge farklı. Çizelgedeki kayıt kullanıldı.');
@@ -216,5 +227,5 @@
   }
 
   globalThis.CalismaPlan = Object.freeze({hesapla, sabahMi, saatHesapla, vardiya, bicimler, yaziRengi, tatilMi, gunRengi,
-    varsayilan:Object.freeze(varsayilan)});
+    tatilKodlari, gunMetni, varsayilan:Object.freeze(varsayilan)});
 })();

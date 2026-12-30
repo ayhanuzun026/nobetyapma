@@ -76,6 +76,42 @@ test('Resmî tatil ve hafta sonu nöbet, nöbet ertesi ve boş hücreler gri, ö
   assert.deepEqual(ozel.gunler,r.gunler);
 });
 
+test('Tatil izni İ, raporu R olur ve tahmini fazla mesai ya da otomatik izin üretmez', () => {
+  // 4 Şubat iş günü, 5 Şubat resmî tatil, 6 ve 7 Şubat hafta sonu.
+  const ekip = ['yillikIzinler','raporlar'].map(tur => kisi(tur,{
+    izin:true, bakiye:null, gunler:[[],[],[],[tur],[tur],[tur],[tur]]
+  }));
+  for (const metinler of [undefined, {yillikIzinler:'Yıllık izin',raporlar:'Sağlık raporu'}]) {
+    const r = plan(ekip,Array(8).fill(0),{tatiller:['5'],metinler});
+    const [izin,rapor] = r.satirlar;
+    assert.deepEqual(izin.gunler.slice(3,7).map(h=>h.metin),[metinler?.yillikIzinler ?? 'İzin- Rapor','İ','İ','İ']);
+    assert.deepEqual(rapor.gunler.slice(3,7).map(h=>h.metin),[metinler?.raporlar ?? 'Rapor','R','R','R']);
+    for (const s of r.satirlar) {
+      assert.deepEqual([s.baslangic,s.kalan],[0,0]);
+      assert.ok(s.gunler.slice(4,7).every(h=>h.kalin && !h.sabah && h.renk===s.gunler[3].renk));
+      assert.equal(s.gunler[7].metin,'07:45-16:15');
+    }
+    assert.ok(r.gunler.every(g=>g.izin===0));
+  }
+});
+
+test('Tatilde nöbet, eğitim ve nöbet izninin kendi metin ve saatleri korunur', () => {
+  const ekip = ['nobet','egitimler','nobetIzinleri'].map(tur => kisi(tur,{bakiye:null,gunler:[[tur]]}));
+  const r = plan(ekip,[0],{tatiller:[1]});
+  assert.deepEqual(r.satirlar.map(s=>[s.gunler[0].metin,s.baslangic]),
+    [['08:00-08:00',24],['Eğitim',8],['Nöbet İzni',0]]);
+});
+
+test('Şablondaki tatil izni ve raporu saat eklemez, dönüşte ilk iş günü mesaiye ayrılır', () => {
+  for (const etiket of ['İzin- Rapor','İzin-Rapor','İzin – Rapor','Rapor','İ','R']) {
+    const sabit = [etiket];
+    const r = plan([kisi(1,{sabit,bakiye:null}),kisi(2,{sabit,bakiye:8,izin:true})],[0,0,0],{tatiller:[1]});
+    assert.equal(r.satirlar[0].baslangic,0,etiket);
+    assert.equal(r.satirlar[0].gunler[0].metin,etiket);
+    assert.deepEqual(r.satirlar[1].gunler.slice(1).map(h=>h.metin),['07:45-16:15','Nöbet İzni'],etiket);
+  }
+});
+
 test('Sabah mevcuduna yalnız ana ekibin öğleden önce başlayan vardiyaları bir kez girer', () => {
   for (const v of ['07:45-16:15','08:00-08:00','9.00–17.00','11:59 - 19:00']) assert.ok(sabahMi(v),v);
   for (const v of ['12:00-16:15','16:00-08:00','20:00-08:00','08:75-18:00','__','Nöbet İzni']) {

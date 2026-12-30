@@ -376,14 +376,15 @@ test('Çalışma listesi Excel çıktısında tatil, nöbet, mazeret ve tarihli 
   });
   vm.runInContext(html.slice(html.indexOf('const CALISMA_RAPORU ='), html.indexOf('function calismaListesiAc(')), ctx);
   const gunler = [['nobet','mazeretler'], ['mazeretler'], [], ['yillikIzinler'], ['mazeretler','yillikIzinler'],
-    ['nobet'], ['raporlar'], ['nobet'], ['nobet'], ['nobetIzinleri'], [], ['nobetIzinleri'], ['mazeretler','nobetIzinleri']];
+    ['nobet'], ['raporlar'], ['nobet'], ['nobet'], ['nobetIzinleri'], [], ['nobetIzinleri'], ['mazeretler','nobetIzinleri'],
+    ['raporlar'], ['yillikIzinler'], ['yillikIzinler'], ['raporlar']];
   const model = {yil:2027, ay:1, gunSayisi:31, tatiller:[4,7,8,11], satirlar:[{ad:'Örnek',gunler}],
-    sayilar:{nobet:4, mazeretler:4, yillikIzinler:2, raporlar:1, nobetIzinleri:3}};
+    sayilar:{nobet:4, mazeretler:4, yillikIzinler:4, raporlar:3, nobetIzinleri:3}};
   const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ',
     raporlar:'Rp', nobetIzinleri:'Nİ'});
   yaz('');
   const hucre = c => ws.getCell(6, c);
-  assert.deepEqual([3,4,5,6,7].map(c => hucre(c).value), ['08:00-08:00',null,null,'Yİ','Yİ']);
+  assert.deepEqual([3,4,5,6,7].map(c => hucre(c).value), ['08:00-08:00',null,null,'İ','Yİ']);
   for (const c of [3,4,7]) {
     assert.equal(hucre(c).fill.pattern, 'solid');
     assert.equal(hucre(c).fill.fgColor.argb, 'FFFFC000');
@@ -394,6 +395,9 @@ test('Çalışma listesi Excel çıktısında tatil, nöbet, mazeret ve tarihli 
   assert.deepEqual(stil(hucre(9)), ['FFFF0000',true,'FF000000']);
   assert.equal(hucre(3).font.bold, true);
   const gun = d => hucre(d + 2);
+  assert.deepEqual([4,7,14,15,16,17].map(d=>gun(d).value), ['İ','R','Rp','Yİ','İ','R']);
+  assert.deepEqual(stil(gun(16)), stil(gun(15)));
+  assert.deepEqual(stil(gun(17)), stil(gun(14)));
   for (const d of [3,11]) {
     assert.equal(gun(d).value, null);
     assert.equal(gun(d).fill.fgColor.argb, 'FFBFBFBF');

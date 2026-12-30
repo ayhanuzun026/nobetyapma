@@ -1840,9 +1840,10 @@ portalTest('Son liste: ilk çalışma listesi penceresinde, planda ve doğrudan 
 portalTest('Çalışma listesi: varsayılan tam metinler geri yüklenince yıllık izin, nöbet izni, eğitim ve rapor ayrılır', async t => {
   const p = await sonListeEkrani(t);
   const sonuc = await p.evaluate(async () => {
-    const veriler = [['Sıra','Personel',1,2,3,4], [1,'Kişi 1','İzin- Rapor','Nöbet İzni','Eğitim','Rapor']];
-    const satir = no => ({getCell: k => ({value:veriler[no-1][k-1]})});
-    const sayfa = {name:'Çalışma Listesi',rowCount:2,columnCount:6,getRow:satir,
+    const veriler = [['Sıra','Personel',1,2,3,4,5,6,7], [1,'Kişi 1','İzin- Rapor','Nöbet İzni','Eğitim','Rapor','','İ','R']];
+    const satir = no => ({getCell: k => ({value:veriler[no-1][k-1],
+      fill:k===8 ? {fgColor:{argb:'FFFFFF00'}} : undefined})});
+    const sayfa = {name:'Çalışma Listesi',rowCount:2,columnCount:9,getRow:satir,
       eachRow: fn => veriler.forEach((_,i) => fn(satir(i+1),i+1))};
     const oku = async subject => {
       window.ExcelJS = {Workbook:class {
@@ -1854,18 +1855,21 @@ portalTest('Çalışma listesi: varsayılan tam metinler geri yüklenince yıll�
         mazeretExcelYukle({files:[new File([''], 'Liste.xlsx')]});
       });
       const k = personelListesi[0];
-      return [k.yillikIzinler,k.nobetIzinleri,k.egitimler,k.raporlar];
+      return [k.yillikIzinler,k.nobetIzinleri,k.egitimler,k.raporlar,k.mazeretler];
     };
     return [await oku(CALISMA_RAPORU), await oku('Dış şablon')];
   });
-  assert.deepEqual(sonuc[0], [[1],[2],[3],[4]]);
-  assert.deepEqual(sonuc[1], [[1,4],[2],[],[]]);
+  assert.deepEqual(sonuc[0], [[1,6],[2],[3],[4,7],[]]);
+  assert.deepEqual(sonuc[1], [[1,4,6],[2],[],[7],[]]);
 });
 
 portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa yenilenince korunur, varsayılana döner', async t => {
   const p = await calismaEkrani(t);
   await p.evaluate(() => {
     Object.assign(personelListesi[0], {yillikIzinler:[3], raporlar:[4], egitimler:[5]});
+    Object.assign(personelListesi[1], {yillikIzinler:[6], raporlar:[7]});
+    personelListesi[4].yillikIzinler = [1];
+    personelListesi[5].raporlar = [1];
     hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
     kaydet();
   });
@@ -1903,6 +1907,12 @@ portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa ye
   assert.deepEqual(await gorunen(1,3), ['rgb(255, 255, 0)',true]);
   assert.deepEqual(await gorunen(1,4), ['rgb(255, 0, 0)',true]);
   assert.deepEqual(await gorunen(1,5), ['rgb(224, 242, 254)',true]);
+  assert.equal(await hucre(1,3).innerText(), 'İzin- Rapor');
+  assert.equal(await hucre(1,4).innerText(), 'Rapor');
+  for (const [kisi,gun,kod] of [[5,1,'İ'],[6,1,'R'],[2,6,'İ'],[2,7,'R']]) {
+    assert.equal(await hucre(kisi,gun).innerText(), kod);
+    assert.deepEqual(await gorunen(kisi,gun), await gorunen(1,kod==='İ' ? 3 : 4));
+  }
   for (const [kisi,gun] of [[16,6],[19,7]]) {
     assert.equal(await hucre(kisi,gun).innerText(), '08:00-08:00');
     assert.deepEqual(await gorunen(kisi,gun), [gri,false]);

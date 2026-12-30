@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/calisma.css?v=20261230-2">
   <script defer src="/vendor/jszip.min.js"></script>
   <script defer src="/calisma-sablon.js"></script>
-  <script defer src="/calisma-plan.js?v=20261230-2"></script>
+  <script defer src="/calisma-plan.js?v=20261230-3"></script>
   <script defer src="/calisma-arayuz.js?v=20261230-2"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"
@@ -5592,7 +5592,9 @@
           await workbook.xlsx.load(e.target.result);
 
           const calismaTurleri = new Map();
-          if (workbook.subject === CALISMA_RAPORU) {
+          const tatilTurleri = new Map(Object.entries(CalismaPlan.tatilKodlari).map(([tur,kod]) => [kod,tur]));
+          const calismaListesi = workbook.subject === CALISMA_RAPORU;
+          if (calismaListesi) {
             if (!confirm(
               'Bu çalışma listesi 6. adımdan alınmış. Özel metinler veya aynı hücredeki birden fazla kayıt yanlış okunabilir. ' +
               'Eşleşen kişilerin mevcut mazeretleri değişecek. Yine de yüklemek istiyor musunuz?'
@@ -5766,7 +5768,11 @@
               // Satır sonlarını ve fazla boşlukları temizle
               valStr = valStr.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-              const calismaTuru = calismaTurleri.size && calismaTurleri.get(normalizeAd(valStr));
+              // Sarı “İ” hücresi mazeret değildir. Dış dosyalarda kısa kodları yalnız tatil günlerinde oku.
+              let calismaTuru = calismaListesi && calismaTurleri.get(normalizeAd(valStr));
+              if (tatilTurleri.has(valStr) && (calismaListesi || nobetTatilMi(new Date(yil,ay-1,gun)))) {
+                calismaTuru = tatilTurleri.get(valStr);
+              }
               if (calismaTuru) {
                 personel[calismaTuru].push(gun);
                 yuklenen++;
@@ -16496,7 +16502,8 @@
             isaretler.includes('nobetIzinleri') ? bicimler.nobetIzinleri.renk :
             isaretler.includes('mazeretler') ? bicimler.mazeretler.renk :
             isaretler.length > 1 ? 'FED7AA' : CalismaPlan.gunRengi(tatil[j], isaretler[0], bicimler);
-          const degerler = model.plan ? isaretler.metin.split('\n').filter(Boolean) : isaretler.map(tur => metinler[tur]).filter(Boolean);
+          const degerler = model.plan ? isaretler.metin.split('\n').filter(Boolean) :
+            isaretler.map(tur => CalismaPlan.gunMetni(tatil[j],tur,metinler)).filter(Boolean);
           const kalin = model.plan ? isaretler.kalin : isaretler.some(tur => metinler[tur] && bicimler[tur].kalin);
           const hucre = yaz(satir, j + 3, degerler.length ? degerler.join('\n') : null,
             renk || zemin, renk ? CalismaPlan.yaziRengi(renk) : koyu, kalin);
@@ -16574,6 +16581,9 @@
         return {girdi,goster};
       });
       const yenile = () => satirlar.forEach(s => s.goster());
+      kutu.insertAdjacentHTML('beforeend', `<p class="help">Hafta sonu ve resmî tatillerde yıllık izin
+        <strong>“${CalismaPlan.tatilKodlari.yillikIzinler}”</strong>, rapor <strong>“${CalismaPlan.tatilKodlari.raporlar}”</strong>
+        olarak yazılır. İkisi de 0 saat sayılır.</p>`);
       const alt = document.createElement('div');
       alt.className = 'cb-alt';
       alt.innerHTML = `<span>Renk ve kalınlık bu tarayıcıda hatırlanır.</span>
