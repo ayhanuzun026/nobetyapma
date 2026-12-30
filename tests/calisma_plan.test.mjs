@@ -9,6 +9,30 @@ const kisi = (id, ek = {}) => ({id:String(id), ad:'Kişi ' + id, gunler:[], ana:
 const plan = (kisiler, hedefler, ek = {}) =>
   hesapla({yil:2027, ay:2, gunSayisi:hedefler.length, hedefler, kisiler, ...ek});
 
+test('Çalışma planı seçilen biçimleri nöbete, izin ve raporlara uygular, saatleri değiştirmez', () => {
+  const ekip = [kisi(1,{gunler:[['nobet'],[],['yillikIzinler'],['raporlar'],['nobetIzinleri']]}),
+    kisi(2,{izin:true,bakiye:8})];
+  const temel = plan(ekip,[0,0,0,0,0]);
+  const stil = h => [h.renk,h.kalin,h.yaziRengi];
+  const ilk = temel.satirlar[0].gunler;
+  assert.deepEqual(stil(ilk[0]),['FFFFFF',true,'000000']);
+  assert.deepEqual(stil(ilk[2]),['FFFF00',true,'000000']);
+  assert.equal(ilk[3].kalin,true);
+  const bicimler = {nobet:{renk:'#112233',kalin:false}, raporlar:{renk:'ffcc00',kalin:false},
+    nobetIzinleri:{renk:'220011',kalin:false}, yillikIzinler:{renk:'red',kalin:'false'}};
+  const yeni = plan(ekip,[0,0,0,0,0],{bicimler});
+  const hucreler = yeni.satirlar[0].gunler;
+  assert.deepEqual(stil(hucreler[0]),['112233',false,'FFFFFF']);
+  assert.deepEqual(stil(hucreler[2]),stil(ilk[2]));
+  assert.deepEqual(stil(hucreler[3]),['FFCC00',false,'000000']);
+  assert.deepEqual(stil(hucreler[4]),['220011',false,'FFFFFF']);
+  const otomatik = yeni.satirlar[1].gunler[0];
+  assert.ok(otomatik.otomatik);
+  assert.deepEqual(stil(otomatik),stil(hucreler[4]));
+  assert.deepEqual(yeni.gunler,temel.gunler);
+  assert.deepEqual(yeni.satirlar.map(s=>s.kalan),temel.satirlar.map(s=>s.kalan));
+});
+
 test('Sabah mevcuduna yalnız ana ekibin öğleden önce başlayan vardiyaları bir kez girer', () => {
   for (const v of ['07:45-16:15','08:00-08:00','9.00–17.00','11:59 - 19:00']) assert.ok(sabahMi(v),v);
   for (const v of ['12:00-16:15','16:00-08:00','20:00-08:00','08:75-18:00','__','Nöbet İzni']) {

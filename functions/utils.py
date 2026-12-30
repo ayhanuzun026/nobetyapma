@@ -158,6 +158,39 @@ def birlikte_aile_anahtari(role_name) -> str:
     return canonical
 
 
+def ayri_kural_gruplari(gorevler):
+    """Her grupta 'Birlikte Tutamazlar' çiftinden en çok bir kişi çalışır.
+
+    Bina kimliğini koru. Mavi Kod ile Ameliyathane/KVC farklı ekiplerdir.
+    Aynı binadaki diğer görevler iki gruba da girer, böylece yalnız istenen
+    eşleşmeler serbest kalır. Sütunlar görev listesindeki konumlarıdır.
+    """
+    binalar = {}
+    for i, gorev in enumerate(gorevler):
+        bina = str(gorev.bina_id or 'ANA_BINA')
+        binalar.setdefault(bina, []).append(i)
+    roller = [canonicalize_role_name(g.base_name or g.ad) for g in gorevler]
+    gruplar = []
+    for bina, sutunlar in binalar.items():
+        mavi = {s for s in sutunlar if roller[s] == 'MAVI KOD'}
+        ameliyat = {s for s in sutunlar if roller[s] in ('AMELIYATHANE', 'KVC')}
+        if mavi and ameliyat:
+            gruplar.append((bina, [s for s in sutunlar if s not in mavi]))
+            gruplar.append((bina, [s for s in sutunlar if s not in ameliyat]))
+        else:
+            gruplar.append((bina, sutunlar))
+    return gruplar
+
+
+def ayri_slot_cakismalari(gruplar):
+    """Ayrı çalışma kontrolünde her sütunla çakışan sütunların birleşimi."""
+    cakisanlar = {}
+    for _, sutunlar in gruplar:
+        for s in sutunlar:
+            cakisanlar.setdefault(s, set()).update(sutunlar)
+    return cakisanlar
+
+
 def gorev_aile_anahtari(gorev_or_role) -> str:
     """Açık görev ailesini, yoksa mevcut eşdeğer aile politikasını kullanır."""
     if hasattr(gorev_or_role, "gorev_ailesi"):

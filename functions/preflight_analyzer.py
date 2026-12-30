@@ -157,7 +157,7 @@ def analyze_preflight(
                 aday = set().union(*(adaylar[s] for s in slots))
                 if len(aday) < len(slots) and len(risk_preview) < max_preview:
                     risk_preview.append({'rol': role, 'gun': g, 'gereken': len(slots), 'aday': len(aday)})
-            for bina, slots in kontrol.bina_slots.items():
+            for bina, slots in kontrol.ayri_gruplari:
                 aday = set().union(*(adaylar[s] for s in slots))
                 for grup in ayri_gruplar:
                     # Yalnız grup üyelerinden birden fazlası zorunluysa bildir.
@@ -270,7 +270,7 @@ def analyze_preflight(
             skor = 0
             sorunlar.append({
                 'kod': 'AYRI_KURALI_CAKISMASI', 'adet': len(ayri_aciklari),
-                'oneri': 'Aynı binada ayrı tutulacak kişiler için alternatif adayları inceleyin.'
+                'oneri': 'Ayrı çalışma kuralının geçerli olduğu görevler için alternatif adayları inceleyin.'
             })
         if cozum.get('status') in ('INFEASIBLE', 'MANUAL_CONFLICT'):
             skor = 0

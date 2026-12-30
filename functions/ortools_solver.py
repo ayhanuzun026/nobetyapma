@@ -19,6 +19,7 @@ from utils import (
     find_matching_id,
     birlikte_aile_anahtari,
     gorev_aile_anahtari,
+    ayri_kural_gruplari, ayri_slot_cakismalari,
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
 )
 from solver_models import (
@@ -220,10 +221,8 @@ class NobetSolver:
                 self.birlikte_family_slots[family_key] = []
             self.birlikte_family_slots[family_key].append(s)
 
-        self.bina_slots = {}
-        for s, gorev in enumerate(gorevler):
-            bina_id = str(getattr(gorev, 'bina_id', '') or 'ANA_BINA')
-            self.bina_slots.setdefault(bina_id, []).append(s)
+        self.ayri_gruplari = ayri_kural_gruplari(gorevler)
+        self.ayri_cakisan_slotlar = ayri_slot_cakismalari(self.ayri_gruplari)
 
         # Role bazli havuz ID'lerini mevcut personel ID'lerine normalize et
         normalized_havuzlar = {}
@@ -429,13 +428,11 @@ class NobetSolver:
                 if pid in sabit_gunler:
                     sabit_gunler[pid][atama.gun] = atama.slot_idx
 
-        # H5 yalnız aynı binada kesişimi engeller. Aile tek binadaysa
-        # aralarında ayrı kuralı olan iki kişi o aileye birlikte giremez.
-        ayri_var = any(
-            k.tur == 'ayri' and (str(k.politika).strip().lower() != 'soft' or k.asla_gevsetme)
-            and len(birlikte_uye_ids.intersection(self._birlikte_gecerli_ids(k))) >= 2
-            for k in self.kurallar
-        )
+        ayri_ciftler = [
+            cift for k in self.kurallar
+            if k.tur == 'ayri' and (str(k.politika).strip().lower() != 'soft' or k.asla_gevsetme)
+            for cift in combinations(birlikte_uye_ids.intersection(self._birlikte_gecerli_ids(k)), 2)
+        ]
 
         for gun in range(1, self.gun_sayisi + 1):
             if len(self.kvc_uyeleri.intersection(valid_ids) | sabit_kvc.get(gun, set())) > KVC_GUNLUK_SINIR:
@@ -449,9 +446,6 @@ class NobetSolver:
             for slot_list in self.birlikte_family_slots.values():
                 if len(slot_list) < len(valid_ids):
                     continue
-                if ayri_var and len({self._bina_id_by_slot(s) for s in slot_list}) == 1:
-                    continue
-
                 aday_slotlar = {
                     pid: [
                         slot_idx for slot_idx in slot_list
@@ -464,6 +458,11 @@ class NobetSolver:
                     for pid in valid_ids
                 }
                 if any(not slots for slots in aday_slotlar.values()):
+                    continue
+                # Aynı ailede Mavi Kod bulunsa da iki üye de o sütuna yetkisiz olabilir.
+                if any(all(b in self.ayri_cakisan_slotlar[a]
+                           for a in aday_slotlar[p1] for b in aday_slotlar[p2])
+                       for p1, p2 in ayri_ciftler):
                     continue
 
                 eslesme = {}
@@ -890,7 +889,7 @@ class NobetSolver:
         per_person_day = {}
         per_slot_day = {}
         manual_days = {}
-        manual_buildings = {}
+        manual_slots = {}
 
         for m in self.manuel_atamalar:
             pid = find_matching_id(m.personel_id, self.personeller.keys())
@@ -926,13 +925,12 @@ class NobetSolver:
 
             p = self.personeller[pid]
             role = self._role_name_by_slot(m.slot_idx)
-            bina_id = self._bina_id_by_slot(m.slot_idx)
             yetkili_roller = self._yetkili_roller(p)
 
             per_person_day[(pid, m.gun)] = per_person_day.get((pid, m.gun), 0) + 1
             per_slot_day[(m.gun, m.slot_idx)] = per_slot_day.get((m.gun, m.slot_idx), 0) + 1
             manual_days.setdefault(pid, []).append(m.gun)
-            manual_buildings.setdefault((pid, m.gun), set()).add(bina_id)
+            manual_slots.setdefault((pid, m.gun), set()).add(m.slot_idx)
 
             if m.gun in p.mazeret_gunleri and not getattr(m, "mazeret_onayli", False):
                 conflicts.append({
@@ -1046,19 +1044,19 @@ class NobetSolver:
                 })
             for p1, p2 in ayri_pairs:
                 if p1 in pid_set and p2 in pid_set:
-                    ortak_binalar = (
-                        manual_buildings.get((p1, gun), set())
-                        & manual_buildings.get((p2, gun), set())
-                    )
-                    if not ortak_binalar:
+                    cakisan = [(a, b) for a in sorted(manual_slots[p1, gun])
+                               for b in sorted(manual_slots[p2, gun]) if b in self.ayri_cakisan_slotlar[a]]
+                    if not cakisan:
                         continue
+                    ortak_binalar = {self._bina_id_by_slot(a) for a, b in cakisan}
+                    a, b = cakisan[0]
                     n1 = self.personeller[p1].ad if p1 in self.personeller else str(p1)
                     n2 = self.personeller[p2].ad if p2 in self.personeller else str(p2)
                     conflicts.append({
                         "code": "AYRI_KURALI_IHLALI",
                         "mesaj": (
-                            f"{n1} ve {n2} ayni gun ayni binaya manuel atanmis "
-                            f"(ayri kurali: {', '.join(sorted(ortak_binalar))})"
+                            f"{gun}. gün {n1} ({self.gorevler[a].ad}) ve {n2} ({self.gorevler[b].ad}) "
+                            "ayrı çalışma kuralına göre bu görevleri aynı gün tutamaz."
                         ),
                         "gun": gun,
                         "personel1_id": p1,
@@ -1602,6 +1600,10 @@ class NobetSolver:
     def _kvc_siniri_asiliyor(self, atananlar, *adaylar):
         return len(self.kvc_uyeleri.intersection(atananlar.union(adaylar))) > KVC_GUNLUK_SINIR
 
+    def _ayri_engeli(self, pid, gun, slot, atananlar, kisi_gun_slot, ayri_map):
+        return next((diger for diger in ayri_map.get(pid, ())
+                     if diger in atananlar and kisi_gun_slot[diger, gun] in self.ayri_cakisan_slotlar[slot]), None)
+
     def _bos_slot_aciklamalari(
         self,
         atamalar: List[Dict],
@@ -1617,7 +1619,7 @@ class NobetSolver:
           - kvc_gunluk_sinir   : o gün KVC ekibinden iki kişi zaten nöbette
           - hedef_dolu         : kişi nöbet kotasını (hedef_toplam, KN3) doldurdu
           - ara_gun            : yakın günde nöbeti var, ara gün kuralına takılı
-          - ayri               : 'ayrı' kuralındaki biri o gün nöbette
+          - ayri               : 'ayrı' kuralındaki biri o gün çakışan bir görevde
           - serbest            : uygun+boştu ama denge/kota nedeniyle atanmadı
 
         Döndürülen her kayıt: gün, gün_tipi, slot_idx, gorev, aday_sayisi,
@@ -1630,6 +1632,7 @@ class NobetSolver:
 
         # Çözümden türetilen yardımcı haritalar
         dolu = set()                       # (gun, slot_idx)
+        kisi_gun_slot = {}
         gun_atananlar: Dict[int, Set[int]] = {}   # gun -> {pid}
         kisi_gunler: Dict[int, List[int]] = {}     # pid -> [atandığı günler]
         kisi_atama_sayisi: Dict[int, int] = {}     # pid -> toplam atama
@@ -1640,6 +1643,7 @@ class NobetSolver:
             if g is None or s is None or pid is None:
                 continue
             dolu.add((g, s))
+            kisi_gun_slot[pid, g] = s
             gun_atananlar.setdefault(g, set()).add(pid)
             kisi_gunler.setdefault(pid, []).append(g)
             kisi_atama_sayisi[pid] = kisi_atama_sayisi.get(pid, 0) + 1
@@ -1673,10 +1677,10 @@ class NobetSolver:
             for gg in kisi_gunler.get(pid, []):
                 if self._ara_gun_cakismasi_var_mi(pid, gg, g):
                     return ('ara_gun', f"{ad} ({gg}. günde nöbeti var, ara gün={self.ara_gun})")
-            # 4) Ayrı kuralı: karşı taraf o gün nöbette
-            cakisan = ayri_map.get(pid, set()) & atananlar
-            if cakisan:
-                karsi = kisi_ad.get(next(iter(cakisan)))
+            # 4) Ayrı kuralı yalnız çakışan görevleri engeller.
+            cakisan = self._ayri_engeli(pid, g, s, atananlar, kisi_gun_slot, ayri_map)
+            if cakisan is not None:
+                karsi = kisi_ad.get(cakisan)
                 return ('ayri', f"{ad} ({karsi} ile 'ayrı' kuralında, {karsi} bugün nöbette)")
             # 5) Uygun ve boştu ama solver atamadı (denge/soft birlikte)
             return ('serbest', f"{ad} (uygun ve boştu; denge/kota nedeniyle atanmadı)")
@@ -1898,7 +1902,7 @@ class NobetSolver:
                 return False
             if not _ara_gun_uygun(pid, g, haric_gun=haric_gun):
                 return False
-            if ayri_map.get(pid, set()) & gunku_atananlar:
+            if self._ayri_engeli(pid, g, s, gunku_atananlar, kisi_gun_slot, ayri_map) is not None:
                 return False
             return True
 
@@ -1923,7 +1927,7 @@ class NobetSolver:
                     continue
                 if not self._person_can_take_slot_on_day(pid, s, g, exclusive_roles, birlikte_uye_ids):
                     continue
-                if ayri_map.get(pid, set()) & atananlar_g:
+                if self._ayri_engeli(pid, g, s, atananlar_g, kisi_gun_slot, ayri_map) is not None:
                     continue
                 if _atanmis(pid, g - 1):
                     continue  # önceki gün nöbette → sabah çıkmış, dinlenmeli
@@ -1993,7 +1997,7 @@ class NobetSolver:
                         continue
                     if pid in atananlar_g or self._kvc_siniri_asiliyor(atananlar_g, pid):
                         continue
-                    if ayri_map.get(pid, set()) & atananlar_g:
+                    if self._ayri_engeli(pid, g, s, atananlar_g, kisi_gun_slot, ayri_map) is not None:
                         continue
                     # P yalnız ara_gün'e mi takılı? Yakın günde nöbeti olmalı.
                     yakin_gunler = [
@@ -2160,15 +2164,13 @@ class NobetSolver:
                 # Çok fazla kişi ayrı tutuluyorsa ve müsait gün azsa
                 etki_skoru = len(ayri_kisi_ids) * (self.gun_sayisi - ort_musait)
                 if etki_skoru > self.gun_sayisi * 2 or len(ayri_kurallari) > 3:
-                    bina_ids = sorted(self.bina_slots.keys())
+                    bina_ids = sorted({bina for bina, _ in self.ayri_gruplari})
                     aksiyonlar.append({
                         'aksiyon': 'ayri_gevset',
                         'puan': 65,
                         'neden': (
-                            f"Ayni bina ayri tutma cakismasi: {len(ayri_kurallari)} ayri kurali "
-                            f"{len(ayri_kisi_ids)} kisiyi etkiliyor, "
-                            f"ort musait gun: {ort_musait:.0f}/{self.gun_sayisi}, "
-                            f"bina sayisi: {len(bina_ids)}"
+                            f"{len(ayri_kurallari)} ayrı çalışma kuralı {len(ayri_kisi_ids)} kişiyi etkiliyor. "
+                            f"Bu kişiler {self.gun_sayisi} günün ortalama {ort_musait:.0f} gününde müsait."
                         ),
                         'detay': {
                             'kural_sayisi': len(ayri_kurallari),
@@ -2537,22 +2539,21 @@ class NobetSolver:
                     for g in range(1, self.gun_sayisi + 1):
                         for i, p1_id in enumerate(valid_ids):
                             for p2_id in valid_ids[i+1:]:
-                                for bina_id, slot_list in self.bina_slots.items():
+                                toplamlar = []
+                                for bina_id, slot_list in self.ayri_gruplari:
+                                    toplam = sum(x[p1_id, g, s] + x[p2_id, g, s] for s in slot_list)
                                     if soft_politika:
-                                        soft_ayri_cakismalari.append(
-                                            (p1_id, p2_id, g, bina_id, slot_list)
-                                        )
+                                        toplamlar.append(toplam)
                                     else:
                                         hard_add(
-                                            model.Add(
-                                                sum(x[p1_id, g, s] for s in slot_list) +
-                                                sum(x[p2_id, g, s] for s in slot_list) <= 1
-                                            ),
+                                            model.Add(toplam <= 1),
                                             'H5_AYRI_TUTMA',
                                             'ayri_kuralini_incele',
-                                            'Ayni binada ayri tutulacak personeller',
+                                            'Aynı görev grubunda ayrı tutulacak personeller',
                                             {'bina_id': bina_id},
                                         )
+                                if toplamlar:
+                                    soft_ayri_cakismalari.append(toplamlar)
         
         # H6. Manuel atamalar
         for m in self.manuel_atamalar:
@@ -2673,14 +2674,10 @@ class NobetSolver:
         penalties = []
 
         WEIGHT_AYRI_SOFT = 2000
-        for idx, (p1_id, p2_id, g, _bina_id, slot_list) in enumerate(soft_ayri_cakismalari):
-            ayni_bina_toplam = (
-                sum(x[p1_id, g, s] for s in slot_list)
-                + sum(x[p2_id, g, s] for s in slot_list)
-            )
+        for idx, toplamlar in enumerate(soft_ayri_cakismalari):
+            # İki grupta da bulunan bir görev aynı çift için iki ceza üretmesin.
             cakisiyor = model.NewBoolVar(f'ayri_soft_cakisma_{idx}')
-            model.Add(ayni_bina_toplam == 2).OnlyEnforceIf(cakisiyor)
-            model.Add(ayni_bina_toplam <= 1).OnlyEnforceIf(cakisiyor.Not())
+            model.AddMaxEquality(cakisiyor, [0] + [toplam - 1 for toplam in toplamlar])
             penalties.append(cakisiyor * WEIGHT_AYRI_SOFT)
 
         # S0. Boş slot cezası (çok büyük - boş bırakmamaya çalışsın)

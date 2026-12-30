@@ -244,19 +244,32 @@
       etiket(pattern.appendChild(olustur(pattern,'bgColor')),'indexed',64);
       return dolgular.ekle(fill);
     }
-    return (hucre, {renk, kalin, haftaSonu}) => {
+    return (hucre, {renk, kalin, yaziRengi, haftaSonu}) => {
       const id = hucre.getAttribute('s') || 0;
+      if (renk != null && renk !== '' && (typeof renk !== 'string' || !/^#?[0-9a-f]{6}$/i.test(renk))) {
+        throw new Error('Geçersiz hücre rengi.');
+      }
+      if (yaziRengi != null && (typeof yaziRengi !== 'string' || !/^(?:000000|FFFFFF)$/i.test(yaziRengi))) {
+        throw new Error('Geçersiz yazı rengi.');
+      }
       const rgb = (renk || (haftaSonu ? 'BFBFBF' : '')).toUpperCase().replace(/^#/,'');
-      if (rgb && !/^[0-9A-F]{6}$/.test(rgb)) throw new Error('Geçersiz hücre rengi.');
-      const key = [id,rgb,kalin].join(':');
+      const yaziRgb = yaziRengi?.toUpperCase();
+      const key = [id,rgb,kalin,yaziRgb].join(':');
       if (!cache.has(key)) {
         const xf = xfs.kopya(id);
         etiket(xf,'fillId',dolgu(rgb));
         etiket(xf,'applyFill',1);
-        if (typeof kalin === 'boolean') {
+        if (typeof kalin === 'boolean' || yaziRgb) {
           const font = fontlar.kopya(xf.getAttribute('fontId'));
-          cocuk(font,'b')?.remove();
-          if (kalin) font.insertBefore(olustur(font,'b'),font.firstChild);
+          if (typeof kalin === 'boolean') {
+            cocuk(font,'b')?.remove();
+            if (kalin) font.insertBefore(olustur(font,'b'),font.firstChild);
+          }
+          if (yaziRgb) {
+            // RGB rengiyle aynı anda şablondaki tema veya ton uygulanmasın.
+            cocuk(font,'color')?.remove();
+            etiket(font.appendChild(olustur(font,'color')),'rgb','FF'+yaziRgb);
+          }
           etiket(xf,'fontId',fontlar.ekle(font));
           etiket(xf,'applyFont',1);
         }

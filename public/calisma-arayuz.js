@@ -6,7 +6,7 @@
   const kisaGunler = ['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
   const kilitli = 'Liste veya dönem değişti. Güncel listeyi yeniden açın.';
 
-  function ac(model, duzenlenen, guncel, bitti) {
+  function ac(model, duzenlenen, guncel, bitti, bicimDegisti) {
     const {ay,yil,gunSayisi,satirlar} = model;
     const esc = escapeHtml;
     const ayAdi = AY_ISIMLERI[ay] + ' ' + yil;
@@ -19,8 +19,6 @@
     const sonrakiBos = takvim.at(-1) === 5 ? 2 : takvim.at(-1) === 6 ? 1 : 0;
     const varsayilan = {...CalismaPlan.varsayilan, ...duzenlenen, mesai:'07:45-16:15'};
     const alanAdlari = {mesai:'Mesai',ertesi:'Nöbet ertesi'};
-    const turler = Object.fromEntries(Object.entries(CALISMA_TURLERI).map(([k,t]) =>
-      [k,{...t,renk:CalismaPlan.renkler[k] || t.renk}]));
     const dlg = document.createElement('dialog');
     dlg.id = 'calisma-plan';
     dlg.setAttribute('aria-labelledby','cp-baslik');
@@ -53,15 +51,15 @@
             <p>Şablon cihazınızda işlenir. Yalnızca güvendiğiniz dosyaları kullanın. İndirdiğiniz kopyada makrolar korunur.</p>
           </section>
           <details open>
-            <summary>Vardiyalar ve Excel’de yazacak metinler</summary>
-            <div class="cp-grid">${Object.entries(varsayilan).map(([k,v]) => `
-              <label>${alanAdlari[k] || turler[k].ad}
-                <input data-tur="${k}" id="cp-${k}" maxlength="40" value="${esc(v)}"
-                  ${k === 'mazeretler' ? 'placeholder="Yalnızca renk"' : ''}>
+            <summary>Vardiyalar, Excel metinleri ve hücre biçimleri</summary>
+            <div id="cp-alanlar" class="calisma-bicim"></div>
+            <div class="cp-grid">${Object.entries(alanAdlari).map(([k,ad]) => `
+              <label>${ad}
+                <input data-tur="${k}" id="cp-${k}" maxlength="40" value="${esc(varsayilan[k])}">
               </label>`).join('')}
               <label>Aylık saat<input type="number" id="cp-saat" min="0" max="744" step="0.5" value="${aylik}"></label>
             </div>
-            <p>Hafta sonu ve takvimdeki resmî tatillerde otomatik mesai yok. Mazeretli iş günü sarı mesai olur. Nöbet izni isteyen kişiye o gün öncelik verilir.</p>
+            <p>Hafta sonu ve resmî tatillerde otomatik mesai yok. Mazeretli iş gününde mesai, seçtiğiniz mazeret rengiyle gösterilir. Nöbet izni isteyen kişiye o gün öncelik verilir.</p>
           </details>
           <details open>
             <summary>Sabah mevcudu · günlük alt sınır</summary>
@@ -85,7 +83,7 @@
         <div id="cp-onizleme" hidden>
           <h3 tabindex="-1" id="cp-ozet"></h3>
           <div id="cp-uyari" role="status"></div>
-          <p>Mavi ve kalın yazılar nöbet iznidir. Otomatik izne tıklayıp mesaiye çevirebilirsiniz. Tekrar tıklarsanız dağıtım yeniden hesaplanır.</p>
+          <p>Otomatik izne tıklayıp mesaiye çevirebilirsiniz. Tekrar tıklarsanız dağıtım yeniden hesaplanır.</p>
           <div id="cp-sonuc" class="cp-tablo" tabindex="0"></div>
         </div>
       </div>
@@ -261,7 +259,7 @@
       for (const g of tumu('[data-tur]')) {
         const k = g.dataset.tur;
         metinler[k] = g.value.trim();
-        if (!metinler[k] && k !== 'mazeretler') throw new Error((alanAdlari[k] || turler[k].ad) + ' alanını doldurun.');
+        if (!metinler[k] && k !== 'mazeretler') throw new Error((alanAdlari[k] || CALISMA_TURLERI[k].ad) + ' alanını doldurun.');
       }
       for (const tur of ['mesai','nobet']) {
         if (!CalismaPlan.vardiya(metinler[tur])) throw new Error('Mesai ve nöbeti 08:00-08:00 gibi saat aralığıyla girin.');
@@ -305,9 +303,9 @@
       if (atlanan.length) uyarilar.push('Sayılmayan ve eski verileri korunacak Excel satırları · ' + atlanan.join(', '));
       const eksik = satirlar.filter((_,i) => !secilen.has(i));
       if (eksik.length) uyarilar.push('Şablona aktarılmayacak kişiler · ' + eksik.map(r => r.ad).join(', '));
-      const plan = CalismaPlan.hesapla({ay,yil,gunSayisi,tatiller,hedefler,metinler,saat,kisiler,elleMesai});
+      const plan = CalismaPlan.hesapla({ay,yil,gunSayisi,tatiller,hedefler,metinler,saat,kisiler,elleMesai,
+        bicimler:model.bicimler});
       plan.uyarilar.unshift(...uyarilar);
-      plan.turler = turler;
       const aktarim = [];
       if (sablon) {
         plan.satirlar.forEach((s,i) => {
@@ -352,7 +350,8 @@
           const renk = h.renk ? '#' + h.renk : h.haftaSonu ? '#e6edf2' : '';
           const metin = esc(h.metin);
           const cevir = h.otomatik || kilit ? `<button type="button" data-cevir="${id}">${metin}<small>${kilit ? 'Geri al' : 'Mesaiye çevir'}</small></button>` : metin;
-          return `<td style="background:${renk};font-weight:${h.kalin ? 800 : 500}">${cevir}</td>`;
+          const yazi = h.yaziRengi ? '#' + h.yaziRengi : '#173548';
+          return `<td style="background:${renk};color:${yazi};font-weight:${h.kalin ? 700 : 400}">${cevir}</td>`;
         }).join('')}</tr>`).join('')}</tbody></table>`;
       al('onizleme').hidden = false;
       al('indir').disabled = false;
@@ -396,6 +395,10 @@
       }
     }
 
+    calismaAlanlariniKur(al('alanlar'), 'cp', model, varsayilan, () => {
+      eskiyiKaldir();
+      bicimDegisti();
+    });
     al('ayar').oninput = eskiyiKaldir;
     al('ayar').onchange = eskiyiKaldir;
     al('dosya').onchange = () => dosyaOku(al('dosya').files[0]);

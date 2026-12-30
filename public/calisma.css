@@ -122,6 +122,81 @@
 #calisma-plan #cp-sonuc td { white-space: pre-line; min-width: 116px; }
 #calisma-plan [data-cevir] { background: transparent; font: inherit; padding: 4px; color: inherit; border-color: #1e354944; width: 100%; }
 #calisma-plan [data-cevir] small { font-size: 11px; text-decoration: underline; margin-top: 2px; }
+.calisma-bicim {
+  display: grid;
+  gap: 8px;
+  max-width: 620px;
+  margin: 12px 0;
+  container-type: inline-size;
+}
+.cb-satir {
+  display: grid;
+  grid-template-columns: minmax(124px,2fr) minmax(0,3fr) 56px 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.cb-baslik { color: #455f73; font-size: 12px; font-weight: 700; }
+.cb-baslik span:nth-child(n+3) { text-align: center; }
+:is(#calisma-liste,#calisma-plan) .cb-satir label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 10px;
+  min-height: 38px;
+  border: 1px solid #18355030;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: text;
+}
+.cb-satir label span { font-variant-numeric: tabular-nums; }
+:is(#calisma-liste,#calisma-plan) .cb-satir input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid #a6bccd;
+  border-radius: 7px;
+  background: white;
+  color: #173951;
+  font-size: 15px;
+}
+:is(#calisma-liste,#calisma-plan) .cb-satir input[type=color] { padding: 2px 4px; cursor: pointer; }
+:is(#calisma-liste,#calisma-plan) .cb-satir input[type=checkbox] {
+  width: 21px;
+  height: 21px;
+  margin: auto;
+  accent-color: #0b7268;
+  cursor: pointer;
+}
+.cb-alt { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; color: #475569; font-size: 12px; }
+:is(#calisma-liste,#calisma-plan) .cb-alt button {
+  border: 0;
+  background: none;
+  color: #0b695f;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 6px 0;
+}
+.calisma-bicim :focus-visible { outline: 2px solid #0f766e; outline-offset: 1px; }
+@container (max-width: 430px) {
+  .cb-satir { grid-template-columns: 105px minmax(0,1fr) 40px 32px; gap: 4px; }
+  .cb-baslik { font-size: 11px; }
+  :is(#calisma-liste,#calisma-plan) .cb-satir label { padding: 0 5px; font-size: 12px; }
+  :is(#calisma-liste,#calisma-plan) .cb-satir input[type=text] { padding: 6px; font-size: 14px; }
+}
+@container (max-width: 304px) {
+  .cb-satir { grid-template-columns: minmax(0,1fr) 44px 35px; }
+  .cb-satir label { grid-column: 1 / -1; }
+  .cb-baslik span:first-child { display: none; }
+}
 @media(max-width:640px) {
   #calisma-plan header, #calisma-plan footer { padding: 9px 10px; gap: 6px; }
   #calisma-plan h2 { font-size: 17px; }

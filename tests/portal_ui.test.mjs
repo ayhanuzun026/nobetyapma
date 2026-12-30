@@ -1824,6 +1824,52 @@ portalTest('Son liste: değişmeyen liste önizlemeden varsayılan çalışma me
   assert.deepEqual(model.satirlar.find(s => s.ad === 'Kişi 1').gunler.slice(0,4), [['nobet'],['mazeretler'],[],[]]);
 });
 
+portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa yenilenince korunur, varsayılana döner', async t => {
+  const p = await calismaEkrani(t);
+  await p.evaluate(() => {
+    Object.assign(personelListesi[0], {yillikIzinler:[3], raporlar:[4], egitimler:[5]});
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+    kaydet();
+  });
+  const bicim = async (tur, panel = 'calisma') =>
+    [await p.inputValue(`#${panel}-renk-${tur}`), await p.isChecked(`#${panel}-kalin-${tur}`)];
+  await p.click('#calisma-ac');
+  assert.deepEqual(await bicim('nobet'), ['#ffffff',true]);
+  assert.deepEqual(await bicim('yillikIzinler'), ['#ffff00',true]);
+  assert.ok(await p.isChecked('#calisma-kalin-raporlar'));
+  await p.fill('#calisma-renk-nobet', '#abcdef');
+  await p.uncheck('#calisma-kalin-nobet');
+  await p.click('#calisma-plan-ac');
+  assert.deepEqual(await bicim('nobet','cp'), ['#abcdef',false]);
+  await p.fill('#cp-renk-nobet', '#86cafe');
+  await p.click('#cp-hesapla');
+  const gunler = p.locator('#cp-sonuc tbody tr:not(.cp-toplam)').first().locator('td');
+  const gorunen = i => gunler.nth(i).evaluate(e => {
+    const stil = getComputedStyle(e);
+    return [stil.backgroundColor, Number(stil.fontWeight) >= 700];
+  });
+  assert.deepEqual(await gorunen(0), ['rgb(134, 202, 254)',false]);
+  assert.deepEqual(await gorunen(2), ['rgb(255, 255, 0)',true]);
+  await p.check('#cp-kalin-nobet');
+  await p.click('#cp-hesapla');
+  assert.deepEqual(await gorunen(0), ['rgb(134, 202, 254)',true]);
+  await p.click('#cp-geri');
+  assert.deepEqual(await bicim('nobet'), ['#86cafe',true]);
+  await p.uncheck('#calisma-kalin-raporlar');
+  const {model} = await calismaIndir(p);
+  assert.deepEqual(model.bicimler.nobet, {renk:'86CAFE',kalin:true});
+  assert.deepEqual(model.bicimler.yillikIzinler, {renk:'FFFF00',kalin:true});
+  assert.equal(model.bicimler.raporlar.kalin, false);
+  await p.reload();
+  await p.click('#calisma-ac');
+  assert.deepEqual(await bicim('nobet'), ['#86cafe',true]);
+  assert.equal(await p.isChecked('#calisma-kalin-raporlar'), false);
+  await p.evaluate(() => { window.confirm = () => true; });
+  await p.click('#calisma-varsayilan');
+  assert.deepEqual(await bicim('nobet'), ['#ffffff',true]);
+  assert.ok(await p.isChecked('#calisma-kalin-raporlar'));
+});
+
 portalTest('Son liste: çalışma listesi hazırlanırken mazeret değişirse eski dosya indirilmez', async t => {
   const p = await calismaEkrani(t);
   const dosyalar = [];
@@ -1965,6 +2011,48 @@ portalTest('Son liste: sürükle, geri al, dokunarak takas, iptal ve KVC sınır
   await p.evaluate(() => { window.confirm = () => false; });
   await p.click('#step-6 .btn-primary');
   assert.equal(await p.evaluate(() => hesaplananListe.atanan[1][0]), 11);
+});
+
+portalTest('Son liste: iki başlıklı YEDH tablosundaki 248 atama doğru sütunlarda kaydetmeden önizlenir', async t => {
+  const {p} = await sayfa(t, '/index.html');
+  await p.evaluate(async () => {
+    await yukle({yil:2027, ay:1});
+    document.getElementById('inp-gunluk').value = 8;
+    gorevler = ['AMELİYATHANE','AMELİYATHANE','AMELİYATHANE','KVC','MAVİ KOD','MAVİ KOD','AMATEM','2 EYLÜL']
+      .map((ad, i) => normalizeLoadedGorev({ad, ozel:true}, i));
+    personelListesi = Array.from({length:56}, (_, i) => normalizeLoadedPersonel({id:i+1, ad:'Kişi ' + (i+1)}));
+    // 21 Ocak'ta ikinci Ameliyathane ve F Blok Mavi Kod görevleri.
+    kurallar = [{tur:'ayri', p1:50, p2:54}];
+    goStep(6);
+    window.kayitOku = () => localStorage.getItem(getStorageKey('LOCAL',2027,1));
+  });
+  const ilk = await p.evaluate(() => kayitOku());
+  const gunler = ['CUMA','CUMARTESİ','PAZAR','PAZARTESİ','SALI','ÇARŞAMBA','PERŞEMBE'];
+  const atamalar = Array.from({length:31}, (_, i) =>
+    Array.from({length:8}, (_, j) => 'Kişi ' + ((i*8+j)%56+1)));
+  const tablo = [
+    'TARİH \tGÜNLER\t1.\t2.\t3.\tKVC\tTARİH \tGÜNLER\tYEDH D BLOK\tYEDH F BLOK\tAMATEM MAVİ KOD\tİKİ EYLÜL-HİPERBARİK',
+    '\t'.repeat(8) + 'B - C - D BLOKLAR\tA - E - F  BLOKLAR\t\tMAVİ KOD',
+    ...atamalar.map((adlar, i) => {
+      const tarih = [String(i+1).padStart(2,'0')+'.01.2027', gunler[i%7]];
+      return [...tarih, ...adlar.slice(0,4), ...tarih, ...adlar.slice(4)].join('\t');
+    })
+  ].join('\r\n');
+  await p.click(sonExcel);
+  await p.fill('#son-metin', tablo);
+  await p.click('#son-oku');
+  assert.equal(await p.textContent('#son-excel-hata'), '');
+  assert.ok(await p.isVisible('#son-incele'));
+  assert.deepEqual(await p.locator('#son-izgara button').allTextContents(), atamalar.flat());
+  assert.ok(await p.isEnabled('#son-uygula'));
+  await p.click(sonHucre(21,5));
+  await p.click(sonHucre(21,3));
+  assert.match(await p.innerText('#son-sorun'), /21\. gün.*Kişi 50.*AMELİYATHANE.*Kişi 54.*KVC.*ayrı çalışma/);
+  assert.ok(await p.isDisabled('#son-uygula'));
+  await p.click('#son-geri');
+  assert.ok(await p.isEnabled('#son-uygula'));
+  assert.doesNotMatch(await p.innerText('#son-sorun'), /ayrı çalışma/);
+  assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
 });
 
 portalTest('Son liste: çözümsüz aya Excel yapıştırma, gerçek gün ve görevlerle arşiv, tekrar kayıt ve yükleme', async t => {
@@ -3885,7 +3973,7 @@ portalTest('Son liste: mazeret değişse de geçmişin günleri saklanır ve gü
   assert.ok(await p.isEnabled('#son-calisma'));
   await p.evaluate(()=>{window.confirm=()=>true;});
   await p.click('#son-calisma');
-  assert.equal(await p.locator('#calisma-mazeretler').evaluate(g=>g.previousElementSibling.querySelector('b').textContent),'2');
+  assert.equal(await p.textContent('label[for="calisma-mazeretler"] span'),'2');
   assert.equal(await p.evaluate(()=>hesaplananListe),null);
   assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem(getStorageKey('LOCAL',2027,2))).gecmisNobetListesi),once);
   await p.click('#calisma-iptal');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import '../public/calisma-plan.js';
 
 const html = readFileSync('public/index.html', 'utf8');
 
@@ -352,13 +353,15 @@ test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı 
     getCell:(r, c) => hucreler[r + ',' + c] ??= {}
   };
   const ctx = vm.createContext({
-    ExcelJS:{Workbook:class { addWorksheet() { return ws; } }}, AY_ISIMLERI:{1:'Ocak'}
+    ExcelJS:{Workbook:class { addWorksheet() { return ws; } }}, AY_ISIMLERI:{1:'Ocak'},
+    CalismaPlan:globalThis.CalismaPlan
   });
   vm.runInContext(html.slice(html.indexOf('const CALISMA_RAPORU ='), html.indexOf('function calismaListesiAc(')), ctx);
-  const gunler = [['nobet','mazeretler'], ['mazeretler'], [], ['yillikIzinler'], ['mazeretler','yillikIzinler']];
+  const gunler = [['nobet','mazeretler'], ['mazeretler'], [], ['yillikIzinler'], ['mazeretler','yillikIzinler'],
+    ['nobet'], ['raporlar']];
   const model = {yil:2027, ay:1, gunSayisi:31, satirlar:[{ad:'Örnek',gunler}],
-    sayilar:{nobet:1, mazeretler:3, yillikIzinler:2}};
-  const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ'});
+    sayilar:{nobet:2, mazeretler:3, yillikIzinler:2, raporlar:1}};
+  const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ', raporlar:'Rp'});
   yaz('');
   const hucre = c => ws.getCell(6, c);
   assert.deepEqual([3,4,5,6,7].map(c => hucre(c).value), ['08:00-08:00',null,null,'Yİ','Yİ']);
@@ -366,10 +369,20 @@ test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı 
     assert.equal(hucre(c).fill.pattern, 'solid');
     assert.equal(hucre(c).fill.fgColor.argb, 'FFFFC000');
   }
-  for (const c of [5,6]) assert.notEqual(hucre(c).fill.fgColor.argb, 'FFFFC000');
+  const stil = c => [c.fill.fgColor.argb, c.font.bold, c.font.color.argb];
+  assert.deepEqual(stil(hucre(6)), ['FFFFFF00',true,'FF000000']);
+  assert.deepEqual(stil(hucre(8)), ['FFFFFFFF',true,'FF000000']);
+  assert.equal(hucre(9).font.bold, true);
+  assert.equal(hucre(3).font.bold, true);
+  assert.notEqual(hucre(5).fill.fgColor.argb, 'FFFFC000');
+  model.bicimler = {nobet:{renk:'113355',kalin:false}, mazeretler:{renk:'EECC22',kalin:true}};
   yaz('MZ');
   assert.equal(hucre(3).value, '08:00-08:00\nMZ');
   assert.equal(hucre(4).value, 'MZ');
+  assert.deepEqual(stil(hucre(3)), ['FFEECC22',true,'FF000000']);
+  assert.deepEqual(stil(hucre(8)), ['FF113355',false,'FFFFFFFF']);
+  assert.deepEqual(stil(ws.getCell(3,1)), stil(hucre(8)));
+  assert.deepEqual(stil(ws.getCell(3,5)), stil(hucre(6)));
 });
 
 test('Son liste: Excel panosunda tarihler, sıra, hücre sayısı ve aynı isimli kişiler doğrulanır', () => {
@@ -399,6 +412,35 @@ test('Son liste: Excel panosunda tarihler, sıra, hücre sayısı ve aynı isiml
   assert.throws(() => al(metin.replace('Boş', 'Boş\t')), /sütun/);
   assert.throws(() => al(metin.replace('Başka', 'Yeni')), /1. gün.*KVC.*Yeni/);
   assert.equal(ctx.hesaplananListe.atanan[2][2], undefined);
+});
+
+test('Son liste: YEDH görevleri uygulamanın sırasına taşınır ve iki tarafın tarih ve günleri doğrulanır', () => {
+  const ctx = excelFixture();
+  ctx.AY_ISIMLERI = {1:'Ocak'};
+  ctx.personelListesi = Array.from({length:8}, (_, i) => ({id:i+1, ad:'Kişi ' + (i+1)}));
+  for (const fn of ['sonListeYedhSutunlari', 'sonListeExcelOku']) vm.runInContext(functionSource(fn), ctx);
+  const gorevler = ['KVC','Mavi Kod #2','Mavi Kod #1','Ameliyathane #1','Ameliyathane #2',
+    'Ameliyathane #3','İki Eylül-Hiperbarik','AMATEM'].map(ad => ({ad}));
+  const oku = metin => ctx.sonListeExcelOku(metin, 2027, 1, gorevler);
+  const baslik = 'TARİH \tGÜNLER\t1.\t2.\t3.\tKVC\tTARİH \tGÜNLER\tYEDH D BLOK\tYEDH F BLOK\tAMATEM MAVİ KOD\tİKİ EYLÜL-HİPERBARİK';
+  const alt = '\t'.repeat(8) + 'B - C - D BLOKLAR\tA - E - F  BLOKLAR\t\tMAVİ KOD';
+  const veri = '01.01.2027\tCUMA\tKişi 1\tKişi 2\tKişi 3\tKişi 4\t2027-01-01\tCum\tKişi 5\tKişi 6\tKişi 7\tKişi 8\n' +
+    '02.01.2027\tCMT\tKişi 8\tKişi 7\tKişi 6\tKişi 5\t02.01.2027\tCUMARTESİ\tKişi 4\tKişi 3\tKişi 2\tKişi 1';
+  const tablo = [baslik, alt, veri].join('\n');
+  for (const metin of [tablo, baslik.replace('1.\t2.\t3.', '1\t2\t3') + '\n' + veri, veri]) {
+    const atanan = oku(metin);
+    assert.deepEqual(Object.values(atanan[1]), [4,6,5,1,2,3,8,7]);
+    assert.deepEqual(Object.values(atanan[2]), [5,3,4,8,7,6,1,2]);
+  }
+  assert.throws(() => oku(tablo.replace('YEDH D BLOK','YEDH F BLOK')), /Başlık.*9\. sütun/);
+  assert.throws(() => oku(tablo.replace('B - C - D','A - E - F')), /ikinci başlık/);
+  assert.throws(() => oku(tablo.replace('2027-01-01','2027-01-02')), /1\. gün.*sağ.*tarih/);
+  assert.throws(() => oku(tablo.replace('CUMARTESİ','PAZAR')), /2\. gün.*sağ.*Cumartesi/);
+  assert.throws(() => oku(tablo.replace('\tKişi 5\tKişi 6','\tKişi 6')), /1\. gün.*sütun/);
+  assert.throws(() => oku(tablo.replace('Kişi 7','')), /1\. gün.*AMATEM.*boş görev/);
+  assert.throws(() => oku(tablo.replace('Kişi 8','Bilinmeyen')), /1\. gün.*Eylül.*bulunamadı/);
+  gorevler[1] = gorevler[2];
+  assert.throws(() => oku(tablo), /YEDH.*görevleri/);
 });
 
 test('Excel özetinde sütunlar görev bazında birleşir, gün tipleri ve saatler gerçek atamalardan alınır', () => {

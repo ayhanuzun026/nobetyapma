@@ -5,10 +5,34 @@
     nobet:'08:00-08:00', mazeretler:'', yillikIzinler:'İzin- Rapor', nobetIzinleri:'Nöbet İzni',
     egitimler:'Eğitim', raporlar:'Rapor', ertesi:'__'
   };
-  const renkler = {
-    mazeretler:'FFC000', yillikIzinler:'FFFF00', nobetIzinleri:'B7DEE8',
-    raporlar:'FF0000', egitimler:'E0F2FE'
+  const temelBicimler = {
+    nobet:         {renk:'FFFFFF', kalin:true},
+    mazeretler:    {renk:'FFC000', kalin:false},
+    yillikIzinler: {renk:'FFFF00', kalin:true},
+    nobetIzinleri: {renk:'B7DEE8', kalin:true},
+    egitimler:     {renk:'E0F2FE', kalin:false},
+    raporlar:      {renk:'FF0000', kalin:true}
   };
+  // Tarayıcıda saklanan tercihlerden yalnızca geçerli renkleri ve kalınlıkları al.
+  function bicimler(tercih) {
+    return Object.fromEntries(Object.entries(temelBicimler).map(([tur, temel]) => {
+      const secim = tercih?.[tur];
+      const renk = typeof secim?.renk === 'string' ? secim.renk.replace(/^#/,'').toUpperCase() : '';
+      return [tur, {
+        renk:/^[0-9A-F]{6}$/.test(renk) ? renk : temel.renk,
+        kalin:typeof secim?.kalin === 'boolean' ? secim.kalin : temel.kalin
+      }];
+    }));
+  }
+
+  // Zeminin bağıl parlaklığına göre daha yüksek kontrast veren yazıyı seç.
+  function yaziRengi(renk) {
+    const [r,g,b] = [0,2,4].map(i => {
+      const v = parseInt(renk.slice(i,i+2),16)/255;
+      return v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+    });
+    return .2126*r + .7152*g + .0722*b > .179 ? '000000' : 'FFFFFF';
+  }
   const izinSaati = 8;
   const sayi = n => Math.round(n * 100) / 100;
 
@@ -54,7 +78,7 @@
   }
 
   function hesapla({yil, ay, gunSayisi, tatiller = [], hedefler = [], metinler = {},
-    saat, kisiler, elleMesai = []}) {
+    saat, kisiler, elleMesai = [], bicimler:tercih}) {
     if (!Number.isInteger(yil) || !Number.isInteger(ay) || ay < 1 || ay > 12 ||
         !Number.isInteger(gunSayisi) || gunSayisi < 1 || gunSayisi > new Date(yil,ay,0).getDate()) {
       throw new Error('Çalışma listesi dönemi geçersiz.');
@@ -64,6 +88,7 @@
       throw new Error('Personel kimliklerini kontrol edin.');
     }
     const m = {...varsayilan,...metinler};
+    const stiller = bicimler(tercih);
     const resmi = new Set(tatiller.map(Number));
     const kilitler = new Set(elleMesai);
     const uyarilar = [];
@@ -98,8 +123,8 @@
         if (nobet || diger.length) {
           const turler = nobet ? ['nobet',...diger] : diger;
           metin = turler.map(t => m[t]).filter(Boolean).join('\n');
-          renk = renkler[diger[0]] || (nobet ? 'CCFBF1' : null);
-          kalin = isaretler.has('nobetIzinleri');
+          renk = stiller[diger[0] || 'nobet'].renk;
+          kalin = turler.some(t => stiller[t].kalin);
           saatDegeri = nobet ? saatHesapla(m.nobet) : isaretler.has('nobetIzinleri') ? 0 : 8;
           if (turler.length > 1) uyar('Aynı gündeki sabit kayıtları kontrol edin.');
           if (ertesi && nobet) uyar('Nöbet ertesi tekrar nöbet var.');
@@ -117,7 +142,8 @@
         calisma.push(nobet || !!vardiya(vardiyaMetni) || isaretler.has('egitimler'));
         if (ilkIsGunu && (!normal || !sabah)) uyar('İzin veya rapor dönüşünde normal mesai gerekiyor. Sabit kaydı kontrol edin.');
         if (mz && !diger.length) {
-          renk = renkler.mazeretler;
+          renk = stiller.mazeretler.renk;
+          if (!nobet || m.mazeretler) kalin ||= stiller.mazeretler.kalin;
           if (m.mazeretler) metin = [metin,m.mazeretler].filter(Boolean).join('\n');
         }
         if (ana && sabah) gunler[i].ilk++;
@@ -128,7 +154,8 @@
         donus = izin || (donus && tatil);
         ertesi = nobet || (!kisi.saltOku && sabit != null && !diger.length && !ertesi &&
           [m.nobet,'08:00-08:00','16:00-08:00'].includes(metin));
-        return {metin,renk,kalin,haftaSonu:tatil,otomatik:false,ozel:false,sabah};
+        return {metin,renk,kalin,yaziRengi:renk ? yaziRengi(renk) : undefined,
+          haftaSonu:tatil,otomatik:false,ozel:false,sabah};
       });
       const baslangic = kisi.bakiye == null || kisi.bakiye === '' ? sayi(toplam-yuk) : Number(kisi.bakiye);
       if (!Number.isFinite(baslangic)) throw new Error(ad + ' için fazla mesai saatini kontrol edin.');
@@ -145,7 +172,8 @@
       gun.izin++;
       if (ozel) gun.ozel++;
       Object.assign(s.satir.gunler[i], {
-        metin:m.nobetIzinleri, renk:renkler.nobetIzinleri, kalin:true, otomatik:true, ozel, sabah:false
+        metin:m.nobetIzinleri, ...stiller.nobetIzinleri, yaziRengi:yaziRengi(stiller.nobetIzinleri.renk),
+        otomatik:true, ozel, sabah:false
       });
     }
 
@@ -175,6 +203,6 @@
     return {satirlar:ekip.map(s => s.satir),gunler,uyarilar};
   }
 
-  globalThis.CalismaPlan = Object.freeze({hesapla, sabahMi, saatHesapla, vardiya,
-    varsayilan:Object.freeze(varsayilan), renkler:Object.freeze(renkler)});
+  globalThis.CalismaPlan = Object.freeze({hesapla, sabahMi, saatHesapla, vardiya, bicimler, yaziRengi,
+    varsayilan:Object.freeze(varsayilan)});
 })();

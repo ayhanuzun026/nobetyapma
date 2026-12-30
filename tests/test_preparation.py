@@ -10,8 +10,10 @@ from flask import Flask, request
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "functions"))
 
 import main
+from gun_iskelet_planlayici import GunIskeletPlanlayici
 from kapasite import kapasite_hesapla
-from planlayici import plan_girdi_hash, plan_sabit_atamalari
+from ortools_solver import NobetSolver
+from planlayici import ortak_plan_uret, plan_girdi_hash, plan_sabit_atamalari
 from preflight_analyzer import analyze_preflight
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel
 
@@ -79,6 +81,71 @@ class PreparationForecast(unittest.TestCase):
         kapasite = kapasite_hesapla(**self.data, slot_sayisi=2)
         self.assertEqual(kapasite["durum"], "INFEASIBLE")
         self.assertNotEqual(kapasite["neden"]["kod"], "AYRI_KURALI_CAKISMASI")
+
+    def test_ayri_kurali_mavi_kod_ile_ameliyathane_ve_kvc_arasinda_engel_degil(self):
+        self.data["personeller"].append(SolverPersonel(2, "P2"))
+        self.data["kurallar"] = [SolverKural("ayri", [1, 2], "hard")]
+        sabitler = [SolverAtama(1, 1, 0), SolverAtama(2, 1, 1)]
+        for ilk, ikinci, izinli in [
+            ("Ameliyathane #1", "Mavi Kod #2", True),
+            ("MAVİ KOD", "KVC", True),
+            ("AMELİYATHANE", "KVC", False),
+            ("Ameliyathane #1", "Ameliyathane #3", False),
+            ("Mavi Kod #1", "Mavi Kod #2", False),
+            ("Mavi Kod", "Acil", False),
+        ]:
+            with self.subTest(ilk=ilk, ikinci=ikinci):
+                self.data["gorevler"] = [SolverGorev(0, ilk, 0), SolverGorev(1, ikinci, 1)]
+                sabit = dict(self.data, manuel_atamalar=sabitler)
+                ozet = analyze_preflight(**sabit, plan_kontrati={})["ozet"]
+                self.assertEqual(ozet["manuel_cakisma"], int(not izinli))
+                self.assertEqual(ozet["ayri_cakisma"], int(not izinli))
+
+                # İki sütunu doldurabilmek için iki kişi de aynı gün çalışmalı.
+                kapasite = kapasite_hesapla(**self.data, slot_sayisi=2)
+                durum = "FEASIBLE" if izinli else "INFEASIBLE"
+                self.assertEqual(kapasite["durum"], durum)
+                self.assertEqual(kapasite["teshis"]["gun_bazli_on_analiz"]["durum"], durum)
+                plan = ortak_plan_uret(**self.data)
+                self.assertEqual(plan["basarili"], izinli, plan["mesaj"])
+                hedefler = {pid: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}} for pid in (1, 2)}
+                sonuc = NobetSolver(**self.data, hedefler=hedefler, max_sure_saniye=2).coz()
+                self.assertEqual(len(sonuc.atamalar), 2 if izinli else 1)
+
+    def test_ameliyathane_sabitken_iskelet_ve_bos_gorev_onerisi_mavi_kodu_acik_tutar(self):
+        self.data.update(
+            personeller=[SolverPersonel(1, "P1"), SolverPersonel(2, "P2")],
+            gorevler=[SolverGorev(i, ad, i) for i, ad in enumerate(("Ameliyathane", "KVC", "Mavi Kod"))],
+            kurallar=[SolverKural("ayri", [1, 2], "hard")],
+            manuel_atamalar=[SolverAtama(1, 1, 0)],
+        )
+        hedefler = {pid: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}} for pid in (1, 2)}
+        iskelet = GunIskeletPlanlayici(**self.data, hedefler_map=hedefler).planla()
+        self.assertEqual(iskelet["personel_rol_gunleri"]["2"], {"1": "Mavi Kod"})
+
+        solver = NobetSolver(**self.data, hedefler=hedefler)
+        sabit = [{"gun": 1, "slot_idx": 0, "personel_id": 1}]
+        sebepler = {a["gorev"]: a["sebep_sayilari"] for a in solver._bos_slot_aciklamalari(sabit)}
+        self.assertEqual(sebepler["KVC"]["ayri"], 1)
+        self.assertNotIn("ayri", sebepler["Mavi Kod"])
+        oneriler = solver._bos_slot_takas_onerileri(sabit)
+        self.assertEqual([(o["gorev"], o["personel_id"]) for o in oneriler], [("Mavi Kod", 2)])
+
+    def test_iskelet_ayni_rolun_baska_binadaki_dolu_sutununu_aday_saymaz(self):
+        self.data.update(
+            personeller=[SolverPersonel(1, "P1", yetkili_gorevler={"KVC"}),
+                         SolverPersonel(2, "P2", yetkili_gorevler={"Ameliyathane"}), SolverPersonel(3, "P3")],
+            gorevler=[SolverGorev(0, "Ameliyathane", 0), SolverGorev(1, "KVC", 1),
+                      SolverGorev(2, "KVC", 2, bina_id="EK")],
+            kurallar=[SolverKural("ayri", [1, 2], "hard")],
+        )
+        hedefler = {pid: {"hedef_toplam": 1, "hedef_tipler": {"hici": 1}} for pid in (1, 2, 3)}
+        for sabit in ([], [SolverAtama(2, 1, 0)]):
+            for dolu in (1, 2):
+                with self.subTest(ameliyathane_sabit=bool(sabit), dolu=dolu):
+                    self.data["manuel_atamalar"] = [*sabit, SolverAtama(3, 1, dolu)]
+                    iskelet = GunIskeletPlanlayici(**self.data, hedefler_map=hedefler).planla()
+                    self.assertEqual(iskelet["kullanilabilir"], dolu == 1)
 
     def test_tek_pazar_iki_kez_sayilmaz_ve_saatler_korunur(self):
         self.data["gun_tipleri"] = {1: "pzr"}

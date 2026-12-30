@@ -213,12 +213,26 @@ class VerifyScheduleTests(unittest.TestCase):
         self.assertEqual(self.check("yetki")["ihlaller"]["yetki"], 10)
 
     def test_same_building_separation_policy(self):
+        self.req["kurallar"][2]["p1"] = 12.5  # Ameliyathane and KVC
+        self.check()
         self.req["gorevler"][2]["binaId"] = "ANA_BINA"
         self.assertEqual(self.check("ayri")["ihlaller"]["ayri"], 11)
         self.req["kurallar"][2]["politika"] = "soft"
         self.assertEqual(self.check()["esnek_ayri_cakisma"], 11)
         self.req["kurallar"][2]["aslaGevsetme"] = True
         self.check("ayri")
+
+    def test_mavi_kod_can_share_a_building_with_ameliyathane_and_kvc(self):
+        self.req["gorevler"][2]["binaId"] = "ANA_BINA"
+        for person, role in zip(self.req["personeller"], ("Ameliyathane", "Mavi Kod", "KVC")):
+            person["yetkiliGorevler"] = [role]
+        for other in (12.5, 3):
+            for policy in ("hard", "soft"):
+                with self.subTest(other=other, policy=policy):
+                    self.req["kurallar"][2].update(p2=other, politika=policy)
+                    report = self.check()
+                    self.assertEqual(report["esnek_ayri_cakisma"], 0)
+                    self.assertEqual(report["birlikte"]["gruplar"][0]["ust_sinir"], 10)
 
     def test_day_limits_locked_targets_and_quota_overrides(self):
         self.req.update(kilitliHedefler={"12.5": {"cum": 11}},

@@ -44,13 +44,14 @@ def _index(value):
     return int(value)
 
 
-def _family(job):
-    def canonical(value):
-        text = unicodedata.normalize("NFKD", _role(value).upper())
-        return " ".join(text.encode("ascii", "ignore").decode().split())
+def _canonical(value):
+    text = unicodedata.normalize("NFKD", _role(value).upper())
+    return " ".join(text.encode("ascii", "ignore").decode().split())
 
-    base = canonical(job.get("baseName") or job["ad"])
-    family = canonical(job.get("gorevAilesi") or job.get("gorev_ailesi"))
+
+def _family(job):
+    base = _canonical(job.get("baseName") or job["ad"])
+    family = _canonical(job.get("gorevAilesi") or job.get("gorev_ailesi"))
     if family and family != base:
         return family
     if base in {"KVC", "MAVI KOD", "AMELIYATHANE"}:
@@ -234,6 +235,14 @@ def verify_schedule(request, result):
     families = [_family(g) for g in jobs]
     buildings = [g.get("binaId") or (f"AYRI_BINA:{r}" if g.get("ayriBina") else "ANA_BINA")
                  for g, r in zip(jobs, roles)]
+    canonical_roles = [_canonical(role) for role in roles]
+
+    def separation_conflict(left, right):
+        if buildings[left] != buildings[right]:
+            return False
+        pair = {canonical_roles[left], canonical_roles[right]}
+        return pair not in ({"MAVI KOD", "AMELIYATHANE"}, {"MAVI KOD", "KVC"})
+
     slots = range(len(jobs))
     types = _calendar(req)
     gap = int(req.get("araGun", 2))
@@ -438,7 +447,7 @@ def verify_schedule(request, result):
                     violations["zorunlu_birlikte"] += (
                         (left is None) != (right is None)
                         or left is not None and families[left] != families[right])
-                elif left is not None and right is not None and buildings[left] == buildings[right]:
+                elif left is not None and right is not None and separation_conflict(left, right):
                     if soft:
                         soft_separate += 1
                     else:
@@ -463,7 +472,7 @@ def verify_schedule(request, result):
                 if any((d == day and (slot == s) != (p == pid))
                        or (pid == p and conflict(pid, day, d)) for p, d, slot in manual):
                     continue
-                if any(buildings[s] == buildings[other] and frozenset((pid, p)) in separate
+                if any(separation_conflict(s, other) and frozenset((pid, p)) in separate
                        for p, other in zip(members, chosen)):
                     continue
                 if place(i + 1, chosen + (s,)):

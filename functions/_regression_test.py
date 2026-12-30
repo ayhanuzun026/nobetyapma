@@ -4415,8 +4415,16 @@ def test_together_pass_handles_full_triples_and_never_credits_partial_pairs():
     )
     r = solver.coz()
     assert r.basarili and r.istatistikler['birlikte_bulunan'] == 1
-    # Zorunlu ayrı tutma, üç üyeden yalnız iki tanesinin birleşmesine izin verir.
+    # Ayrı tutulan çiftten biri Mavi Kod'da iken üçü de aynı gün çalışabilir.
     solver.kurallar.append(SolverKural('ayri', [1, 3], 'hard'))
+    r = solver.coz()
+    assert r.basarili and r.istatistikler['birlikte_bulunan'] == 1
+    g = r.istatistikler['birlikte_gruplar'][0]
+    assert g['ust_sinir'] == 1
+    assert any(a['personel_id'] in (1, 3) and a['gorev'] == 'Mavi Kod'
+               for a in g['gun_detaylari'][0]['atamalar'])
+    # İkisi de ameliyathane/KVC ekibiyle sınırlıysa üçlü artık birleşemez.
+    solver.gorev_havuzlari['Mavi Kod'] = {2, 4, 5, 6}
     r = solver.coz()
     assert r.basarili and r.istatistikler['bos_slot_sayisi'] == 0
     assert r.istatistikler['birlikte_bulunan'] == 0

@@ -1040,24 +1040,13 @@
     #son-sorun.tercih { color:#854d0e; background:#fef9c3; }
     .son-gorevler { min-width:125px; font-size:12px; }
     #calisma-liste {
-      width:min(500px, 94vw); max-width:94vw; max-height:92vh; max-height:92dvh;
+      width:min(580px, 94vw); max-width:94vw; max-height:92vh; max-height:92dvh;
       border:0; border-radius:16px; padding:clamp(16px, 4vw, 24px); color:#183550;
       box-shadow:0 12px 54px #10243855; font-size:14px;
     }
     #calisma-liste h3 { font-size:20px; margin:0 0 5px; }
     #calisma-donem { font-size:13px; color:#0f766e; font-weight:700; }
     #calisma-liste p { line-height:1.5; margin:14px 0; }
-    #calisma-alanlar { display:grid; gap:10px; }
-    #calisma-alanlar label {
-      display:grid; grid-template-columns:minmax(112px, 2fr) minmax(0, 3fr);
-      gap:8px; align-items:center; font-weight:700; font-size:13px;
-    }
-    #calisma-alanlar span { display:flex; align-items:center; justify-content:space-between; padding:9px; border-radius:7px; }
-    #calisma-alanlar input {
-      width:100%; min-width:0; border:1px solid #a6bccd; border-radius:7px;
-      font-size:16px; color:#173951; padding:9px 10px;
-    }
-    #calisma-alanlar input:focus { outline:2px solid #0f766e; outline-offset:1px; }
     #calisma-liste .help { color:#475569; }
     #calisma-hata { color:#991b1b; font-size:13px; }
     #calisma-liste .son-liste-araclar { justify-content:flex-end; margin-top:16px; }
@@ -1406,6 +1395,8 @@
       <div class="form-grid">
         <div class="rule-box" style="border-left:4px solid #ef4444;">
           <h4>🚫 Birlikte Tutamazlar</h4>
+          <div class="help mb-2">Aynı gün Ameliyathane ve KVC görevlerinde ikiliden yalnızca biri yer alabilir.
+            Diğeri Mavi Kod’da görev alabilir. Diğer görevlerde aynı bina kuralı geçerlidir.</div>
           <div class="flex gap-1 flex-wrap">
             <select id="ayri-p1" class="p-select"
               style="flex:1; min-width:120px; padding:8px; border:2px solid #e2e8f0; border-radius:8px;"></select>
@@ -1926,10 +1917,12 @@
           <button class="btn btn-secondary" id="son-arsiv" hidden>Geçmişteki nöbetleri önizle</button>
           <p class="help" id="son-kaynak-bilgi"></p>
         </div>
-        <label for="son-metin">Ya da Excel’de <b>Nöbet Listesi</b> sayfasını kopyalayıp buraya yapıştırın (Ctrl+V).</label>
+        <label for="son-metin">Ya da Excel’deki nöbet tablosunu kopyalayıp buraya yapıştırın (Ctrl+V).</label>
         <p class="help">Tarih ve Gün sütunlarıyla birlikte veya yalnız isimleri kopyalayın.
           Başlıkları da seçerseniz görev sırası kontrol edilir. Tarihsiz listede ilk satır ayın 1. günü sayılır.
           Özetleri dahil etmeyin.</p>
+        <p class="help" id="son-yedh" hidden><b>YEDH tablosunun</b> 12 sütununu iki başlık satırıyla birlikte yapıştırabilirsiniz.
+          D Blok birinci, F Blok ikinci Mavi Kod görevine aktarılır.</p>
         <p id="son-sira"></p>
         <textarea id="son-metin" rows="9" autocomplete="off" spellcheck="false" placeholder="Excel’den kopyaladığınız tablo…"></textarea>
         <div id="son-excel-hata" role="alert"></div>
@@ -1966,8 +1959,8 @@
         <div id="calisma-donem"></div>
         <button type="button" class="btn" id="calisma-plan-ac">7. Çalışma planı ve Excel şablonu →</button>
         <div class="help">Mesaileri doldurun, nöbet izni dağıtın veya kendi XLSM / XLSX dosyanıza işleyin.</div>
-        <p>Excel hücrelerinde ne yazsın? Sayılar, her tür için işaretlenen hücre sayısını gösterir.</p>
-        <div id="calisma-alanlar"></div>
+        <p>Her tür için Excel metnini, zemin rengini ve yazı kalınlığını seçin. Sayılar işaretli hücre adedini gösterir.</p>
+        <div id="calisma-alanlar" class="calisma-bicim"></div>
         <p class="help" id="calisma-kaynak"></p>
         <p class="help" id="calisma-uyari" hidden>Portal veya bulut eşitlemesinde uyarı var. Son değişiklikler için 4. adımdaki çizelgeyi kontrol edin.</p>
         <div id="calisma-hata" role="alert"></div>
@@ -8764,15 +8757,7 @@
             // Taşma görevine atanabilir — devam et
           }
 
-          for (const kural of kurallar.filter(k => k.tur === 'ayri')) {
-            if (String(kural.p1) === String(p.id) || String(kural.p2) === String(p.id)) {
-              const diger = String(kural.p1) === String(p.id) ? kural.p2 : kural.p1;
-              const bugunAtananlar = Object.values(simAtanan[gun]).map(id => String(id));
-              if (bugunAtananlar.includes(String(diger))) return false;
-            }
-          }
-
-          return true;
+          return !ayriKuralinaTakilir(p.id, gorev, simAtanan[gun], siraliGorevler);
         }
 
         // 2. SİMÜLASYON: Tüm slotları doldurmaya çalış
@@ -12066,6 +12051,24 @@
       return -1;
     }
 
+    // “Birlikte Tutamazlar” o günkü görevlere bakar. Birlikte çalışma
+    // hedeflerindeki görev ailesi ve kişinin asıl ekibi bu kontrolü değiştirmez.
+    function ayriGorevlerCakisiyor(a, b) {
+      const bina = g => String(g.binaId || (g.ayriBina ? `AYRI_BINA:${g.baseName || g.ad}` : 'ANA_BINA'));
+      if (bina(a) !== bina(b)) return false;
+      const roller = [a, b].map(g => canonicalizeBirlikteGorevAdi(g.baseName || g.ad));
+      return !(roller.includes('MAVI KOD') && (roller.includes('AMELIYATHANE') || roller.includes('KVC')));
+    }
+
+    function ayriKuralinaTakilir(pid, gorev, satir, sutunlar) {
+      return kurallar.some(k => {
+        if (k.tur !== 'ayri') return false;
+        const diger = String(k.p1) === String(pid) ? k.p2 : String(k.p2) === String(pid) ? k.p1 : null;
+        return diger != null && Object.entries(satir).some(([slot, id]) =>
+          String(id) === String(diger) && ayriGorevlerCakisiyor(gorev, sutunlar[slot]));
+      });
+    }
+
     // Çözüm öncesinde sabitleri, son düzenlemede ise taslağın tüm hücrelerini
     // aynı izin, görev, havuz, ayrılık ve dinlenme kurallarıyla kontrol et.
     function ortoolsOnKontrolYap(gunSayisi, araGun, atamalar = manuelAtamalar, { sonListe = false } = {}) {
@@ -12107,7 +12110,7 @@
 
       const perPersonDay = {};
       const perSlotDay = {};
-      const manuelBinalarByDay = new Map();
+      const gunlukGorevler = new Map();
 
       atamalar.forEach((m, idx) => {
         const pid = String(m.personelId);
@@ -12135,13 +12138,8 @@
         perSlotDay[keySD] = (perSlotDay[keySD] || 0) + 1;
         const gorev = gorevler[slotIdx];
         const konum = atamalar === manuelAtamalar ? `[M${idx}] ${p.ad}` : `${gun}. gün / ${gorev.ad} / ${p.ad}`;
-        const binaId = String(
-          gorev?.binaId || (gorev?.ayriBina ? `AYRI_BINA:${gorev.baseName || gorev.ad}` : 'ANA_BINA')
-        );
-        if (!manuelBinalarByDay.has(gun)) manuelBinalarByDay.set(gun, new Map());
-        const gunBinalari = manuelBinalarByDay.get(gun);
-        if (!gunBinalari.has(pid)) gunBinalari.set(pid, new Set());
-        gunBinalari.get(pid).add(binaId);
+        if (!gunlukGorevler.has(gun)) gunlukGorevler.set(gun, new Map());
+        gunlukGorevler.get(gun).set(pid, gorev);
 
         if (personelIzinliMi(p, gun)) {
           if (m.mazeretOnayli === true) {
@@ -12219,18 +12217,15 @@
         }
       });
 
-      manuelBinalarByDay.forEach((kisiBinalari, gun) => {
+      gunlukGorevler.forEach((kisiGorevleri, gun) => {
         ayriPairs.forEach(([p1, p2, esnek]) => {
-          const p1Binalari = kisiBinalari.get(p1);
-          const p2Binalari = kisiBinalari.get(p2);
-          if (p1Binalari && p2Binalari) {
-            const ortakBinalar = [...p1Binalari].filter(binaId => p2Binalari.has(binaId));
-            if (ortakBinalar.length === 0) return;
-            const n1 = personelListesi.find(x => String(x.id) === p1)?.ad || p1;
-            const n2 = personelListesi.find(x => String(x.id) === p2)?.ad || p2;
-            if (esnek) tercihler.push(`${gun}. gün ${n1} ile ${n2} için ayrı çalışma tercihi karşılanmıyor.`);
-            else kritik.push(`${gun}. gün ${n1} ve ${n2} aynı binada, ayrı çalışma kuralını kontrol edin (${ortakBinalar.join(', ')}).`);
-          }
+          const g1 = kisiGorevleri.get(p1), g2 = kisiGorevleri.get(p2);
+          if (!g1 || !g2 || !ayriGorevlerCakisiyor(g1, g2)) return;
+          const n1 = personelListesi.find(x => String(x.id) === p1)?.ad || p1;
+          const n2 = personelListesi.find(x => String(x.id) === p2)?.ad || p2;
+          const cift = `${gun}. gün ${n1} (${g1.ad}) ve ${n2} (${g2.ad})`;
+          if (esnek) tercihler.push(`${cift} için ayrı çalışma tercihi karşılanmıyor.`);
+          else kritik.push(`${cift} ayrı çalışma kuralına göre bu görevleri aynı gün tutamaz.`);
         });
       });
 
@@ -14828,15 +14823,7 @@
             )) return false;
         }
 
-        for (const kural of kurallar.filter(k => k.tur === 'ayri')) {
-          if (String(kural.p1) === String(p.id) || String(kural.p2) === String(p.id)) {
-            const diger = String(kural.p1) === String(p.id) ? kural.p2 : kural.p1;
-            const bugunAtananlar = Object.values(atanan[gun]).map(id => String(id));
-            if (bugunAtananlar.includes(String(diger))) return false;
-          }
-        }
-
-        return true;
+        return !ayriKuralinaTakilir(p.id, gorev, atanan[gun], siraliGorevler);
       }
 
       function kalanHedefTipleri(p) {
@@ -15876,15 +15863,19 @@
         (sayfalar.length === 1 && sayfalar[0]);
       if (!tablo) throw new Error('“Nöbet Listesi” sayfası bulunamadı. İlgili tabloyu aşağıya yapıştırabilirsiniz.');
       const satirlar = [];
+      // Sekiz görevli YEDH tablosunda iki başlık satırı ve iki tarih/gün çifti olabilir.
+      const satirSiniri = gunSayisi + (gorevSayisi === 8 ? 2 : 1);
+      const sutunSiniri = gorevSayisi === 8 ? 12 : gorevSayisi + 2;
       tablo.eachRow((satir, no) => {
         const hucreler = [];
         satir.eachCell((hucre, j) => {
           const deger = hucre.value;
           if (hucre.formula || deger?.sharedFormula) throw new Error(hucre.address + ' formül içeriyor. Güncel değerleri Excel’den kopyalayıp yapıştırın.');
+          if (gorevSayisi === 8 && no === 2 && hucre.isMerged && hucre.master.row === 1) return;
           const yazi = deger instanceof Date ? deger.toISOString().slice(0,10) : hucre.text;
           // Biçimlendirme nedeniyle tablodan sonraki boş hücreler de dosyada bulunabilir.
           if (!yazi.trim()) return;
-          if (no > gunSayisi + 1 || j > gorevSayisi + 2) {
+          if (no > satirSiniri || j > sutunSiniri) {
             throw new Error('Fazladan satır veya sütun var. Yalnız nöbet tablosunu aşağıya yapıştırın.');
           }
           if (/[\r\n\t]/.test(yazi)) throw new Error(hucre.address + ' içinde birden fazla satır var.');
@@ -15895,6 +15886,31 @@
       return satirlar.join('\n');
     }
 
+    // Uygulamadaki görev sırası Excel'den farklı olabilir. Aynı adlı görevlerde
+    // soldan sağa sırayı, numaralı görevlerde ise açıkça yazılan numarayı kullan.
+    function sonListeYedhSutunlari(sutunlar) {
+      if (sutunlar.length !== 8) return null;
+      const kaynak = new Map();
+      const anahtar = ad => normalizeAd(ad).replace(/[\s#.–—-]/g, '');
+      const esle = (sutun, ...adlar) => adlar.forEach(ad => kaynak.set(anahtar(ad), sutun));
+      esle(2, 'Ameliyathane 1', '1.');
+      esle(3, 'Ameliyathane 2', '2.');
+      esle(4, 'Ameliyathane 3', '3.');
+      esle(5, 'KVC');
+      esle(8, 'Mavi Kod 1', 'YEDH D Blok');
+      esle(9, 'Mavi Kod 2', 'YEDH F Blok');
+      esle(10, 'AMATEM', 'AMATEM Mavi Kod');
+      esle(11, '2 Eylül', 'İki Eylül', 'İki Eylül-Hiperbarik', '2 Eylül-Hiperbarik');
+      let ameliyathane = 0, maviKod = 0;
+      const sira = sutunlar.map(g => {
+        let ad = anahtar(g.ad);
+        if (ad === 'ameliyathane') ad += ++ameliyathane;
+        if (ad === 'mavikod') ad += ++maviKod;
+        return kaynak.get(ad);
+      });
+      return sira.includes(undefined) || new Set(sira).size !== 8 ? null : sira;
+    }
+
     // Excel'in sekmeyle ayrılan pano metni. Baştaki/sondaki boş hücre de
     // bir sütundur: tabloyu trim etmek yanlış göreve atama yapabilir.
     function sonListeExcelOku(metin, yil, ay, sutunlar) {
@@ -15902,14 +15918,29 @@
       const satirlar = metin.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
         .split('\n').map(s => s.split('\t').map(hucre => hucre.trim()));
       const ek = satirlar[0].length - sutunlar.length;
-      if (ek < 0 || ek > 2) {
+      const yedh = sutunlar.length === 8 && ek === 4;
+      if (!yedh && (ek < 0 || ek > 2)) {
         throw new Error(`${sutunlar.length} görev sütunu bekleniyor. Yalnız isimleri veya Tarih ve Gün dahil tüm tabloyu kopyalayın.`);
       }
-      if (satirlar.length === gunSayisi + 1 || (ek && normalizeAd(satirlar[0][0]) === 'tarih')) {
+      const kaynak = yedh ? sonListeYedhSutunlari(sutunlar) : sutunlar.map((_, i) => ek + i);
+      if (!kaynak) throw new Error('YEDH tablosu için 3 Ameliyathane, KVC, 2 Mavi Kod, AMATEM ve 2 Eylül görevleri gerekli.');
+      if ((!yedh && satirlar.length === gunSayisi + 1) || (ek && normalizeAd(satirlar[0][0]) === 'tarih')) {
         const baslik = satirlar.shift();
-        const beklenen = ['Tarih', 'Gün'].slice(0, ek).concat(sutunlar.map(g => g.ad));
-        const hatali = beklenen.findIndex((ad, i) => normalizeAd(ad) !== normalizeAd(baslik[i]));
+        const beklenen = yedh
+          ? ['Tarih', 'Günler', '1.', '2.', '3.', 'KVC', 'Tarih', 'Günler',
+            'YEDH D BLOK', 'YEDH F BLOK', 'AMATEM MAVİ KOD', 'İKİ EYLÜL-HİPERBARİK']
+          : ['Tarih', 'Gün'].slice(0, ek).concat(sutunlar.map(g => g.ad));
+        // Excel, “1.” biçimindeki sayısal başlığı dosyada 1 olarak saklayabilir.
+        const etiket = yedh ? ad => normalizeAd(ad).replace(/\s/g, '').replace(/^([123])\.$/, '$1') : normalizeAd;
+        const hatali = beklenen.findIndex((ad, i) => etiket(ad) !== etiket(baslik[i]));
         if (hatali >= 0) throw new Error(`Başlık veya sıra hatalı: ${hatali + 1}. sütunda “${beklenen[hatali]}” bekleniyor.`);
+        if (yedh && satirlar[0]?.[0] === '') {
+          const alt = satirlar.shift();
+          const bloklar = [...Array(8).fill(''), 'B-C-D Bloklar', 'A-E-F Bloklar', '', 'Mavi Kod'];
+          if (alt.length !== bloklar.length || bloklar.some((ad, i) => etiket(ad) !== etiket(alt[i]))) {
+            throw new Error('YEDH tablosunun ikinci başlık satırında D ve F bloklarını ve Mavi Kod sütununu kontrol edin.');
+          }
+        }
       }
       if (satirlar.length !== gunSayisi) {
         throw new Error(`${AY_ISIMLERI[ay]} ${yil} için ${gunSayisi} günlük tam liste gerekli. ${satirlar.length} satır bulundu.`);
@@ -15925,27 +15956,29 @@
       }
       const kisa = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
       const uzun = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+      const tarihSutunlari = yedh ? [0, 6] : ek ? [0] : [];
       const atanan = {};
       satirlar.forEach((satir, i) => {
         const gun = i + 1;
         if (satir.length !== ek + sutunlar.length) {
           throw new Error(`${gun}. gün: sütun sayısı hatalı. Boş veya fazladan hücreleri kontrol edin.`);
         }
-        if (ek) {
-          const tarih = satir[0].match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
-          const iso = satir[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        for (const j of tarihSutunlari) {
+          const konum = j === 6 ? `${gun}. gün, sağ tablo` : `${gun}. gün`;
+          const tarih = satir[j].match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+          const iso = satir[j].match(/^(\d{4})-(\d{2})-(\d{2})$/);
           if (!(tarih && +tarih[1] === gun && +tarih[2] === ay && +tarih[3] === yil) &&
               !(iso && +iso[1] === yil && +iso[2] === ay && +iso[3] === gun)) {
-            throw new Error(`${gun}. gün: tarih ${gun}.${ay}.${yil} olmalı. Ayı ve gün sırasını kontrol edin.`);
+            throw new Error(`${konum}: tarih ${gun}.${ay}.${yil} olmalı. Ayı ve gün sırasını kontrol edin.`);
           }
           const haftaGunu = new Date(yil, ay - 1, gun).getDay();
-          if (ek === 2 && ![kisa[haftaGunu], uzun[haftaGunu]].map(normalizeAd).includes(normalizeAd(satir[1]))) {
-            throw new Error(`${gun}. gün: Gün sütununda ${uzun[haftaGunu]} bekleniyor.`);
+          if (ek >= 2 && ![kisa[haftaGunu], uzun[haftaGunu]].map(normalizeAd).includes(normalizeAd(satir[j + 1]))) {
+            throw new Error(`${konum}: Gün sütununda ${uzun[haftaGunu]} bekleniyor.`);
           }
         }
         atanan[gun] = {};
         sutunlar.forEach((g, slot) => {
-          const ad = satir[ek + slot];
+          const ad = satir[kaynak[slot]];
           const konum = `${gun}. gün / ${g.ad}`;
           if (!ad || ad === '-') throw new Error(`${konum}: boş görev. Tüm hücreleri doldurun.`);
           const ids = eslesmeler.get(normalizeAd(ad));
@@ -16086,6 +16119,7 @@
       const izgara = alan('izgara'), kisiler = alan('kisiler'), metin = alan('metin');
       const uygula = alan('uygula'), sorun = alan('sorun');
       alan('baslik').textContent = `${AY_ISIMLERI[ay]} ${yil} · Son liste`;
+      alan('yedh').hidden = !sonListeYedhSutunlari(sutunlar);
       alan('sira').textContent = `${gunSayisi} gün · ${sutunlar.length} görev, soldan sağa: ${sutunlar.map(g => g.ad).join(' → ')}`;
       const ilk = kaynak?.atanan;
       // Satırları yalnız takasta kopyala. Önceki sürümler ve kaynak yerinde değişmez.
@@ -16332,12 +16366,12 @@
 
     const CALISMA_RAPORU = 'Nöbet Robotu · Çalışma Listesi';
     const CALISMA_TURLERI = {
-      nobet:         {ad:'Nöbet',      metin:'08:00-08:00', renk:'CCFBF1'},
-      mazeretler:    {ad:'Mazeret',    metin:'',            renk:'FFC000'},
-      yillikIzinler: {ad:'Yıllık izin',metin:'Yİ',          renk:'DBEAFE'},
-      nobetIzinleri: {ad:'Nöbet izni', metin:'Nİ',          renk:'EDE9FE'},
-      egitimler:     {ad:'Eğitim',     metin:'Eğ',          renk:'E0F2FE'},
-      raporlar:      {ad:'Rapor',      metin:'Rp',          renk:'FCE7F3'}
+      nobet:         {ad:'Nöbet',      metin:'08:00-08:00'},
+      mazeretler:    {ad:'Mazeret',    metin:''},
+      yillikIzinler: {ad:'Yıllık izin',metin:'Yİ'},
+      nobetIzinleri: {ad:'Nöbet izni', metin:'Nİ'},
+      egitimler:     {ad:'Eğitim',     metin:'Eğ'},
+      raporlar:      {ad:'Rapor',      metin:'Rp'}
     };
 
     function calismaListesiModeli(liste, yil, ay) {
@@ -16372,6 +16406,7 @@
 
     function calismaExcelOlustur(model, metinler) {
       const {yil, ay, gunSayisi, satirlar, sayilar} = model;
+      const bicimler = CalismaPlan.bicimler(model.bicimler);
       const workbook = new ExcelJS.Workbook();
       workbook.subject = CALISMA_RAPORU;
       const ws = workbook.addWorksheet('Çalışma Listesi', {
@@ -16402,12 +16437,14 @@
       // Açıklamalar tablonun üstünde kalır. Günler C5'ten, personel B6'dan başlar.
       const turler = Object.keys(CALISMA_TURLERI).filter(tur => sayilar[tur]);
       turler.forEach((tur, i) => {
-        const {ad, renk} = model.plan ? model.plan.turler[tur] : CALISMA_TURLERI[tur];
+        const {ad} = CALISMA_TURLERI[tur];
+        const {renk, kalin} = bicimler[tur];
+        const yazi = CalismaPlan.yaziRengi(renk);
         const ilk = i * 2 + 1;
         ws.mergeCells(2, ilk, 2, ilk + 1);
         ws.mergeCells(3, ilk, 3, ilk + 1);
-        yaz(2, ilk, `${ad} · ${sayilar[tur]}`, renk, koyu, true);
-        yaz(3, ilk, metinler[tur] || null, renk);
+        yaz(2, ilk, `${ad} · ${sayilar[tur]}`, renk, yazi, true);
+        yaz(3, ilk, metinler[tur] || null, renk, yazi, kalin);
       });
       ws.getRow(2).height = 19;
       ws.getRow(3).height = 21;
@@ -16433,12 +16470,13 @@
         gunler.forEach((isaretler, j) => {
           const bosRenk = haftaSonu[j] ? 'E8F1F5' : zemin;
           // Mazeret dolgu rengini belirler. Aynı gündeki nöbet veya izin metni korunur.
-          const renk = model.plan ? isaretler.renk || bosRenk :
-            isaretler.includes('mazeretler') ? CALISMA_TURLERI.mazeretler.renk :
-            isaretler.length > 1 ? 'FED7AA' : CALISMA_TURLERI[isaretler[0]]?.renk || bosRenk;
+          const renk = model.plan ? isaretler.renk :
+            isaretler.includes('mazeretler') ? bicimler.mazeretler.renk :
+            isaretler.length > 1 ? 'FED7AA' : bicimler[isaretler[0]]?.renk;
           const degerler = model.plan ? isaretler.metin.split('\n').filter(Boolean) : isaretler.map(tur => metinler[tur]).filter(Boolean);
-          const hucre = yaz(satir, j + 3, degerler.length ? degerler.join('\n') : null, renk, koyu,
-            model.plan ? isaretler.kalin : !!degerler.length);
+          const kalin = model.plan ? isaretler.kalin : isaretler.some(tur => metinler[tur] && bicimler[tur].kalin);
+          const hucre = yaz(satir, j + 3, degerler.length ? degerler.join('\n') : null,
+            renk || bosRenk, renk ? CalismaPlan.yaziRengi(renk) : koyu, kalin);
           if (degerler.length) {
             hucre.numFmt = '@';
             const satirAdedi = degerler.reduce((n, s) => n + Math.ceil(s.length / 12), 0);
@@ -16457,6 +16495,60 @@
         });
       }
       return workbook;
+    }
+
+    // İki pencerede aynı renk ve kalınlık seçimleri, ayrı Excel metinleri kullanılır.
+    function calismaAlanlariniKur(kutu, onek, model, metinler, degisti) {
+      const plan = onek === 'cp';
+      kutu.innerHTML = `<div class="cb-satir cb-baslik" aria-hidden="true">
+        <span>Tür · Adet</span><span>Excel metni</span><span>Zemin</span><span>Kalın</span></div>`;
+      const satirlar = Object.entries(CALISMA_TURLERI).map(([tur, {ad, metin}]) => {
+        const satir = document.createElement('div');
+        satir.className = 'cb-satir';
+        satir.innerHTML = `
+          <label for="${onek}-${tur}">${ad}<span>${model.sayilar[tur]}</span></label>
+          <input id="${onek}-${tur}" type="text" maxlength="40" aria-label="${ad}">
+          <input id="${onek}-renk-${tur}" type="color" aria-label="${ad} zemin rengi">
+          <input id="${onek}-kalin-${tur}" type="checkbox" aria-label="${ad} kalın yazı">`;
+        const [etiket, girdi, renk, kalin] = satir.children;
+        girdi.name = tur;
+        girdi.value = metinler[tur] ?? metin;
+        if (plan) girdi.dataset.tur = tur;
+        else girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
+        if (tur === 'mazeretler') {
+          girdi.placeholder = 'Yalnızca renk';
+          girdi.title = 'Boş bırakırsanız mazeretler sadece seçili zemin rengiyle gösterilir.';
+        }
+        function goster() {
+          const stil = model.bicimler[tur];
+          renk.value = '#' + stil.renk;
+          renk.title = ad + ' · #' + stil.renk;
+          kalin.checked = stil.kalin;
+          etiket.style.backgroundColor = renk.value;
+          etiket.style.color = '#' + CalismaPlan.yaziRengi(stil.renk);
+          etiket.style.fontWeight = girdi.style.fontWeight = stil.kalin ? '700' : '400';
+        }
+        renk.oninput = kalin.onchange = () => {
+          model.bicimler[tur] = {renk:renk.value.slice(1).toUpperCase(), kalin:kalin.checked};
+          goster();
+          degisti();
+        };
+        kutu.appendChild(satir);
+        goster();
+        return {girdi,goster};
+      });
+      const yenile = () => satirlar.forEach(s => s.goster());
+      const alt = document.createElement('div');
+      alt.className = 'cb-alt';
+      alt.innerHTML = `<span>Renk ve kalınlık bu tarayıcıda hatırlanır.</span>
+        <button type="button" id="${onek}-varsayilan">Varsayılan biçimlere dön</button>`;
+      alt.querySelector('button').onclick = () => {
+        model.bicimler = CalismaPlan.bicimler();
+        yenile();
+        degisti();
+      };
+      kutu.appendChild(alt);
+      return {girdiler:satirlar.map(s => s.girdi), yenile};
     }
 
     function calismaListesiAc(liste = hesaplananListe, taslakGuncel = null) {
@@ -16483,31 +16575,19 @@
         (model.birlesen ? ` ${model.birlesen} hücrede birden fazla kayıt birlikte gösterilir.` : '');
       alan('uyari').hidden = !(portalIzleme?.uyari || portalIzleme?.hata ||
         _donemKayitHatalari.has(getStorageKey(uid, yil, ay)));
-      const girdiler = [];
-      for (const [tur, {ad, metin, renk}] of Object.entries(CALISMA_TURLERI)) {
-        if (!model.sayilar[tur] && ['egitimler','raporlar'].includes(tur)) continue;
-        const etiket = document.createElement('label');
-        const baslik = document.createElement('span');
-        baslik.style.backgroundColor = '#' + renk;
-        baslik.textContent = ad;
-        const adet = document.createElement('b');
-        adet.textContent = model.sayilar[tur];
-        baslik.appendChild(adet);
-        const girdi = document.createElement('input');
-        girdi.id = 'calisma-' + tur;
-        girdi.name = tur;
-        girdi.value = metin;
-        girdi.maxLength = 40;
-        girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
-        if (tur === 'mazeretler') {
-          girdi.placeholder = 'Yalnızca renk';
-          girdi.title = 'Boş bırakırsanız mazeretler sadece #' + renk + ' dolguyla gösterilir.';
+      if (!window.CalismaPlan?.bicimler) return alert('Çalışma listesi bileşeni yüklenemedi. Sayfayı yenileyin.');
+      const anahtar = 'calisma_bicimleri_' + (uid || 'LOCAL');
+      let tercihler;
+      try { tercihler = JSON.parse(localStorage.getItem(anahtar)); } catch {}
+      model.bicimler = CalismaPlan.bicimler(tercihler);
+      function bicimKaydet() {
+        if (CANLI_TEST_MODU) return;
+        try { localStorage.setItem(anahtar, JSON.stringify(model.bicimler)); }
+        catch {
+          modal.querySelector('.cb-alt span').textContent = 'Biçimler yalnızca bu pencerede geçerli.';
         }
-        girdi.setAttribute('aria-label', ad);
-        etiket.append(baslik, girdi);
-        alan('alanlar').appendChild(etiket);
-        girdiler.push(girdi);
       }
+      const {girdiler, yenile} = calismaAlanlariniKur(alan('alanlar'), 'calisma', model, {}, bicimKaydet);
       alan('iptal').onclick = () => modal.close();
       alan('plan-ac').onclick = () => {
         if (indir.disabled) return;
@@ -16521,7 +16601,8 @@
         }
         const metinler = Object.fromEntries(girdiler.filter(g => g.value.trim() !== CALISMA_TURLERI[g.name].metin)
           .map(g => [g.name, g.value.trim()]));
-        CalismaArayuz.ac(model, metinler, () => modal.open && guncel(), () => modal.close());
+        CalismaArayuz.ac(model, metinler, () => modal.open && guncel(), () => modal.close(),
+          () => { yenile(); bicimKaydet(); });
       };
       modal.onclose = () => {
         document.querySelector('#calisma-plan[open]')?.close();
@@ -16545,7 +16626,7 @@
         hata.textContent = '';
         indir.disabled = true;
         indir.textContent = 'Hazırlanıyor…';
-        girdiler.forEach(g => g.readOnly = true);
+        alan('alanlar').inert = true;
         try {
           const buffer = await calismaExcelOlustur(model, metinler).xlsx.writeBuffer();
           if (!modal.open) return;
@@ -16560,7 +16641,7 @@
             ? 'Excel bileşeni yüklenmedi. Bağlantınızı kontrol edip sayfayı yenileyin.'
             : 'Çalışma listesi oluşturulamadı. ' + e.message;
         } finally {
-          girdiler.forEach(g => g.readOnly = false);
+          alan('alanlar').inert = false;
           indir.disabled = false;
           indir.textContent = 'Excel indir';
         }

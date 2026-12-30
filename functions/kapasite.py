@@ -6,7 +6,7 @@ import time
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from utils import GUN_TIPLERI, find_matching_id
+from utils import GUN_TIPLERI, find_matching_id, ayri_kural_gruplari
 from ekip_destegi import KVC_GUNLUK_SINIR, kvc_gunluk_sinirlari, kvc_sabit_atama_hatasi, kvc_uyeleri
 from solver_models import SolverAtama, SolverGorev, SolverKural, SolverPersonel
 
@@ -1250,7 +1250,7 @@ def gun_bazli_fizibilite_kontrolu(
 
     from ortools.sat.python import cp_model as cp
 
-    # H5 aynı gün aynı binada en çok bir grup üyesine izin verir.
+    # H5 aynı gün her ayrı çalışma grubunda en çok bir üyeye izin verir.
     # Bina seçiminin olmadığı bu modelde yalnız güvenli günlük üst sınırı uygula.
     hard_ayri_gruplar: List[List[int]] = []
     for kural in ayri_kurallar:
@@ -1560,7 +1560,7 @@ def kapasite_hesapla(gun_sayisi: int, gun_tipleri: Dict[int, str],
             aragun_istisnalari=aragun_istisnalari,
             ayri_kurallar=ayri_kurallari,
             max_sure_saniye=1,
-            bina_sayisi=len({str(g.bina_id or 'ANA_BINA') for g in gorevler}),
+            bina_sayisi=len(ayri_kural_gruplari(gorevler)),
         )
     else:
         gun_bazli_fizibilite = _fizibilite_sonucu(

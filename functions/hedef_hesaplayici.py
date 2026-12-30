@@ -10,6 +10,7 @@ from utils import (
     GUN_TIPLERI, normalize_saat_degerleri,
     find_matching_id,
     gorev_aile_anahtari,
+    ayri_kural_gruplari,
     BIRLIKTE_ESDEGER_GOREV_AILE_ADI,
 )
 from solver_models import (
@@ -431,11 +432,16 @@ class HedefHesaplayici:
             grup = {find_matching_id(raw, pids) for raw in k.kisiler} - {None}
             if len(grup) >= 2:
                 ayri_gruplar.append(grup)
-        binalar = {key[2] for key in bolmeler}
+        # Aynı rolün üç sütunu tek karar değişkeni kullanabilir. Bu değişkeni
+        # ayrı çalışma sınırında da grup başına yalnız bir kez say.
+        ayri_bolmeler = [
+            {slot_bolme[self.gorevler[s].slot_idx] for s in slots}
+            for _, slots in ayri_kural_gruplari(self.gorevler)
+        ] if ayri_gruplar else []
         tip_atamalari = {}
         for gun, tip in self.gun_tipleri.items():
             kapasite = {key: [] for key in bolmeler}
-            bina_atamalari = {}
+            bolme_atamalari = {}
             for pid in pids:
                 secenekler = []
                 sabit = manuel.get((pid, gun))
@@ -454,7 +460,7 @@ class HedefHesaplayici:
                          else model.NewBoolVar(f'rol_{pid}_{gun}_{rol}_{bina}'))
                     roller.append((rol, x))
                     self.gun_aileleri.setdefault((pid, gun, aile), []).append(x)
-                    bina_atamalari.setdefault((pid, bina), []).append(x)
+                    bolme_atamalari[pid, key] = x
                     kapasite[key].append(x)
                     kota_degiskenleri[pid].setdefault(rol, []).append(x)
                     if adalete_dahil:
@@ -466,8 +472,8 @@ class HedefHesaplayici:
             for key, adet in bolmeler.items():
                 model.Add(sum(kapasite[key]) == adet)
             for grup in ayri_gruplar:
-                for bina in binalar:
-                    model.Add(sum(x for pid in grup for x in bina_atamalari.get((pid, bina), ())) <= 1)
+                for bolme in ayri_bolmeler:
+                    model.Add(sum(bolme_atamalari.get((pid, key), 0) for pid in grup for key in bolme) <= 1)
 
         self.destek_puani = ekip_destek_puani(
             model, self.ekipler, self.gun_tipleri, kisi_gun,

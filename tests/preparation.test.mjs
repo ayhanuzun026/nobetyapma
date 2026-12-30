@@ -33,7 +33,8 @@ function preparation() {
   const names = ['getGunTipi', 'getGunSayisi', 'personelIzinliMi', 'personelIzinGunSet', 'personelIzinGunSayisi',
     'mazeretKiyasOlustur', 'hazirlikTakvimi', 'mazeretRiskHtml', 'portalHazirlikGuncelle',
     'araGunIhlaliVar', 'kisiMusaitlikHesapla', 'escapeHtml', 'manuelAtamaSlotIdxBul',
-    'tasmaGorevleri', 'tasmaGoreviMi', 'gorevRolAnahtari', 'gorevRolleriAyni',
+    'tasmaGorevleri', 'tasmaGoreviMi', 'gorevRolAnahtari', 'gorevRolleriAyni', 'normalizeGorevAdi',
+    'turkceyiAsciiYap', 'canonicalizeBirlikteGorevAdi', 'ayriGorevlerCakisiyor', 'ayriKuralinaTakilir',
     'ortoolsOnKontrolYap', 'hazirlikAnaliziGoster', 'hedefDuzenle', 'hedefleriHesaplaOrtoolsAsync',
     'yillikDengeGoster', 'hedefKapasitesiniDogrula'];
   const source = names.map(name => {
@@ -270,6 +271,25 @@ test('overlapping exceptions do not cover the outer pair and soft separation sta
   assert.match(ui.ortoolsOnKontrolYap(31, 2).uyari.join(), /ayrı çalışma tercihi/);
   ui.kurallar[0].aslaGevsetme = true;
   assert.equal(ui.ortoolsOnKontrolYap(31, 2).kritik.length, 1);
+});
+
+test('Ayrı çalışma 21. gün Ameliyathane ve KVC arasında geçerli, Mavi Kod ile eşleşme serbest', () => {
+  const ui = preparation();
+  ui.gorevler = ['AMELİYATHANE #1', 'Ameliyathane #2', 'Ameliyathane #3', 'KVC',
+    'MAVİ KOD #1', 'Mavi Kod #2', 'Acil'].map((ad, id) => ({ad, id, binaId:'ANA_BINA'}));
+  ui.kurallar = [{tur:'ayri', p1:'1', p2:2}];
+  for (const [a, b, yasak] of [[1, 5, false], [4, 3, false], [0, 2, true], [3, 1, true], [4, 5, true], [6, 5, true]]) {
+    const atamalar = [a, b].map((gorevId, i) => ({gun:21, personelId:i+1, gorevId}));
+    assert.equal(ui.ayriKuralinaTakilir(1, ui.gorevler[a], {[b]:2}, ui.gorevler), yasak);
+    for (const politika of ['hard', 'soft']) {
+      ui.kurallar[0].politika = politika;
+      const {kritik, tercihler} = ui.ortoolsOnKontrolYap(31, 2, atamalar);
+      assert.equal(kritik.length, Number(yasak && politika === 'hard'));
+      assert.equal(tercihler.length, Number(yasak && politika === 'soft'));
+    }
+  }
+  ui.gorevler[3].binaId = 'EK';
+  assert.equal(ui.ayriGorevlerCakisiyor(ui.gorevler[0], ui.gorevler[3]), false);
 });
 
 test('only final editing can request a rest-gap override, never for consecutive days', () => {

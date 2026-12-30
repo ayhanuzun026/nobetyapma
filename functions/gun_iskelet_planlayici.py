@@ -24,6 +24,7 @@ from utils import (
     normalize_saat_degerleri,
     birlikte_aile_anahtari,
     gorev_aile_anahtari,
+    ayri_kural_gruplari, ayri_slot_cakismalari,
     find_matching_id,
     normalize_id,
 )
@@ -137,6 +138,9 @@ class GunIskeletPlanlayici:
         self.kalan_gorev_kotalari: Dict[int, Dict[str, int]] = {}
 
         self.ayri_ciftler = self._ayri_ciftleri_hazirla()
+        self.ayri_cakisan_slotlar = ayri_slot_cakismalari(ayri_kural_gruplari(gorevler))
+        self.sabit_slotlar = {}
+        self.gun_sabit_slotlari = {gun: set() for gun in self.gun_yuku}
         self.birlikte_gruplari = self._birlikte_gruplari_hazirla()
         self.manuel_tip_sayac = {
             normalize_id(p.id): {tip: 0 for tip in GUN_TIPLERI}
@@ -209,6 +213,8 @@ class GunIskeletPlanlayici:
             rol_adi = None
             if slot_idx is not None and 0 <= slot_idx < len(self.gorevler):
                 g = self.gorevler[slot_idx]
+                self.sabit_slotlar[pid, gun] = slot_idx
+                self.gun_sabit_slotlari[gun].add(slot_idx)
                 rol_adi = g.base_name if g.base_name else g.ad
             elif gorev_adi:
                 # gorev_adi'ndan base_name bul
@@ -273,10 +279,31 @@ class GunIskeletPlanlayici:
                 return True
         return False
 
-    def _ayri_ihlali_var_mi(self, pid: int, gun: int) -> bool:
-        for diger in self.gun_yuku.get(gun, set()):
-            pair = tuple(sorted((pid, diger)))
-            if pair in self.ayri_ciftler:
+    def _rol_aday_slotlari(self, pid: int, gun: int, rol: str) -> Set[int]:
+        # Aynı rol farklı binalarda olabilir. Sabit sütunu yalnız sahibi kullanır.
+        slotlar = self.role_slots.get(rol, ())
+        sabit = self.sabit_slotlar.get((pid, gun))
+        if sabit is not None:
+            return {sabit} if sabit in slotlar else set()
+        return set(slotlar) - self.gun_sabit_slotlari[gun]
+
+    def _ayri_ihlali_var_mi(self, pid: int, gun: int, rol: str) -> bool:
+        # Günler rollerden önce seçilir. Karşı tarafın rolü henüz belli
+        # değilse iki kişiye çakışmayan sütunlar bulmak mümkün mü?
+        adaylar = self._rol_aday_slotlari(pid, gun, rol)
+        for diger in self.gun_yuku[gun]:
+            if tuple(sorted((pid, diger))) not in self.ayri_ciftler:
+                continue
+            atanmis = self.personel_rol_gunleri[diger].get(gun)
+            if atanmis:
+                secenekler = self._rol_aday_slotlari(diger, gun, atanmis)
+            else:
+                secenekler = {s for r in self.role_slots
+                              if self._gun_rol_kapasitesi_var_mi(gun, r)
+                              and self._rol_yetkisi_uygun_mu(diger, r, gun)
+                              for s in self._rol_aday_slotlari(diger, gun, r)}
+            adaylar = {s for s in adaylar if secenekler - self.ayri_cakisan_slotlar[s]}
+            if not adaylar:
                 return True
         return False
 
@@ -297,6 +324,10 @@ class GunIskeletPlanlayici:
         return gorev_rol_adi(kisitli_gorev), gorev_rol_adi(tasma_gorevi)
 
     def _role_personel_uygun_mu(self, pid: int, rol: str, gun: Optional[int] = None) -> bool:
+        return (self._rol_yetkisi_uygun_mu(pid, rol, gun)
+                and (gun is None or not self.ayri_ciftler or not self._ayri_ihlali_var_mi(pid, gun, rol)))
+
+    def _rol_yetkisi_uygun_mu(self, pid: int, rol: str, gun: Optional[int]) -> bool:
         if pid not in self.personeller:
             return False
 
@@ -355,7 +386,7 @@ class GunIskeletPlanlayici:
     def _kisi_gunde_rol_bulabilir_mi(self, pid: int, gun: int) -> bool:
         return len(self._gun_icin_uygun_roller(pid, gun)) > 0
 
-    def _gun_uygun_mu(self, pid: int, gun: int, ignore_ayri: bool = False) -> bool:
+    def _gun_uygun_mu(self, pid: int, gun: int) -> bool:
         if gun in self.planlanan_gunler[pid]:
             return False
         personel = self.personeller.get(pid)
@@ -367,11 +398,7 @@ class GunIskeletPlanlayici:
             return False
         if self._ara_gun_ihlali_var_mi(pid, gun):
             return False
-        if not ignore_ayri and self._ayri_ihlali_var_mi(pid, gun):
-            return False
-        if not self._kisi_gunde_rol_bulabilir_mi(pid, gun):
-            return False
-        return True
+        return self._kisi_gunde_rol_bulabilir_mi(pid, gun)
 
     def _hafta_indexi(self, gun: int) -> int:
         return (gun - 1) // 7
@@ -392,13 +419,12 @@ class GunIskeletPlanlayici:
         self,
         pid: int,
         tip: Optional[str] = None,
-        ignore_ayri: bool = False,
     ) -> List[int]:
         gunler = []
         for gun in range(1, self.gun_sayisi + 1):
             if tip and self.gun_tipleri.get(gun) != tip:
                 continue
-            if self._gun_uygun_mu(pid, gun, ignore_ayri=ignore_ayri):
+            if self._gun_uygun_mu(pid, gun):
                 gunler.append(gun)
         gunler.sort(key=lambda gun: (self._gun_skoru(pid, gun), gun))
         return gunler
