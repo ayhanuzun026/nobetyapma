@@ -20,6 +20,7 @@ function preparation() {
       ({ id: i + 1, ad: 'P' + i, hedef: { ...planned } })),
     manuelAtamalar: [], kurallar: [], araGunIstisnalari: [], birlikteIstisnalari: [],
     aySonuCakismalari: () => [], aySonuPlanlamayaHazir: async () => true,
+    aylikAltSinirIstekAlanlari: () => ({}),
     gorevKisitlamalari: [], kisitlamaIstisnalari: [], kilitliHedefler: {},
     gorevKotaOverrides: {}, gorevHavuzlari: {}, getOzelGorevler: () => [],
     normalizeGorevAdi: s => s, hedeflerBayatMi: () => false,
@@ -36,7 +37,7 @@ function preparation() {
     'araGunIhlaliVar', 'kisiMusaitlikHesapla', 'escapeHtml', 'manuelAtamaSlotIdxBul',
     'tasmaGorevleri', 'tasmaGoreviMi', 'gorevRolAnahtari', 'gorevRolleriAyni', 'normalizeGorevAdi',
     'turkceyiAsciiYap', 'canonicalizeBirlikteGorevAdi', 'ayriGorevlerCakisiyor', 'ayriKuralinaTakilir',
-    'ortoolsOnKontrolYap', 'hazirlikAnaliziGoster', 'hedefDuzenle', 'hedefleriHesaplaOrtoolsAsync',
+    'ortoolsOnKontrolYap', 'hazirlikAnaliziGoster', 'hedefDuzenle', 'aylikAltSinirKontrolu', 'hedefleriHesaplaOrtoolsAsync',
     'yillikDengeGoster', 'hedefKapasitesiniDogrula'];
   const source = names.map(name => {
     const start = html.indexOf('function ' + name + '(');

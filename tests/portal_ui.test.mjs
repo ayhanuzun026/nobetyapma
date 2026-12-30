@@ -2714,6 +2714,80 @@ portalTest('Takvime uyarla eski ay kapasitesini düzeltir ve elle girilen kotala
   ]);
 });
 
+portalTest('Aylık alt sınır uyarlaması şubatta onay ister, kartları korur ve marta taşınmaz', async t => {
+  const p = await kisitEkrani(t);
+  const imza = await p.evaluate(() => {
+    currentStep = 4;
+    getYilAy = () => ({yil:2027,ay:2});
+    document.getElementById('inp-gunluk').value = '1';
+    const gorevAdi = '2 EYLÜL';
+    gorevler = [{ad:gorevAdi,ozel:true}];
+    personelListesi = Array.from({length:14}, (_,i) => ({
+      id:i+1, ad:'Test '+(i+1), hedef:{hici:0,prs:0,cum:0,cmt:0,pzr:0}
+    }));
+    gorevKisitlamalari = personelListesi.slice(0,5).map(({id}) => ({
+      personelId:id, gorevAdi, exclusive:false, nobetSayisi:{min:4,max:5}
+    }));
+    gorevHavuzlari = {[gorevAdi]:personelListesi.slice(5).map(p => String(p.id))};
+    gorevHavuzSinirlari = {[gorevAdi]:{min:1,max:2}};
+    gorevKisitlamaListesiGuncelle();
+    ozelGorevSectionGuncelle();
+    aktifPlanHash = 'eski';
+    return cozumGirdiImzasiOlustur();
+  });
+  const kart = p.locator('#kisitlama-grup-ozet .aylik-sinir');
+  const kota = p.locator('#kota-cakismalari .aylik-sinir');
+  const uyarla = satir => satir.getByRole('button',{name:'Yalnız bu ay için uyarla'});
+  const onaylar = () => p.evaluate(() => (aylikAltSinirIstekAlanlari().aylikAltSinirOnaylari || [])
+    .map(o => ({...o, personelIds:o.personelIds.map(Number).sort((a,b) => a-b)})));
+  const beklenen = {yil:2027,ay:2,gorevAdi:'2 EYLÜL',adet:1,personelIds:[1,2,3,4,5]};
+  const kartlariDogrula = async () => assert.deepEqual(await p.evaluate(() => [
+    gorevKisitlamalari.map(k => k.nobetSayisi), gorevHavuzSinirlari
+  ]), [Array(5).fill({min:4,max:5}),{'2 EYLÜL':{min:1,max:2}}]);
+  assert.match(await kart.innerText(),/2 EYLÜL.*Şubat 2027.*28.*29/);
+  let soru;
+  p.once('dialog', d => { soru = [d.type(),d.message()]; return d.dismiss(); });
+  await uyarla(kart).click();
+  assert.equal(soru[0],'confirm');
+  assert.match(soru[1],/Şubat 2027.*2 EYLÜL/);
+  assert.deepEqual(await p.evaluate(() => [cozumGirdiImzasiOlustur(),aktifPlanHash]),[imza,'eski']);
+  assert.deepEqual(await onaylar(),[]);
+  p.once('dialog', d => d.accept());
+  await uyarla(kart).click();
+  assert.deepEqual(await onaylar(),[beklenen]);
+  assert.notEqual(await p.evaluate(() => cozumGirdiImzasiOlustur()),imza);
+  assert.equal(await p.evaluate(() => aktifPlanHash),null);
+  await kartlariDogrula();
+
+  await p.evaluate(() => {
+    document.getElementById('step-4').classList.remove('active');
+    document.getElementById('step-5').classList.add('active');
+    currentStep = 5;
+    ozelGorevSectionGuncelle();
+  });
+  p.once('dialog', d => d.accept());
+  await kota.getByRole('button',{name:'Uyarlamayı kaldır'}).click();
+  assert.deepEqual(await onaylar(),[]);
+  await kartlariDogrula();
+  await p.evaluate(() => {
+    kilitliHedefler = {'1':{hici:2,prs:0,cum:0,cmt:1,pzr:1}};
+    gorevKotaOverrides = {'2':{'2 EYLÜL':4}};
+    ozelGorevSectionGuncelle();
+  });
+  p.once('dialog', d => d.accept());
+  await uyarla(kota).click();
+  assert.deepEqual(await onaylar(),[{...beklenen,personelIds:[3,4,5]}]);
+  await kartlariDogrula();
+  await p.evaluate(() => {
+    getYilAy = () => ({yil:2027,ay:3});
+    gorevKisitlamaListesiGuncelle();
+    ozelGorevSectionGuncelle();
+  });
+  assert.deepEqual(await onaylar(),[]);
+  assert.equal(await kart.count(),0);
+  assert.equal(await kota.count(),0);
+});
+
 portalTest('Kapalı ekipte yedek kotası yalnız o görev için onayla açılır, diğer kurallar korunur', async t => {
   const p = await kotaEkrani(t);
   await p.evaluate(() => {

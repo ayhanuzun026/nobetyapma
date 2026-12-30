@@ -469,7 +469,67 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
                 raise ValueError(f"{p.ad} için nöbet sayısı girilen görev bulunamadı.")
     _yedek_sinirlarini_uygula(data, gorevler, personeller)
     _ekip_desteklerini_uygula(data, gorevler, personeller)
+    _aylik_alt_sinir_onaylarini_uygula(data, gorevler, personeller)
     return _takvimi_uygula(data, personeller)
+
+
+def _aylik_alt_sinir_onaylarini_uygula(data, gorevler, personeller):
+    """Onayı yalnız gerçek takvimdeki zorunlu fazlalık kadar uygula."""
+    onaylar = data.get("aylikAltSinirOnaylari", [])
+    if not isinstance(onaylar, list):
+        raise ValueError("Aylık alt sınır onayları liste olmalı.")
+    if not onaylar:
+        return
+    try:
+        yil, ay = int(data["yil"]), int(data["ay"])
+        gun = get_days_in_month(yil, ay)
+        if not 1 <= ay <= 12 or int(data.get("gunSayisi", gun)) != gun:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Aylık alt sınır onayı için geçerli ay ve tam takvim gerekir.") from exc
+    istisnali = {k['personel_id'] for k in parse_kisitlama_istisnalari(data, personeller, gorevler)}
+    sabit = {}
+    for atama in parse_manuel_atamalar(data, personeller, gorevler, gun):
+        sabit.setdefault(atama.personel_id, set()).add(atama.gun)
+    kilitler = data.get("kilitliHedefler") or {}
+    kotalar = data.get("gorevKotaOverrides") or {}
+    if not isinstance(kilitler, dict) or not isinstance(kotalar, dict):
+        raise ValueError("Aylık alt sınır onayında kilit ve kota bilgisi geçersiz.")
+    korunan = {normalize_id(pid) for pid in kilitler}
+    korunan.update(normalize_id(pid) for pid, kota in kotalar.items() if kota)
+    roller = set()
+    for onay in onaylar:
+        if (not isinstance(onay, dict) or set(onay) != {"yil", "ay", "gorevAdi", "adet", "personelIds"}
+                or any(type(onay[k]) is not int for k in ("yil", "ay", "adet"))
+                or (onay["yil"], onay["ay"]) != (yil, ay)
+                or not isinstance(onay["gorevAdi"], str) or onay["gorevAdi"] in roller
+                or not isinstance(onay["personelIds"], list)
+                or not 1 <= onay["adet"] <= len(onay["personelIds"])):
+            raise ValueError("Aylık alt sınır onayının ayını, görevini, adaylarını ve sayısını kontrol edin.")
+        rol, adet = onay["gorevAdi"], onay["adet"]
+        roller.add(rol)
+        sutun = sum((g.base_name or g.ad) == rol and not g.sentetik for g in gorevler)
+        asil = {p.id: p for p in personeller if p.kisitli_gorev == rol}
+        if (not sutun or not asil or any(
+                not p.kisit_nobet_sayisi or p.tasma_gorevi or p.ikinci_tasma_gorevi or p.id in istisnali
+                for p in asil.values())):
+            raise ValueError(f"{rol} için aylık uyarlama yalnız sayısı belirli, taşmasız ve istisnasız ekipte geçerlidir.")
+        alt = sum(p.kisit_nobet_sayisi[0] for p in asil.values())
+        alt += sum(p.yedek_sinirlari[rol][0] for p in personeller if rol in p.yedek_sinirlari)
+        if alt - gun * sutun != adet:
+            raise ValueError(f"{rol} için aylık alt sınır onayı bu ayın görev ihtiyacıyla uyuşmuyor.")
+        for raw in onay["personelIds"]:
+            if (type(raw) not in (int, float, str) or isinstance(raw, float) and not math.isfinite(raw)
+                    or isinstance(raw, str) and not raw.strip()):
+                raise ValueError("Aylık alt sınır onayında geçersiz personel kimliği.")
+            p = asil.get(normalize_id(raw))
+            if not p or p.aylik_alt_sinir_payi:
+                raise ValueError(f"{rol} için aylık alt sınır adayları tekil ve asıl ekipten olmalı.")
+            minimum, maksimum = p.kisit_nobet_sayisi
+            if (not 2 <= minimum < maksimum or p.min_nobet >= minimum or p.id in korunan
+                    or len(sabit.get(p.id, ())) >= minimum):
+                raise ValueError(f"{p.ad} için aylık uyarlama sınır, kilit, kota veya sabit nöbetlerle uyuşmuyor.")
+            p.aylik_alt_sinir_payi = adet
 
 
 def _yedek_sinirlarini_uygula(data, gorevler, personeller):

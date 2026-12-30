@@ -2043,6 +2043,7 @@
     let kisitlamaSirasi = []; // Yalnız görünüm sırası. Plan girdisine katılmaz.
     let gorevHavuzlari = {}; // { gorevAdi: [personelId1, personelId2, ...] } — görev bazlı yedek havuz
     let gorevHavuzSinirlari = {}; // { gorevAdi: { min?, max? } } — her yedek için yalnız bu görev
+    let aylikAltSinirSecimleri = []; // Yalnız seçili ay ve onaylanan kadro için.
     let ekipDestekleri = {}; // Ana görev → sıralı { gorevAdi } tercihleri. Boş dizi tüm izinli görevleri eşit tutar.
     let gorevKapasiteAyar = {}; // { gorevAdi: { toplam: X, hici: X, prs: X, cum: X, cmt: X, pzr: X } }
     // Yalnızca kullanıcının elle düzenlediği kişi-görev kotaları.
@@ -2573,7 +2574,7 @@
       // Step'e göre render
       if (s === 2) gorevleriGuncelle();
       if (s === 3) { personelTablosuGuncelle(); ozetTablosuGuncelle(); }
-      if (s === 4) { selectleriGuncelle(); mazeretGridOlustur(); }
+      if (s === 4) { selectleriGuncelle(); mazeretGridOlustur(); gorevKisitlamaListesiGuncelle(); }
       if (s === 4 || s === 5) portalEsitle();
       if (s >= 4) void aySonuOku(!aySonu?.secim?.elle);
       if (s === 5) { hedefTablosuGuncelle(); ozelGorevSectionGuncelle(); }
@@ -2646,6 +2647,7 @@
         ay,
         gunluk: parseInt(document.getElementById('inp-gunluk').value) || 0,
         ...aySonuIstekAlanlari(),
+        ...aylikAltSinirIstekAlanlari(),
         araGun: parseInt(document.getElementById('inp-aragun').value) || 0,
         maxAraGun: parseInt(document.getElementById('inp-max-aragun')?.value) || 0,
         kurumProfili: getKurumProfili(),
@@ -5285,6 +5287,7 @@
 
     function kisitlamaGrupOzeti(kartlar, gunSayisi) {
       const ozetler = [];
+      const onaylar = aylikAltSinirIstekAlanlari().aylikAltSinirOnaylari || [];
       for (const [rol, grup] of kisitlamaGruplari(kartlar)) {
         const sayilar = grup.map(item => item.k.nobetSayisi).filter(Boolean);
         if (!sayilar.length) continue;
@@ -5303,6 +5306,8 @@
           if (gereken > ust) {
             metin += ` ${gereken - ust} nöbet açıkta kalır. Kişi ekleyin veya üst sınırı artırın.`;
             uyari = true;
+          } else if (gereken < alt && onaylar.some(o => o.gorevAdi === rol)) {
+            metin += ` Bu aya özel uyarlamayla alt sınır toplamı ${gereken}.`;
           } else if (gereken < alt) {
             metin += ` ${alt - gereken} nöbet fazla. Alt sınırı azaltın veya taşma görevi seçin.`;
             uyari = true;
@@ -5315,6 +5320,113 @@
         ozetler.push(`<div class="kisit-ozet${uyari ? ' uyari' : ''}"><strong>${escapeHtml(rol)}</strong> · ${escapeHtml(metin)}</div>`);
       }
       return ozetler.join('');
+    }
+
+    // Asıl kartlardaki sayı aylık toplamdır. Yalnız o görevde çalışacak
+    // kişiler için bu toplamın ne kadarının aynı sütuna ait olduğu kesindir.
+    function aylikAltSinirDurumlari() {
+      const {yil, ay} = getYilAy();
+      const kisiler = new Map(personelListesi.map(p => [String(p.id), p]));
+      const durumlar = [];
+      for (const rol of new Set(gorevKisitlamalari.map(k => gorevRolAnahtari(k.gorevAdi)))) {
+        const sutun = gorevSutunSayisi(rol);
+        if (!rol || !sutun) continue;
+        const asil = gorevKisitlamalari.filter(k => gorevRolleriAyni(k.gorevAdi, rol));
+        const asillar = new Set(asil.map(k => String(k.personelId)));
+        if (asillar.size !== asil.length || asil.some(k => !kisiler.has(String(k.personelId)) ||
+            !k.nobetSayisi || k.gunTipiDagilimi || tasmaGorevleri(k).length) ||
+            kisitlamaIstisnalari.some(i => asillar.has(String(i.personelId)))) continue;
+        const yedek = [...new Set((gorevHavuzlari[rol] || []).map(String))].filter(id => !asillar.has(id)).sort();
+        const yedekMin = gorevHavuzSinirlari[rol]?.min || 0;
+        if (yedek.some(id => !kisiler.has(id)) ||
+            (yedek.length && yedekMin && (kisitlamaExclusive || asil.some(k => k.exclusive !== false)))) continue;
+        const kapasite = getGunSayisi(yil, ay) * sutun;
+        const alt = asil.reduce((s, k) => s + k.nobetSayisi.min, 0) + yedek.length * yedekMin;
+        const adet = alt - kapasite;
+        if (adet <= 0) continue;
+        const adaylar = asil.filter(k => {
+          const id = String(k.personelId), p = kisiler.get(id);
+          const {min, max} = k.nobetSayisi;
+          return min >= 2 && min < max && (p.minNobet || 0) < min &&
+            !kilitliHedefler[id] && !Object.keys(gorevKotaOverrides[id] || {}).length &&
+            manuelAtamalar.filter(m => String(m.personelId) === id).length < min;
+        }).map(k => kisiler.get(String(k.personelId))).sort((a,b) => String(a.id).localeCompare(String(b.id), 'en'));
+        const kartlar = asil.map(k => [String(k.personelId), k.nobetSayisi.min, k.nobetSayisi.max]).sort();
+        const imza = JSON.stringify([yil, ay, rol, sutun, kartlar, yedek, yedekMin, gorevHavuzSinirlari[rol]?.max]);
+        // Örneğin elle girilmiş bir kota kaldırılınca yeni adayı kendiliğinden onaya ekleme.
+        const secim = aylikAltSinirSecimleri.find(s => s.rol === rol && s.imza === imza);
+        const secilen = new Set((secim?.personelIds || []).map(String));
+        const onayli = adaylar.filter(p => secilen.has(String(p.id)));
+        const etkin = onayli.length >= adet && onayli.length === secilen.size;
+        const personelIds = (etkin ? onayli : adaylar).map(p => p.id);
+        durumlar.push({rol, kapasite, alt, adaylar, imza, etkin, onay:{yil, ay, gorevAdi:rol, adet, personelIds}});
+      }
+      return durumlar;
+    }
+
+    function aylikAltSinirIstekAlanlari() {
+      if (!aylikAltSinirSecimleri.length) return {};
+      const onaylar = aylikAltSinirDurumlari().filter(d => d.etkin).map(d => d.onay);
+      return onaylar.length ? {aylikAltSinirOnaylari:onaylar} : {};
+    }
+
+    // Hedef, önizleme ve elle düzenlenen listede aynı kişi ve grup sınırlarını denetle.
+    function aylikAltSinirKontrolu(toplamlar) {
+      const eksilenler = new Map(), sorunlar = [];
+      for (const {gorevAdi, adet, personelIds} of aylikAltSinirIstekAlanlari().aylikAltSinirOnaylari || []) {
+        let sayi = 0;
+        for (const pid of personelIds) {
+          const id = String(pid);
+          const min = gorevKisitlamalari.find(k => String(k.personelId) === id)?.nobetSayisi?.min;
+          if (toplamlar.get(id) === min - 1) {
+            eksilenler.set(id, {gorevAdi, min});
+            sayi++;
+          }
+        }
+        if (sayi > adet) sorunlar.push(`${gorevAdi} görevinde ${sayi} kişiye eksik nöbet verildi. Bu ay en fazla ${adet} kişi için uyarlama onaylandı.`);
+      }
+      return {eksilenler, sorunlar};
+    }
+
+    function aylikAltSinirlariGoster(panel) {
+      for (const {rol, alt, kapasite, adaylar, imza, etkin, onay} of aylikAltSinirDurumlari()) {
+        const {ay, yil, adet} = onay;
+        const donem = AY_ISIMLERI[ay] + ' ' + yil;
+        const satir = document.createElement('div');
+        satir.className = 'kota-uyari aylik-sinir';
+        satir.textContent = `${rol} · ${donem} için ${kapasite} nöbet var. Asıl ve yedek alt sınırlarının toplamı ${alt}. `;
+        panel.appendChild(satir);
+        if (adaylar.length < adet) {
+          satir.append(`${adet} nöbet fazla. Kişi ve yedek sınırlarını kontrol edin.`);
+          continue;
+        }
+        const bilgi = (adet === 1 ? 'Asıl ekipten bir kişi bir nöbet eksik tutabilir.' :
+          `Asıl ekipten ${adet} kişi birer nöbet eksik tutabilir.`) +
+          ' Program seçimi diğer kurallara göre yapar. Yedek sınırları korunur.';
+        satir.append(etkin ? `Bu ay için uyarlama açık. ${bilgi}` : bilgi);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm ' + (etkin ? 'btn-secondary' : 'btn-primary');
+        btn.textContent = etkin ? 'Uyarlamayı kaldır' : 'Yalnız bu ay için uyarla';
+        btn.onclick = () => {
+          const guncel = aylikAltSinirDurumlari().find(d => d.imza === imza);
+          if (!guncel || guncel.etkin !== etkin || guncel.adaylar.length < adet) {
+            gorevKisitlamaListesiGuncelle();
+            kotaCakismalariniGoster();
+            return;
+          }
+          const islem = etkin ? 'Bu aya özel uyarlama kaldırılsın mı?' :
+            `${bilgi}\n\nUygun personel · ${guncel.adaylar.map(p => p.ad).join(', ')}\n\nYalnızca bu ay için uygulansın mı?`;
+          if (!confirm(`${donem} · ${rol}\n${islem}\nKartlardaki sayılar korunur. Önizleme temizlenir ve hedefleri yeniden hesaplamak gerekir.`)) return;
+          aylikAltSinirSecimleri = aylikAltSinirSecimleri.filter(s => s.rol !== rol);
+          if (!etkin) aylikAltSinirSecimleri.push({rol, imza, personelIds:guncel.onay.personelIds});
+          hedefleriBayatIsaretle('Bu ayın nöbet alt sınırı tercihi değişti.');
+          gorevKisitlamaListesiGuncelle();
+          if (currentStep === 5) { hedefTablosuGuncelle(); ozelGorevSectionGuncelle(); }
+          kaydetDebounced();
+        };
+        satir.appendChild(btn);
+      }
     }
 
     // Fareyle kartın boş alanından, dokunmatik ekranda tutamaçtan taşı.
@@ -5426,6 +5538,7 @@
       const gunSayisi = getGunSayisi(yil, ay);
 
       document.getElementById('kisitlama-grup-ozet').innerHTML = kisitlamaGrupOzeti(kartlar, gunSayisi);
+      aylikAltSinirlariGoster(document.getElementById('kisitlama-grup-ozet'));
       const guncelHedef = !hedeflerBayatMi();
       container.innerHTML = kartlar.map(({ k, idx }, sira) => {
         const personel = personelListesi.find(p => String(p.id) === String(k.personelId));
@@ -7990,7 +8103,10 @@
         if (result.basari && result.hedefler) {
           const kisiler = new Map(personelListesi.map(p => [String(p.id), p]));
           const gorulen = new Set();
-          if (!Array.isArray(result.hedefler) || kisiler.size !== personelListesi.length ||
+          const toplamlar = new Map((Array.isArray(result.hedefler) ? result.hedefler : [])
+            .map(h => [String(h?.id), h?.hedef_toplam]));
+          const {eksilenler, sorunlar} = aylikAltSinirKontrolu(toplamlar);
+          if (sorunlar.length || !Array.isArray(result.hedefler) || kisiler.size !== personelListesi.length ||
               result.hedefler.length !== kisiler.size || result.hedefler.some(h => {
                 const id = String(h?.id);
                 if (h?.id == null || !kisiler.has(id) || gorulen.has(id)) return true;
@@ -7998,7 +8114,7 @@
                 const degerler = GUN_TIPLERI.map(t => h['hedef_' + t]);
                 const sayi = gorevKisitlamalari.find(k => String(k.personelId) === id)?.nobetSayisi;
                 return degerler.some(n => !Number.isSafeInteger(n) || n < 0)
-                  || (sayi && (h.hedef_toplam < sayi.min || h.hedef_toplam > sayi.max))
+                  || (sayi && !eksilenler.has(id) && (h.hedef_toplam < sayi.min || h.hedef_toplam > sayi.max))
                   || degerler.reduce((s, n) => s + n, 0) !== h.hedef_toplam;
               })) {
             throw new Error('Hedef yanıtı eksik veya tutarsız. Hedefler değiştirilmedi. Lütfen yeniden hesaplayın.');
@@ -11086,6 +11202,7 @@
     function kotaCakismalariniGoster() {
       const panel = document.getElementById('kota-cakismalari');
       panel.replaceChildren();
+      aylikAltSinirlariGoster(panel);
       document.getElementById('elle-kota-ozet').textContent = `Elle girilen kota sayısı ${elleKotaSayisi()}.`;
       // Yalnızca tek bir görevle karşılanması gereken açık sınırlar için öneri sun.
       // Taşma, istisna ve birden çok görev içeren hesapları çözücü değerlendirir.
@@ -12065,6 +12182,7 @@
       const haftaGunu = g => new Date(Date.UTC(yil, ay - 1, g)).getUTCDay();
       const gunSeti = liste => new Set((liste || []).map(Number).filter(g => Number.isInteger(g) && g >= 1 && g <= son));
       const uclu = [], kisa = [], uzun = [], perPaz = [], cuma = [], eksik = [], disarida = [];
+      const toplamlar = new Map();
       const ara = Number(document.getElementById('inp-aragun').value || 2);
       const onceki = aySonuIstekAlanlari().oncekiAyNobetleri || {};
       const dinlenmeSonu = new Map();
@@ -12076,6 +12194,7 @@
         const id = String(p.id);
         const ad = escapeHtml(adlar.get(id) || p.ad);
         const nobet = gunSeti(kisiAtama[id]?.gunler);
+        toplamlar.set(id, nobet.size);
         const gunler = [...nobet].sort((a, b) => a - b);
         const yogun = new Set();
         gunler.forEach((g, i) => {
@@ -12107,15 +12226,19 @@
           }
         }
       }
+      const {eksilenler} = aylikAltSinirKontrolu(toplamlar);
+      const uyarlanan = Array.from(eksilenler, ([id, {gorevAdi, min}]) =>
+        `${escapeHtml(adlar.get(id) || id)} (${escapeHtml(gorevAdi)}, ${min} → ${toplamlar.get(id)})`);
       const satir = (baslik, liste) => `<tr><th>${baslik}</th><td>${liste.length}</td><td>${liste.join(' · ') || '—'}</td></tr>`;
       const ozet = talep ? ` · Nöbet izni öncesi ${talep - eksik.length}/${talep} talep karşılandı` : '';
       return `<details class="rule-box mt-3">
-        <summary style="cursor:pointer;font-weight:700;">Nöbet aralıkları ve izin tercihleri · 7 günde 3 veya daha fazla nöbet alan ${uclu.length} kişi${ozet}</summary>
+        <summary style="cursor:pointer;font-weight:700;">Nöbet aralıkları ve izin tercihleri · 7 günde 3 veya daha fazla nöbet alan ${uclu.length} kişi${ozet}${uyarlanan.length ? ' · Aylık uyarlama ' + uyarlanan.length + ' kişi' : ''}</summary>
         <p class="help">Yalnızca bu ayın tarihleri gösterilir. Herhangi bir 7 günlük dönemdeki yoğunluk ve iki nöbet tarihi arasındaki gün farkı izlenir.
           Bunlar dağılımı değerlendirmek için kullanılır. Zorunlu kurallar önceliklidir.</p>
         <div class="table-responsive"><table class="custom-table">
           <thead><tr><th>Gösterge</th><th>Adet</th><th>Personel ve günler</th></tr></thead>
           <tbody>${satir('7 günde en az 3 nöbet alan kişi', uclu)}
+            ${uyarlanan.length ? satir('Bu ay bir eksik nöbet verilenler', uyarlanan) : ''}
             ${satir('Perşembe ve ardından pazar', perPaz)}
             ${satir('Yıllık izinden hemen önceki cuma', cuma)}
             ${satir('Nöbet izninden önce nöbet verilemeyen talepler', eksik)}
@@ -13669,6 +13792,7 @@
         gunTipleri,
         araGun,
         ...aySonuIstekAlanlari(),
+        ...aylikAltSinirIstekAlanlari(),
         saatDegerleri,
         personeller: personelData,
         gorevler: gorevData,
@@ -14132,6 +14256,7 @@
         slotSayisi: gunluk,
         araGun,
         ...aySonuIstekAlanlari(),
+        ...aylikAltSinirIstekAlanlari(),
         saatDegerleri,
         maxSure: 300, // 5 dakika
         gorevler: gorevlerData,
@@ -14630,6 +14755,7 @@
         ay,
         gunlukSayi: gunluk,
         araGun,
+        ...aylikAltSinirIstekAlanlari(),
         gorevTanimlari,
         personeller: personelVerileri,
         kurallar: kurallarData,
@@ -16407,16 +16533,21 @@
     // Hedefler değil, Kısıtlar adımında açıkça girilen sınırlar bağlayıcıdır.
     // Kişi kartı tüm nöbetleri, yedek sınırı yalnız o görevin sütunlarını sayar.
     function sonListeKisitSorunlari(atamalar) {
-      const sorunlar = [];
+      const toplamlar = new Map();
+      for (const a of atamalar) {
+        const id = String(a.personelId);
+        toplamlar.set(id, (toplamlar.get(id) || 0) + 1);
+      }
+      const {eksilenler, sorunlar} = aylikAltSinirKontrolu(toplamlar);
       const {yil, ay} = getYilAy();
       const sinirDisi = (sayi, sinir) => sayi < (sinir.min ?? 0) || sayi > (sinir.max ?? 31);
       for (const p of personelListesi) {
-        const liste = atamalar.filter(a => a.personelId === p.id);
+        const liste = atamalar.filter(a => String(a.personelId) === String(p.id));
         const k = gorevKisitlamalari.find(k => String(k.personelId) === String(p.id));
         for (const gun of p.sabitler || []) {
           if (!liste.some(a => a.gun === Number(gun))) sorunlar.push(`${p.ad}: ${gun}. gün sabit nöbeti eksik.`);
         }
-        if (k?.nobetSayisi && sinirDisi(liste.length, k.nobetSayisi)) {
+        if (k?.nobetSayisi && !eksilenler.has(String(p.id)) && sinirDisi(liste.length, k.nobetSayisi)) {
           sorunlar.push(`${p.ad}: ${liste.length} atama var. Kişi kartındaki sınır: ${kisitlamaSayiMetni(k.nobetSayisi)}.`);
         }
         if (k?.gunTipiDagilimi) {
@@ -17453,6 +17584,7 @@
         manuelAtamalar,
         gorevKisitlamalari,
         kisitlamaSirasi,
+        aylikAltSinirSecimleri,
         gorevHavuzlari,
         gorevHavuzSinirlari,
         ekipDestekleri,
@@ -17628,6 +17760,7 @@
       kisitlamaSirasi = [];
       gorevHavuzlari = {};
       gorevHavuzSinirlari = {};
+      aylikAltSinirSecimleri = [];
       ekipDestekleri = {};
       gorevKapasiteAyar = {};
       gorevKotaOverrides = {};
@@ -17665,6 +17798,7 @@
     async function yukle(secenekler = {}) {
       portalIzlemeyiDurdur();
       aySonu = null;
+      aylikAltSinirSecimleri = [];
       gecmisNobetListesi = null;
       oncekiNobetTaslagi = null;
       const yuklemeId = ++_yuklemeSayaci;
@@ -17841,6 +17975,8 @@
           // gorevHavuzlari yükle — yoksa eski havuzIds'lerden migrate et
           gorevHavuzlari = data.gorevHavuzlari || {};
           gorevHavuzSinirlari = data.gorevHavuzSinirlari || {};
+          aylikAltSinirSecimleri = Array.isArray(data.aylikAltSinirSecimleri)
+            ? data.aylikAltSinirSecimleri.filter(s => typeof s?.imza === 'string' && typeof s.rol === 'string' && Array.isArray(s.personelIds)) : [];
           ekipDestekleri = normalizeLoadedEkipDestekleri(data.ekipDestekleri);
 
           // Eski verilerden migration: her kisitlamadaki havuzIds → gorevHavuzlari[gorevAdi]
@@ -18109,6 +18245,7 @@
 
         gorevHavuzlari = data.gorevHavuzlari || {};
         gorevHavuzSinirlari = data.gorevHavuzSinirlari || {};
+        aylikAltSinirSecimleri = [];
         ekipDestekleri = normalizeLoadedEkipDestekleri(data.ekipDestekleri);
         kisitlamaExclusive = data.kisitlamaExclusive || false;
         gorevKapasiteAyar = data.gorevKapasiteAyar || {};

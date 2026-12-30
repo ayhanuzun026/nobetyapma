@@ -26,7 +26,7 @@ from utils import (
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
     gorev_rol_adi, yetkili_roller, kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
-    SolverSonuc,
+    SolverSonuc, aylik_alt_sinir_kisitlari,
     WEIGHT_GOREV_KOTA, WEIGHT_GUN_TIPI, WEIGHT_YILLIK,
     WEIGHT_HOMOJEN, WEIGHT_MAX_ARA, WEIGHT_IZIN_YERLESIM,
     WEIGHT_PANIK, WEIGHT_TOPLAM,
@@ -2904,6 +2904,7 @@ class NobetSolver:
                     penalties.append(kayma * (WEIGHT_ESDEGER_GECIS // 2))
         
         # S3. Toplam hedef ? yetkili planda hard esitlik + SOFT eksik cezasi
+        aylik_toplamlar = {}
         for p in self.personel_listesi:
             hedef = self.hedefler.get(p.id, {})
             # Varsayilan 0 (eleme asamasi 1066 ile ayni). Onceden burada 3 vardi;
@@ -2914,7 +2915,8 @@ class NobetSolver:
             # Ön kontrol, kısmi çözüm ve toleranslı denemelerde de kullanıcının
             # aylık sınırını koru. Tipler ve tarihler serbestçe seçilebilir.
             if p.kisit_nobet_sayisi:
-                alt, ust = p.kisit_nobet_sayisi
+                aylik_toplamlar[p.id] = toplam_atama
+                alt, ust = p.etkin_nobet_araligi()
                 hard_add(
                     model.AddLinearConstraint(toplam_atama, alt, ust),
                     f'KISIT_NOBET_SAYISI:{p.id}', 'kisit_nobet_sayisini_incele',
@@ -2959,6 +2961,8 @@ class NobetSolver:
             eksik = model.NewIntVar(0, self.gun_sayisi, f'toplam_eksik_{p.id}')
             model.Add(eksik >= hedef_toplam - toplam_atama)
             penalties.append(eksik * WEIGHT_TOPLAM * plan_penalty_multiplier)
+
+        aylik_alt_sinir_kisitlari(model, self.personel_listesi, aylik_toplamlar)
 
         # S4. Bir grup ve gün için yalnız tüm üyelerin aynı ailedeki
         # farklı slotlara atanması başarıdır. H1 ve H3 nedeniyle bir günde

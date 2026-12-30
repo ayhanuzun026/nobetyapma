@@ -16,7 +16,7 @@ from utils import (
 from solver_models import (
     SolverPersonel, SolverGorev, SolverKural, SolverAtama,
     kapali_roller, kisitli_goreve_uygun, exclusive_goreve_uygun,
-    HedefSonuc, WEIGHT_MESAI_MIN, kisit_nobet_araligi,
+    HedefSonuc, WEIGHT_MESAI_MIN, kisit_nobet_araligi, aylik_alt_sinir_kisitlari,
 )
 from hedef_teshis import build_hedef_infeasible_debug, hedef_infeasible_insan_dili
 from ekip_destegi import (
@@ -1285,7 +1285,7 @@ class HedefHesaplayici:
 
             # Aylık sayıyı gün tiplerine bölmeden modele ver. 112'de de bu,
             # mesai borcundan farklı olarak kullanıcının kesin sınırıdır.
-            aralik = self.nobet_sayilari.get(pid)
+            aralik = p.etkin_nobet_araligi() if p.aylik_alt_sinir_payi else self.nobet_sayilari.get(pid)
             if aralik:
                 alt_sinir = max(alt_sinir, aralik[0])
                 ust_sinir = min(ust_sinir, aralik[1])
@@ -1363,6 +1363,7 @@ class HedefHesaplayici:
             total_h_wd[pid] = sum(h[pid, tip] for tip in wd_tipleri)
 
         # --- 4. ZORUNLU KISITLAR ---
+        aylik_alt_sinir_kisitlari(model, self.personel_listesi, t)
         pids = [p.id for p in self.personel_listesi]
         gunler = sorted(self.gun_tipleri.keys())
         kisi_gun = {}

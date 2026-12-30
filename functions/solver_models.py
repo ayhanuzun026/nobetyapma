@@ -73,6 +73,15 @@ class SolverPersonel:
     # İçinde bulunulan ayın 1. gününe göre önceki ayın son iki günü -1 ve 0.
     # Bunlar bu ayın izin, mazeret, görev veya saat toplamlarına eklenmez.
     onceki_ay_nobetleri: Set[int] = field(default_factory=set)
+    # Sıfır ise kişi uyarlamaya dahil değildir. Pozitif değer aynı görevdeki
+    # tüm adayların paylaşacağı toplam hak, kişi başına en çok bir nöbet.
+    aylik_alt_sinir_payi: int = 0
+
+    def etkin_nobet_araligi(self):
+        if not self.aylik_alt_sinir_payi:
+            return self.kisit_nobet_sayisi
+        alt, ust = self.kisit_nobet_sayisi
+        return (alt - 1, ust)
 
     def ay_basi_dinlenmede(self, gun: int, ara_gun: int) -> bool:
         return bool(self.onceki_ay_nobetleri) and gun - max(self.onceki_ay_nobetleri) <= ara_gun
@@ -80,6 +89,19 @@ class SolverPersonel:
     def gun_musait(self, gun: int, ara_gun: int, mazeret_onayli: bool = False) -> bool:
         """Mazeret onayı ay sınırındaki dinlenme zorunluluğunu kaldırmaz."""
         return (mazeret_onayli or gun not in self.mazeret_gunleri) and not self.ay_basi_dinlenmede(gun, ara_gun)
+
+
+def aylik_alt_sinir_kisitlari(model, personeller, toplamlar):
+    """Aylık uyarlamada bir kişinin fazlası diğerinin eksiğini örtemez."""
+    gruplar = {}
+    for p in personeller:
+        if not p.aylik_alt_sinir_payi:
+            continue
+        eksik = model.NewBoolVar(f'aylik_alt_sinir_eksik_{p.id}')
+        model.Add(toplamlar[p.id] + eksik >= p.kisit_nobet_sayisi[0])
+        gruplar.setdefault((p.kisitli_gorev, p.aylik_alt_sinir_payi), []).append(eksik)
+    for (_, pay), eksikler in gruplar.items():
+        model.Add(sum(eksikler) <= pay)
 
 
 def kisit_nobet_araligi(kisit):

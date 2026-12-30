@@ -158,6 +158,93 @@ test('Şubat önizlemesi kayar haftayı ve izin tercihlerini güncel atamalardan
   assert.match(html, /daha uzun aralık<\/th><td>1<\/td><td>.*\(10–24\)/);
 });
 
+function aylikUyarlamaOrnegi() {
+  const app = browser(cloud());
+  app.element('inp-yil').value = '2027';
+  app.element('inp-ay').value = '2';
+  app.element('inp-gunluk').value = '1';
+  app.run(`
+    gorevler = [{id:1,ad:'Salon',ozel:true}];
+    personelListesi = Array.from({length:14}, (_,i) => ({id:i+1,ad:'<P'+(i+1)+'>'}));
+    gorevKisitlamalari = personelListesi.slice(0,5).map(p =>
+      ({personelId:p.id,gorevAdi:'Salon',exclusive:false,nobetSayisi:{min:4,max:5}}));
+    gorevHavuzlari = {Salon:personelListesi.slice(5).map(p => String(p.id))};
+    gorevHavuzSinirlari = {Salon:{min:1,max:2}};
+    const onayla = () => {
+      const {rol,imza,onay} = aylikAltSinirDurumlari()[0];
+      aylikAltSinirSecimleri = [{rol,imza,personelIds:onay.personelIds}];
+    };
+  `);
+  return app;
+}
+
+test('Aylık onay hedef, önizleme ve elle düzenlenen listede aynı sayıda eksiltmeye izin verir', async () => {
+  const app = aylikUyarlamaOrnegi();
+  app.run(`
+    const dagit = (...asil) => {
+      const sayilar = [...asil,...Array(9).fill(1)];
+      let gun = 0;
+      return sayilar.map(sayi => Array.from({length:sayi}, () => ++gun));
+    };
+    const plan = dagit(3,4,4,4,4);
+    const sorunlar = gunler => sonListeKisitSorunlari(gunler.flatMap((liste,i) =>
+      liste.map(gun => ({gun,personelId:String(i+1),gorevAdi:'Salon'}))));
+    let dagilim = plan;
+    hedefHesaplaOrtools = async () => ({
+      basari:true,planHash:'aylik',planKontrati:{},
+      hedefler:dagilim.map((liste,i) => {
+        const h = {id:i+1,hedef_toplam:liste.length,hedef_hici:0,hedef_prs:0,hedef_cum:0,hedef_cmt:0,hedef_pzr:0,
+          adalet:{hedef_rol_gunleri:Object.fromEntries(liste.map(g => [g,'Salon']))}};
+        for (const g of liste) h['hedef_'+getGunTipi(2027,2,g)]++;
+        return h;
+      })
+    });
+    kaydet = () => {};
+  `);
+  assert.match(app.run('sorunlar(plan).join()'),/Kişi kartındaki sınır/);
+  await assert.rejects(app.run('hedefleriHesaplaOrtoolsAsync()'), /eksik veya tutarsız/);
+  app.run('onayla()');
+  assert.equal(await app.run('hedefleriHesaplaOrtoolsAsync()'),true);
+  assert.equal(app.run('personelListesi[0].gorevKotalari.Salon'),3);
+  assert.deepEqual(clone(app.run('sorunlar(plan)')),[]);
+  const html = app.run(`yerlesimOzetHtml(Object.fromEntries(plan.map((gunler,i) =>
+    [i+1,{gunler}])),2027,2,cizelgePersonelAdlari())`);
+  assert.match(html,/Bu ay bir eksik nöbet verilenler<\/th><td>1<\/td><td>&lt;P1&gt; \(Salon, 4 → 3\)/);
+  assert.match(app.run('sorunlar(dagit(3,3,5,4,4)).join()'),/en fazla 1 kişi/);
+  assert.match(app.run('sorunlar(dagit(2,5,4,4,4)).join()'),/Kişi kartındaki sınır/);
+  assert.match(app.run('sorunlar(dagit(6,4,4,4,4)).join()'),/Kişi kartındaki sınır/);
+  app.run('dagilim = dagit(3,3,5,4,4)');
+  await assert.rejects(app.run('hedefleriHesaplaOrtoolsAsync()'), /eksik veya tutarsız/);
+  assert.equal(app.run('personelListesi[1].gorevKotalari.Salon'),4);
+});
+
+test('Aylık onay aynı aya kaydedilir, yeni aday eklemez ve diğer aylara kopyalanmaz', async () => {
+  const app = aylikUyarlamaOrnegi();
+  app.run('gorevKotaOverrides = {1:{Salon:4}}; onayla(); gorevKotaOverrides = {}');
+  const beklenen = {aylikAltSinirOnaylari:[{yil:2027,ay:2,gorevAdi:'Salon',adet:1,personelIds:[2,3,4,5]}]};
+  assert.deepEqual(clone(app.run('aylikAltSinirIstekAlanlari()')),beklenen);
+  const subat = clone(app.run('veriPaketiOlustur(2027,2)'));
+  const diger = browser(cloud({[`users/${UID}/months/2027_2`]:subat,
+    [`users/${UID}/months/2027_3`]:{...monthData(),ayarlar:{yil:'2027',ay:'3',gunluk:'1'}}}));
+  await diger.run('yukle({yil:2027,ay:2})');
+  assert.deepEqual(clone(diger.run('aylikAltSinirIstekAlanlari()')),beklenen);
+  await diger.run('yukle({yil:2027,ay:3})');
+  await diger.run('oncekiAydanCek()');
+  assert.equal(diger.run('gorevKisitlamalari.length'),5);
+  assert.deepEqual(clone(diger.run('aylikAltSinirSecimleri')),[]);
+  assert.deepEqual(clone(app.run('kilitliHedefler[2] = {hici:4}; aylikAltSinirIstekAlanlari()')),{});
+  app.run('kilitliHedefler = {}; gorevKisitlamalari[0].nobetSayisi.max = 6');
+  assert.deepEqual(clone(app.run('aylikAltSinirIstekAlanlari()')),{});
+  for (const [yil,ay] of [[2028,2],[2027,4],[2027,3]]) {
+    app.element('inp-yil').value = String(yil);
+    app.element('inp-ay').value = String(ay);
+    assert.equal(app.run('aylikAltSinirDurumlari().length'),0);
+  }
+  app.run(`gorevler = [1,2].map(i => ({ad:'Salon #'+i, baseName:'Salon', ozel:true}));
+    gorevHavuzSinirlari.Salon = {min:5,max:6};`);
+  assert.deepEqual(clone(app.run('aylikAltSinirDurumlari().map(d => [d.kapasite,d.alt,d.onay.adet,d.etkin])')),[[62,65,3,false]]);
+});
+
 test('Hedefler eksiksiz rol günlerini kişi bazında gösterir, kapasiteye ve elle girilen kotalara dokunmaz', async () => {
   const app = browser(cloud());
   app.element('inp-yil').value = '2027';

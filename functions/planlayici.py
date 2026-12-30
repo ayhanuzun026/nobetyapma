@@ -414,6 +414,8 @@ def plan_girdi_hash(data: Dict) -> str:
         kayit.pop("ayin_ilk_hafta_gunu", None)
         if not kayit.get("onceki_ay_nobetleri"):
             kayit.pop("onceki_ay_nobetleri", None)
+        if not kayit.get("aylik_alt_sinir_payi"):
+            kayit.pop("aylik_alt_sinir_payi", None)
         # Hesaplanan görev kotaları da önizleme sonrasında istemciye yazılır.
         # Kullanıcının kota düzenlemesi frontend'de planı geçersizleştirir.
         for alan in ('hedef_tipler', 'gorev_kotalari', 'musait_gunler', 'musait_tipler'):
