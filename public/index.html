@@ -5591,13 +5591,19 @@
           const workbook = new ExcelJS.Workbook();
           await workbook.xlsx.load(e.target.result);
 
-          // Serbest etiketler eski mazeret okuyucusunda boş veya farklı bir izin sayılabilir.
-          if (workbook.subject === CALISMA_RAPORU && !confirm(
-            'Bu çalışma listesi 6. adımdan alınmış. Özel metinler, eğitim, rapor veya aynı hücredeki birden fazla kayıt yanlış okunabilir. ' +
-            'Eşleşen kişilerin mevcut mazeretleri değişecek. Yine de yüklemek istiyor musunuz?'
-          )) {
-            input.value = '';
-            return;
+          const calismaTurleri = new Map();
+          if (workbook.subject === CALISMA_RAPORU) {
+            if (!confirm(
+              'Bu çalışma listesi 6. adımdan alınmış. Özel metinler veya aynı hücredeki birden fazla kayıt yanlış okunabilir. ' +
+              'Eşleşen kişilerin mevcut mazeretleri değişecek. Yine de yüklemek istiyor musunuz?'
+            )) {
+              input.value = '';
+              return;
+            }
+            // Kendi çıktımızdaki “Rapor” ve “İzin- Rapor” farklı kayıtlardır.
+            for (const tur of ['yillikIzinler','nobetIzinleri','egitimler','raporlar']) {
+              calismaTurleri.set(normalizeAd(CalismaPlan.varsayilan[tur]), tur);
+            }
           }
           const excelCellText = (value) => {
             if (value && typeof value === 'object') {
@@ -5759,6 +5765,13 @@
               // Değerlendirme
               // Satır sonlarını ve fazla boşlukları temizle
               valStr = valStr.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+              const calismaTuru = calismaTurleri.size && calismaTurleri.get(normalizeAd(valStr));
+              if (calismaTuru) {
+                personel[calismaTuru].push(gun);
+                yuklenen++;
+                continue;
+              }
 
               // 0. Atlanacak değerler: "İZİN OTO" vb. (otomatik hesaplanan)
               if (valStr.includes('İZİN OTO') || valStr.includes('IZIN OTO') || valStr === 'OTO') {
@@ -16370,12 +16383,12 @@
 
     const CALISMA_RAPORU = 'Nöbet Robotu · Çalışma Listesi';
     const CALISMA_TURLERI = {
-      nobet:         {ad:'Nöbet',      metin:'08:00-08:00'},
-      mazeretler:    {ad:'Mazeret',    metin:''},
-      yillikIzinler: {ad:'Yıllık izin',metin:'Yİ'},
-      nobetIzinleri: {ad:'Tarihli nöbet izni', metin:'Nİ'},
-      egitimler:     {ad:'Eğitim',     metin:'Eğ'},
-      raporlar:      {ad:'Rapor',      metin:'Rp'}
+      nobet:         {ad:'Nöbet'},
+      mazeretler:    {ad:'Mazeret'},
+      yillikIzinler: {ad:'Yıllık izin'},
+      nobetIzinleri: {ad:'Tarihli nöbet izni'},
+      egitimler:     {ad:'Eğitim'},
+      raporlar:      {ad:'Rapor'}
     };
     const CALISMA_BICIMLERI = {
       ...CALISMA_TURLERI,
@@ -16507,13 +16520,14 @@
       return workbook;
     }
 
-    // İki pencerede aynı renk ve kalınlık seçimleri, ayrı Excel metinleri kullanılır.
+    // Çalışma listesi ve plan aynı varsayılan metinleri ve hücre biçimlerini kullanır.
     function calismaAlanlariniKur(kutu, onek, model, metinler, degisti) {
       const plan = onek === 'cp';
       kutu.innerHTML = `<div class="cb-satir cb-baslik" aria-hidden="true">
         <span>Tür · Adet</span><span>Excel metni</span><span>Zemin</span><span>Kalın</span></div>`;
       const alanlar = Object.entries(CALISMA_BICIMLERI).filter(([tur]) => plan || tur !== 'otomatikNobetIzinleri');
-      const satirlar = alanlar.map(([tur, {ad, metin}]) => {
+      const satirlar = alanlar.map(([tur, {ad}]) => {
+        const metin = metinler[tur];
         const satir = document.createElement('div');
         satir.className = 'cb-satir';
         satir.innerHTML = metin == null
@@ -16529,7 +16543,7 @@
         const renk = satir.querySelector('[type=color]'), kalin = satir.querySelector('[type=checkbox]');
         if (girdi) {
           girdi.name = tur;
-          girdi.value = metinler[tur] ?? metin;
+          girdi.value = metin;
           if (plan) girdi.dataset.tur = tur;
           else girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
           if (tur === 'mazeretler') {
@@ -16622,7 +16636,8 @@
           modal.querySelector('.cb-alt span').textContent = 'Biçimler yalnızca bu pencerede geçerli.';
         }
       }
-      const {girdiler, yenile} = calismaAlanlariniKur(alan('alanlar'), 'calisma', model, {}, bicimKaydet);
+      const {girdiler, yenile} = calismaAlanlariniKur(alan('alanlar'), 'calisma', model, CalismaPlan.varsayilan, bicimKaydet);
+      const excelMetinleri = () => Object.fromEntries(girdiler.map(g => [g.name, g.value.trim()]));
       alan('iptal').onclick = () => modal.close();
       alan('plan-ac').onclick = () => {
         if (indir.disabled) return;
@@ -16634,9 +16649,7 @@
           hata.textContent = 'Planlama bileşeni yüklenemedi. Sayfayı yenileyin.';
           return;
         }
-        const metinler = Object.fromEntries(girdiler.filter(g => g.value.trim() !== CALISMA_TURLERI[g.name].metin)
-          .map(g => [g.name, g.value.trim()]));
-        CalismaArayuz.ac(model, metinler, () => modal.open && guncel(), () => modal.close(),
+        CalismaArayuz.ac(model, excelMetinleri(), () => modal.open && guncel(), () => modal.close(),
           () => { yenile(); bicimKaydet(); });
       };
       modal.onclose = () => {
@@ -16657,7 +16670,7 @@
           bos.focus();
           return;
         }
-        const metinler = Object.fromEntries(girdiler.map(g => [g.name, g.value.trim()]));
+        const metinler = excelMetinleri();
         hata.textContent = '';
         indir.disabled = true;
         indir.textContent = 'Hazırlanıyor…';

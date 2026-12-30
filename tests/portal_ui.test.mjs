@@ -1762,6 +1762,10 @@ portalTest('Son liste: çalışma listesi yapıştırılan ve değiştirilen tas
   await p.fill('#calisma-nobet', '16:00-08:00');
   await p.fill('#calisma-mazeretler', 'MZ');
   await p.fill('#calisma-yillikIzinler', 'Yıllık izin');
+  await p.click('#calisma-plan-ac');
+  assert.equal(await p.inputValue('#cp-yillikIzinler'), 'Yıllık izin');
+  assert.equal(await p.inputValue('#cp-mazeretler'), 'MZ');
+  await p.click('#cp-geri');
   const {model, metinler} = await calismaIndir(p);
   assert.equal(dosyalar.length, 1);
   assert.deepEqual([model.yil, model.ay, model.satirlar.length, model.sayilar.nobet], [2027,2,21,84]);
@@ -1804,7 +1808,7 @@ portalTest('Son liste: çözümsüz ayda çalışma listesi düğmesi yapıştı
   assert.deepEqual(await p.evaluate(() => [hesaplananListe, kayitOku()]), [null, ilk]);
 });
 
-portalTest('Son liste: değişmeyen liste önizlemeden varsayılan çalışma metinleriyle indirilebilir', async t => {
+portalTest('Son liste: ilk çalışma listesi penceresinde, planda ve doğrudan indirmede tam Excel metinleri kullanılır', async t => {
   const p = await calismaEkrani(t);
   await p.evaluate(() => {
     personelListesi[0].mazeretler = [2];
@@ -1818,10 +1822,44 @@ portalTest('Son liste: değişmeyen liste önizlemeden varsayılan çalışma me
   assert.deepEqual(await p.locator('#calisma-mazeretler').evaluate(e =>
     [e.value, e.required, e.placeholder, getComputedStyle(e.previousElementSibling).backgroundColor]),
     ['', false, 'Yalnızca renk', 'rgb(255, 192, 0)']);
+  const beklenen = {nobet:'08:00-08:00', mazeretler:'', yillikIzinler:'İzin- Rapor',
+    nobetIzinleri:'Nöbet İzni', egitimler:'Eğitim', raporlar:'Rapor'};
+  for (const [tur,metin] of Object.entries(beklenen)) {
+    assert.equal(await p.inputValue('#calisma-' + tur), metin);
+  }
+  await p.click('#calisma-plan-ac');
+  for (const [tur,metin] of Object.entries(beklenen)) {
+    assert.equal(await p.inputValue('#cp-' + tur), metin);
+  }
+  await p.click('#cp-geri');
   const {model, metinler} = await calismaIndir(p);
-  assert.deepEqual([metinler.nobet, metinler.mazeretler, metinler.yillikIzinler, metinler.nobetIzinleri],
-    ['08:00-08:00','','Yİ','Nİ']);
+  assert.deepEqual(metinler, beklenen);
   assert.deepEqual(model.satirlar.find(s => s.ad === 'Kişi 1').gunler.slice(0,4), [['nobet'],['mazeretler'],[],[]]);
+});
+
+portalTest('Çalışma listesi: varsayılan tam metinler geri yüklenince yıllık izin, nöbet izni, eğitim ve rapor ayrılır', async t => {
+  const p = await sonListeEkrani(t);
+  const sonuc = await p.evaluate(async () => {
+    const veriler = [['Sıra','Personel',1,2,3,4], [1,'Kişi 1','İzin- Rapor','Nöbet İzni','Eğitim','Rapor']];
+    const satir = no => ({getCell: k => ({value:veriler[no-1][k-1]})});
+    const sayfa = {name:'Çalışma Listesi',rowCount:2,columnCount:6,getRow:satir,
+      eachRow: fn => veriler.forEach((_,i) => fn(satir(i+1),i+1))};
+    const oku = async subject => {
+      window.ExcelJS = {Workbook:class {
+        worksheets = [sayfa];
+        xlsx = {load:async () => { this.subject = subject; }};
+      }};
+      await new Promise(resolve => {
+        window.alert = resolve;
+        mazeretExcelYukle({files:[new File([''], 'Liste.xlsx')]});
+      });
+      const k = personelListesi[0];
+      return [k.yillikIzinler,k.nobetIzinleri,k.egitimler,k.raporlar];
+    };
+    return [await oku(CALISMA_RAPORU), await oku('Dış şablon')];
+  });
+  assert.deepEqual(sonuc[0], [[1],[2],[3],[4]]);
+  assert.deepEqual(sonuc[1], [[1,4],[2],[],[]]);
 });
 
 portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa yenilenince korunur, varsayılana döner', async t => {
