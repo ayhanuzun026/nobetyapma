@@ -258,6 +258,22 @@
       border-radius: 4px;
     }
 
+    .ay-sonu {
+      margin: 14px 0;
+      padding: 12px 16px;
+      background: #f8fafc;
+      border: 1px solid #dbe5ef;
+      border-radius: 10px;
+      font-size: 13px;
+      color: #334155;
+    }
+    .ay-sonu summary { cursor: pointer; font-weight: 600; }
+    .ay-sonu .uyari { color: #92400e; }
+    .ay-sonu .gunler { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 16px; margin: 12px 0; }
+    .ay-sonu select { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; margin: 6px 0; }
+    .ay-sonu .nobetci { border: 1px solid #bfdbfe; background: #eff6ff; color: #1e40af; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+    .ay-sonu .nobetci:hover { background: #dbeafe; }
+
     .gorev-kota-input.elle-kota {
       color: #854d0e;
       background: #fef3c7;
@@ -1394,6 +1410,7 @@
     <!-- STEP 4: Kısıtlar -->
     <div class="step-content" id="step-4">
       <h2>⛔ Kısıtlamalar ve Mazeretler</h2>
+      <details class="ay-sonu" id="ay-sonu-4" hidden></details>
 
       <div class="form-grid">
         <div class="rule-box" style="border-left:4px solid #ef4444;">
@@ -1689,6 +1706,7 @@
         </div>
       </div>
 
+      <details class="ay-sonu" id="ay-sonu-5" hidden></details>
       <!-- Özet Bilgi -->
       <div id="hedef-ozet" class="flex gap-2 flex-wrap mt-3"></div>
 
@@ -1781,6 +1799,7 @@
         </div>
       </div>
 
+      <details class="ay-sonu" id="ay-sonu-6" hidden></details>
       <div class="rule-box mt-3 son-liste-araclar" id="son-liste-ac">
         <div>
           <strong>Son düzenlemeler</strong>
@@ -1796,6 +1815,8 @@
           <div>
             <h4 style="margin:0;">🤖 OR-Tools Optimizasyon</h4>
             <div class="help" style="color:#dbeafe;">Çözücü, süre sınırı içinde bulduğu en iyi geçerli dağılımı gösterir.
+              Saat yükünü ve nöbet aralıklarını dengelemeye çalışır. Uygunsa yıllık izin öncesindeki cuma ile
+              perşembe nöbetinden sonraki pazarı boş bırakır ve tarihli nöbet izninden önceki güne nöbet verir.
             </div>
           </div>
           <span style="font-weight:700; color:#10b981;">✓ Aktif</span>
@@ -2039,6 +2060,7 @@
     // Güncel çözüm mazeret değişince geçersiz olur. Kullanıcının geçmişe
     // kaydettiği gün ve görevler yalnızca yeniden önizlemek için tutulur.
     let gecmisNobetListesi = null;
+    let aySonu = null;
     let oncekiNobetTaslagi = null;
     let atananlar = {}; // Step 6 önizleme için (hesaplananListe.atanan ile senkron)
     let devirListesi = [];
@@ -2553,6 +2575,7 @@
       if (s === 3) { personelTablosuGuncelle(); ozetTablosuGuncelle(); }
       if (s === 4) { selectleriGuncelle(); mazeretGridOlustur(); }
       if (s === 4 || s === 5) portalEsitle();
+      if (s >= 4) void aySonuOku(!aySonu?.secim?.elle);
       if (s === 5) { hedefTablosuGuncelle(); ozelGorevSectionGuncelle(); }
       // Step 6: Sadece önizleme tablosunu güncelle, listeyi otomatik oluşturma
       if (s === 6) {
@@ -2622,6 +2645,7 @@
         yil,
         ay,
         gunluk: parseInt(document.getElementById('inp-gunluk').value) || 0,
+        ...aySonuIstekAlanlari(),
         araGun: parseInt(document.getElementById('inp-aragun').value) || 0,
         maxAraGun: parseInt(document.getElementById('inp-max-aragun')?.value) || 0,
         kurumProfili: getKurumProfili(),
@@ -4760,6 +4784,8 @@
 
       const kvcUyarisi = manuelKvcSinirUyarisi([{gun, personelId: personel.id}]);
       if (kvcUyarisi) return alert(kvcUyarisi);
+      const araUyarisi = aySonuAtamaUyarisi([{gun, personelId: personel.id}]);
+      if (araUyarisi) return alert(araUyarisi);
 
       // KISITLAMA KONTROLÜ: Bu kişi başka bir göreve kısıtlı mı?
       const kisitlama = gorevKisitlamalari.find(k => String(k.personelId) === String(personel.id));
@@ -5957,6 +5983,8 @@
 
       const kvcUyarisi = manuelKvcSinirUyarisi(eklenecek);
       if (kvcUyarisi) return alert(kvcUyarisi + ' Fazla nöbet için “Bu kaydı atla” seçeneğini kullanabilirsiniz.');
+      const araUyarisi = aySonuAtamaUyarisi(eklenecek);
+      if (araUyarisi) return alert(araUyarisi);
       manuelAtamalar.push(...eklenecek);
       _pendingNobetler = null;
       hedefleriBayatIsaretle('Excel üzerinden manuel atama eklendi.');
@@ -8195,6 +8223,7 @@
           return;
         }
 
+        if (!await aySonuPlanlamayaHazir(false)) return;
         // OR-Tools aktifse OR-Tools ile hesapla
         if (ortoolsAktif) {
           console.log('OR-Tools ile hedef hesaplanıyor...');
@@ -12030,6 +12059,72 @@
           Resmî tatiller seçilen gün tipine göre sayılır.</p></details>`;
     }
 
+    function yerlesimOzetHtml(kisiAtama, yil, ay, adlar) {
+      if (!personelListesi.length) return '';
+      const son = getGunSayisi(yil, ay);
+      const haftaGunu = g => new Date(Date.UTC(yil, ay - 1, g)).getUTCDay();
+      const gunSeti = liste => new Set((liste || []).map(Number).filter(g => Number.isInteger(g) && g >= 1 && g <= son));
+      const uclu = [], kisa = [], uzun = [], perPaz = [], cuma = [], eksik = [], disarida = [];
+      const ara = Number(document.getElementById('inp-aragun').value || 2);
+      const onceki = aySonuIstekAlanlari().oncekiAyNobetleri || {};
+      const dinlenmeSonu = new Map();
+      aySonuTarihleri({yil, ay}).forEach((t, i) => {
+        for (const id of onceki[t] || []) dinlenmeSonu.set(String(id), ara + i - 1);
+      });
+      let talep = 0;
+      for (const p of personelListesi) {
+        const id = String(p.id);
+        const ad = escapeHtml(adlar.get(id) || p.ad);
+        const nobet = gunSeti(kisiAtama[id]?.gunler);
+        const gunler = [...nobet].sort((a, b) => a - b);
+        const yogun = new Set();
+        gunler.forEach((g, i) => {
+          if (i >= 2 && g - gunler[i - 2] < 7) {
+            for (const d of gunler.slice(i - 2, i + 1)) yogun.add(d);
+          }
+          if (i && g - gunler[i - 1] <= 4) kisa.push(`${ad} (${gunler[i - 1]}–${g})`);
+          if (i && g - gunler[i - 1] >= 12) uzun.push(`${ad} (${gunler[i - 1]}–${g})`);
+          if (haftaGunu(g) === 4 && nobet.has(g + 3)) perPaz.push(`${ad} (${g}–${g + 3})`);
+        });
+        if (yogun.size) uclu.push(`${ad} (${[...yogun].join(', ')})`);
+        const engel = personelIzinGunSet(p);
+        const rapor = gunSeti(p.raporlar), yillik = gunSeti(p.yillikIzinler), egitim = gunSeti(p.egitimler);
+        for (const g of rapor) yillik.delete(g);
+        for (const g of yillik) {
+          if (yillik.has(g - 1)) continue;
+          for (let d = Math.max(1, g - 3); d < g; d++) {
+            if (haftaGunu(d) === 5 && nobet.has(d)) cuma.push(`${ad} (${d} Cuma, izin başlangıcı ${g})`);
+          }
+        }
+        for (const g of gunSeti(p.nobetIzinleri)) {
+          if (rapor.has(g) || yillik.has(g) || egitim.has(g)) continue;
+          const neden = g === 1 ? 'önceki ay' : engel.has(g - 1) ? 'mazeret veya izin' :
+            g - 1 <= (dinlenmeSonu.get(id) || 0) ? 'ay başı dinlenmesi' : '';
+          if (neden) disarida.push(`${ad} (${g}. gün, ${neden})`);
+          else {
+            talep++;
+            if (!nobet.has(g - 1)) eksik.push(`${ad} (${g - 1}. gün nöbet, ${g}. gün izin)`);
+          }
+        }
+      }
+      const satir = (baslik, liste) => `<tr><th>${baslik}</th><td>${liste.length}</td><td>${liste.join(' · ') || '—'}</td></tr>`;
+      const ozet = talep ? ` · Nöbet izni öncesi ${talep - eksik.length}/${talep} talep karşılandı` : '';
+      return `<details class="rule-box mt-3">
+        <summary style="cursor:pointer;font-weight:700;">Nöbet aralıkları ve izin tercihleri · 7 günde 3 veya daha fazla nöbet alan ${uclu.length} kişi${ozet}</summary>
+        <p class="help">Yalnızca bu ayın tarihleri gösterilir. Herhangi bir 7 günlük dönemdeki yoğunluk ve iki nöbet tarihi arasındaki gün farkı izlenir.
+          Bunlar dağılımı değerlendirmek için kullanılır. Zorunlu kurallar önceliklidir.</p>
+        <div class="table-responsive"><table class="custom-table">
+          <thead><tr><th>Gösterge</th><th>Adet</th><th>Personel ve günler</th></tr></thead>
+          <tbody>${satir('7 günde en az 3 nöbet alan kişi', uclu)}
+            ${satir('Perşembe ve ardından pazar', perPaz)}
+            ${satir('Yıllık izinden hemen önceki cuma', cuma)}
+            ${satir('Nöbet izninden önce nöbet verilemeyen talepler', eksik)}
+            ${satir('Önceki günü değerlendirme dışı kalan talepler', disarida)}
+            ${satir('4 gün veya daha kısa aralık', kisa)}
+            ${satir('12 gün veya daha uzun aralık', uzun)}</tbody>
+        </table></div></details>`;
+    }
+
     function araGunIhlaliVar(gun1, gun2, araGun) {
       const g1 = parseInt(gun1, 10);
       const g2 = parseInt(gun2, 10);
@@ -12098,6 +12193,7 @@
       const uyari = [];
       const tercihler = [];
       const araGunUyarilari = [];
+      kritik.push(...aySonuCakismalari(atamalar, araGun));
       const roleBySlot = gorevler.map(g => normalizeGorevAdi(g.baseName || g.ad));
       const kisitMap = {};
       gorevKisitlamalari.forEach(k => {
@@ -13572,6 +13668,7 @@
         slotSayisi: gunluk,
         gunTipleri,
         araGun,
+        ...aySonuIstekAlanlari(),
         saatDegerleri,
         personeller: personelData,
         gorevler: gorevData,
@@ -13721,6 +13818,7 @@
       btnListeOlustur.disabled = true;
 
       try {
+        if (!await aySonuPlanlamayaHazir(true)) return;
         const kismiOnayli = hazirlikKismiCozumOnayiGecerliMi();
         if (hazirlikKapasiteSonucu
             && String(hazirlikKapasiteSonucu.durum).toUpperCase() !== 'FEASIBLE'
@@ -13897,6 +13995,10 @@
       btn.disabled = true;
       btn.textContent = 'Kapasite kontrol ediliyor…';
       try {
+        if (!await aySonuPlanlamayaHazir(false, true)) return;
+        if (hedefHesaplamaAktif || !aktifPlanKontrati || hedeflerBayatMi()) {
+          return alert('Önce güncel hedefleri hesaplayın.');
+        }
         await listeOlusturOrtools(yil, ay, getGunSayisi(yil, ay),
           Number(document.getElementById('inp-aragun').value || 2),
           Number(document.getElementById('inp-gunluk').value || 8), 'kapasite');
@@ -14029,6 +14131,7 @@
         ay,
         slotSayisi: gunluk,
         araGun,
+        ...aySonuIstekAlanlari(),
         saatDegerleri,
         maxSure: 300, // 5 dakika
         gorevler: gorevlerData,
@@ -15406,7 +15509,8 @@
         (hesaplananListe._elleDuzenlendi
           ? '<div class="ekip-rapor"><strong>Elle düzenlenen liste</strong> · Gün, saat ve görev sayıları bu listedeki atamalardan hesaplandı. Çözücü yeniden çalıştırılmadı.</div>'
           : '') + ekipOzetHtml(atanan, siraliGorevler, gunSayisi)
-        + dagilimOzetHtml(kisiAtama) + birlikteOzetHtml(window.birlikteGunMap);
+        + dagilimOzetHtml(kisiAtama) + yerlesimOzetHtml(kisiAtama, yil, ay, adlar)
+        + birlikteOzetHtml(window.birlikteGunMap);
 
       // Eksik atama ve değişim kayıtları
       const devirDiv = document.getElementById('devir-listesi');
@@ -15816,6 +15920,291 @@
       return workbook;
     }
 
+    // Aktif aya ait dinlenme girdisi. Önceki ayın belgesine yazılmaz.
+    function aySonuAnahtari(yil, ay) {
+      return getStorageKey(auth?.currentUser?.uid || 'LOCAL', yil, ay);
+    }
+
+    function aySonuTarihleri({yil, ay} = getYilAy()) {
+      return [-1, 0].map(gun => new Date(Date.UTC(yil, ay - 1, gun)).toISOString().slice(0, 10));
+    }
+
+    function aySonuEtiket(tarih) {
+      const [yil, ay, gun] = tarih.split('-').map(Number);
+      return `${gun} ${AY_ISIMLERI[ay]} ${yil}`;
+    }
+
+    function aySonuKimligi(p) {
+      return {id:String(p.id), ad:String(p.ad || ''), sicil:String(p.sicil || '').trim()};
+    }
+
+    // Kadro sırası ve kimlikler aylar arasında değişebilir. Aynı adlı iki
+    // kişiden birini tahmin etme, farklı sicilleri asla birleştirme.
+    function aySonuKisi(eski) {
+      if (!eski || !normalizeAd(eski.ad)) return null;
+      const sicil = String(eski.sicil || '').trim();
+      if (sicil) {
+        const ayni = personelListesi.filter(p => String(p.sicil || '').trim() === sicil);
+        if (ayni.length) return ayni.length === 1 ? ayni[0] : null;
+      }
+      const aday = personelListesi.filter(p => normalizeAd(p.ad) === normalizeAd(eski.ad) &&
+        !(sicil && String(p.sicil || '').trim()));
+      if (aday.length === 1) return aday[0];
+      const kimlik = aday.filter(p => String(p.id) === String(eski.id));
+      return kimlik.length === 1 ? kimlik[0] : null;
+    }
+
+    function aySonuEsle(secim) {
+      const gunler = {}, eslesmeyen = [];
+      for (const tarih of aySonuTarihleri()) {
+        const kisiler = gunler[tarih] = [];
+        const kayit = secim?.gunler?.[tarih];
+        for (const eski of Array.isArray(kayit) ? kayit : []) {
+          const p = aySonuKisi(eski);
+          if (p?.id != null && !kisiler.some(k => String(k.id) === String(p.id))) kisiler.push(p);
+          else eslesmeyen.push(eski?.ad || 'Bilinmeyen kişi');
+        }
+        kisiler.sort((a, b) => String(a.id).localeCompare(String(b.id), 'en'));
+      }
+      return {gunler, eslesmeyen};
+    }
+
+    function aySonuIstekAlanlari(secim = aySonu?.secim) {
+      const {yil, ay} = getYilAy();
+      if (!secim || aySonu?.anahtar !== aySonuAnahtari(yil, ay)) return {};
+      const {gunler} = aySonuEsle(secim);
+      const oncekiAyNobetleri = {};
+      for (const [tarih, kisiler] of Object.entries(gunler)) {
+        if (kisiler.length) oncekiAyNobetleri[tarih] = kisiler.map(p => p.id);
+      }
+      return Object.keys(oncekiAyNobetleri).length ? {oncekiAyNobetleri} : {};
+    }
+
+    function aySonuCakismalari(atamalar, araGun) {
+      if (!(araGun > 0)) return [];
+      const {ay} = getYilAy();
+      // Eski bir önizleme açık kalsa da yeni elle atamalarda son okunan
+      // kaydı kullan. Bu ay için bilinçli olarak yapılan düzeltme öncelikli.
+      const {oncekiAyNobetleri} = aySonuIstekAlanlari(aySonuPlanSecimi());
+      const hatalar = [];
+      if (oncekiAyNobetleri) {
+        aySonuTarihleri().forEach((tarih, i) => {
+          const ids = new Set((oncekiAyNobetleri[tarih] || []).map(String));
+          for (const m of atamalar) {
+            if (!ids.has(String(m.personelId)) || Number(m.gun) + 1 - i > araGun) continue;
+            const p = personelListesi.find(x => String(x.id) === String(m.personelId));
+            hatalar.push(`${p.ad} için ${aySonuEtiket(tarih)} ile ${m.gun} ${AY_ISIMLERI[ay]} arasında ${araGun} boş gün koşulu sağlanmıyor.`);
+          }
+        });
+      }
+      return hatalar;
+    }
+
+    function aySonuAtamaUyarisi(atamalar) {
+      const araGun = Number(document.getElementById('inp-aragun').value || 2);
+      if (aySonu?.bekliyor && atamalar.some(m => Number(m.gun) <= araGun)) {
+        return 'Önceki ayın son nöbetleri okunuyor. Lütfen okuma bitince tekrar deneyin.';
+      }
+      return aySonuCakismalari(atamalar, araGun).join('\n');
+    }
+
+    async function aySonuKaynakOku(donem) {
+      const tarihler = aySonuTarihleri(donem);
+      const [yil, ay] = tarihler[0].split('-').map(Number);
+      const uid = auth?.currentUser?.uid || 'LOCAL', key = getStorageKey(uid, yil, ay);
+      let veri, uyari = '', kaynak = 'Cihaz';
+      if (isCloudSyncEligible()) {
+        try {
+          const belge = await getFirestoreDocRef(uid, yil, ay).get({source:'server'});
+          if (!belge.exists) return {uyari:'Önceki ay için bulutta kayıt bulunamadı.'};
+          veri = belge.data();
+          kaynak = 'Bulut';
+          if (!CANLI_TEST_MODU && yerelSenkronBilgisi(key).pending) {
+            uyari = 'Önceki aya ait gönderilmemiş düzenleme var. Buluttaki listeyi kontrol edin.';
+          }
+        } catch {
+          if (CANLI_TEST_MODU) return {uyari:'Önceki ayın bulut kaydı okunamadı.'};
+          uyari = 'Buluta ulaşılamadı. Cihazdaki listenin güncelliğini kontrol edin.';
+        }
+      }
+      if (!veri && !CANLI_TEST_MODU) veri = JSON.parse(localStorage.getItem(key) || 'null');
+      if (!veri?.ayarlar || !donemVerisiEslesiyor(veri, yil, ay)) {
+        return {uyari:uyari || 'Önceki ay için kayıt bulunamadı.'};
+      }
+      // “Geçmişe kaydet” ile onaylanan çizelgeye öncelik ver. Tam bir
+      // önizleme ikinci seçenektir, kısmi çözüm ve çetele kullanılmaz.
+      const arsiv = veri.gecmisNobetListesi;
+      const liste = arsiv || gecmisNobetKopyasi(veri.sonucSnapshot, veri.personelListesi, yil, ay);
+      if (!liste || liste.yil !== yil || liste.ay !== ay || !Array.isArray(liste.siraliGorevler) || !liste.siraliGorevler.length ||
+          !Array.isArray(liste.kimlikler) || liste.kismiCozum) {
+        return {uyari:uyari || 'Önceki ayın günlük nöbet listesi bulunamadı.'};
+      }
+      if (!arsiv) {
+        uyari = [uyari, 'Geçmişe kaydedilmiş kesin liste yok. Nöbetçiler onaylanmamış önizlemeden alındı.'].filter(Boolean).join(' ');
+      }
+      const adet = liste.siraliGorevler.length;
+      const kimlik = new Map(liste.kimlikler.map(p => [String(p.id), aySonuKimligi(p)]));
+      if (kimlik.size !== liste.kimlikler.length) return {uyari:'Önceki ayda yinelenen kişi kimlikleri var.'};
+      const gunler = {};
+      for (const tarih of tarihler) {
+        const satir = liste.atanan?.[Number(tarih.slice(-2))];
+        gunler[tarih] = Array.from({length:adet}, (_, slot) => kimlik.get(String(satir?.[slot]))).filter(Boolean);
+      }
+      return {secim:{gunler, adet, kaynak:kaynak + (arsiv ? ' · Geçmişe kaydedilen liste' : ' · Kayıtlı önizleme')}, uyari};
+    }
+
+    // Eski bir kayıt açıldığında mevcut sonucu koru. Güncel ay sonu
+    // yanlışlıkla eski bir planın girdisi olarak kaydedilmesin.
+    async function aySonuOku(yenile = false) {
+      const donem = getYilAy(), anahtar = aySonuAnahtari(donem.yil, donem.ay);
+      if (aySonu?.anahtar !== anahtar) aySonu = {anahtar};
+      const durum = aySonu;
+      if (!personelListesi.length || donem.yil < 1000 || !Number.isInteger(donem.ay)) {
+        aySonuGoster();
+        return;
+      }
+      if (durum.bekliyor || (durum.okundu && !yenile)) {
+        aySonuGoster();
+        return durum.bekliyor;
+      }
+      durum.bekliyor = aySonuKaynakOku(donem)
+        .catch(() => ({uyari:'Önceki ayın nöbet listesi okunamadı.'}))
+        .then(kayit => {
+          if (durum !== aySonu || anahtar !== aySonuAnahtari(getYilAy().yil, getYilAy().ay)) return;
+          durum.kayit = kayit;
+          durum.okundu = true;
+          durum.bekliyor = null;
+          if (kayit.secim && !durum.secim?.elle && !hesaplananListe && !aktifPlanKontrati) durum.secim = kayit.secim;
+          aySonuGoster();
+        });
+      aySonuGoster();
+      return durum.bekliyor;
+    }
+
+    function aySonuOzet(secim) {
+      const {gunler, eslesmeyen} = aySonuEsle(secim);
+      const beklenen = secim?.adet || gorevler.length || Number(document.getElementById('inp-gunluk').value);
+      const eksik = Object.values(gunler).some(k => !k.length || k.length < beklenen);
+      const uyari = [
+        !secim?.elle && aySonu?.kayit?.uyari,
+        eslesmeyen.length ? `Eşleşmeyen kişiler • ${eslesmeyen.join(', ')}` : '',
+        eksik ? 'Eksik nöbetçileri aşağıdan ekleyebilirsiniz.' : ''
+      ].filter(Boolean).join(' ');
+      return {gunler, beklenen, uyari};
+    }
+
+    function aySonuSeciminiUygula(secim, elle) {
+      const eski = JSON.stringify(aySonuIstekAlanlari());
+      const degisti = JSON.stringify(aySonuIstekAlanlari(secim)) !== eski;
+      if (elle && degisti && hesaplananListe &&
+          !confirm('Bu değişiklik mevcut önizlemeyi sıfırlar. Önceki ayın kaydı korunur. Devam edilsin mi?')) {
+        aySonuGoster();
+        return;
+      }
+      aySonu.secim = secim;
+      if (degisti) hedefleriBayatIsaretle('Önceki ayın son nöbetçileri değişti.');
+      aySonuGoster();
+      if (elle) kaydet();
+    }
+
+    function aySonuPlanSecimi() {
+      return (!aySonu?.secim?.elle && aySonu?.kayit?.secim) || aySonu?.secim;
+    }
+
+    async function aySonuPlanlamayaHazir(liste, yalnizKapasite = false) {
+      const {yil, ay} = getYilAy(), anahtar = aySonuAnahtari(yil, ay), yukleme = _yuklemeSayaci;
+      const araGun = Number(document.getElementById('inp-aragun').value || 2);
+      if (!(araGun > 0)) return true;
+      await aySonuOku(!aySonu?.secim?.elle);
+      if (yukleme !== _yuklemeSayaci || aySonu?.anahtar !== anahtar ||
+          anahtar !== aySonuAnahtari(getYilAy().yil, getYilAy().ay)) return false;
+      const secim = aySonuPlanSecimi();
+      const {gunler, uyari} = aySonuOzet(secim);
+      const panel = document.getElementById('ay-sonu-' + currentStep);
+      if (yalnizKapasite && JSON.stringify(aySonuIstekAlanlari(secim)) !== JSON.stringify(aySonuIstekAlanlari())) {
+        if (panel) panel.open = true;
+        alert('Önceki ayın son nöbetçileri değişti. Kapasiteyi doğrulamadan önce hedefleri yeniden hesaplayın.');
+        return false;
+      }
+      if (liste && uyari) {
+        const ozet = Object.entries(gunler).map(([gun, kisiler]) =>
+          aySonuEtiket(gun) + ' · ' + (kisiler.map(p => p.ad).join(', ') || 'Kimse seçilmedi')).join('\n');
+        if (!confirm(`${uyari}\n\n${ozet}\n\nYalnızca bu kişiler için ay geçişi kontrol edilerek devam edilsin mi? İptal ile son nöbetçileri düzenleyebilirsiniz.`)) {
+          if (panel) { panel.open = true; panel.scrollIntoView?.({block:'center'}); }
+          return false;
+        }
+      }
+      if (secim && secim !== aySonu.secim) aySonuSeciminiUygula(secim, false);
+      const hatalar = aySonuCakismalari(manuelAtamalar, araGun);
+      if (hatalar.length) {
+        alert('Sabit atamaları veya önceki ayın son nöbetçilerini kontrol edin.\n\n' + hatalar.join('\n'));
+        if (panel) panel.open = true;
+        return false;
+      }
+      return true;
+    }
+
+    function aySonuGoster() {
+      const panel = document.getElementById('ay-sonu-' + currentStep);
+      if (!panel) return;
+      panel.hidden = !personelListesi.length;
+      if (panel.hidden) return;
+      const durum = aySonu;
+      if (durum.bekliyor) {
+        panel.innerHTML = '<summary>Önceki ayın son iki günü okunuyor…</summary>';
+        return;
+      }
+      const secim = aySonuPlanSecimi();
+      const {gunler, beklenen, uyari} = aySonuOzet(secim);
+      const adlar = cizelgePersonelAdlari(), tarihler = Object.keys(gunler);
+      const farkli = JSON.stringify(aySonuIstekAlanlari(secim)) !== JSON.stringify(aySonuIstekAlanlari());
+      const mesaj = [farkli && 'Önceki ayın kaydı farklı. Yeni atamalarda aşağıdaki güncel kayıt kullanılacak.', uyari].filter(Boolean).join(' ');
+      const ozet = tarihler.map(t => `${aySonuEtiket(t)} · ${gunler[t].length}/${beklenen}`).join('　');
+      const guncel = () => durum === aySonu && durum.anahtar === aySonuAnahtari(getYilAy().yil, getYilAy().ay);
+      const kisiler = [...personelListesi].sort((a,b) => String(a.ad).localeCompare(String(b.ad), 'tr'));
+      const ad = p => escapeHtml(adlar.get(String(p.id)));
+      const araGun = Number(document.getElementById('inp-aragun').value || 2);
+      panel.innerHTML = `<summary>Önceki ayın son iki günü　${ozet}
+        ${mesaj ? '<span class="uyari"> · Kontrol edin</span>' : ''}</summary>
+        <div class="help mt-2">${escapeHtml(secim?.kaynak || 'Nöbetçileri seçin')} · Ara gün kuralı ${araGun} gün.
+          Değişiklikler yalnızca bu ayın planına uygulanır.</div>
+        ${mesaj ? `<div class="uyari mt-2">${escapeHtml(mesaj)}</div>` : ''}
+        <div class="gunler">${tarihler.map((t, i) => `<div>
+          <label><strong>${aySonuEtiket(t)}</strong>
+            <select data-gun="${i}"><option value="">Nöbetçi ekle…</option>
+              ${kisiler.map((p,j) => gunler[t].includes(p) ? '' : `<option value="${j}">${ad(p)}</option>`).join('')}
+            </select>
+          </label>
+          <div class="flex gap-1 flex-wrap">${gunler[t].map((p, j) => `<button type="button" class="nobetci"
+            data-gun="${i}" data-sil="${j}" aria-label="${ad(p)} seçimini kaldır">${ad(p)} ×</button>`).join('')}</div>
+          </div>`).join('')}</div>
+        <button type="button" class="btn btn-sm btn-secondary">Önceki ayın kaydını yeniden getir</button>`;
+      const duzenle = (t, liste) => {
+        if (!guncel() || durum.bekliyor) return;
+        const gunlerYeni = Object.fromEntries(tarihler.map(k => [k, (k === t ? liste : gunler[k]).map(aySonuKimligi)]));
+        aySonuSeciminiUygula({gunler:gunlerYeni, adet:beklenen, elle:true, kaynak:'Elle düzenlendi'}, true);
+      };
+      panel.querySelectorAll('select').forEach(el => {
+        el.onchange = () => {
+          const t = tarihler[el.dataset.gun];
+          if (el.value !== '') duzenle(t, [...gunler[t], kisiler[Number(el.value)]]);
+        };
+      });
+      panel.querySelectorAll('.nobetci').forEach(el => {
+        el.onclick = () => {
+          const t = tarihler[el.dataset.gun];
+          duzenle(t, gunler[t].filter((_, j) => j !== Number(el.dataset.sil)));
+        };
+      });
+      panel.querySelector('.btn').onclick = async () => {
+        if (!guncel()) return;
+        await aySonuOku(true);
+        if (!guncel()) return;
+        if (durum.kayit?.secim) aySonuSeciminiUygula(durum.kayit.secim, true);
+        else alert(durum.kayit?.uyari || 'Önceki ayın kaydı bulunamadı. Seçiminiz korundu.');
+      };
+    }
+
     function gecmisNobetKopyasi(snapshot, personeller, yil, ay) {
       if (!snapshot?.atanan || snapshot.kismiCozum || !Array.isArray(snapshot.siraliGorevler) ||
           !Array.isArray(personeller) || personeller.some(p => p?.id == null)) return null;
@@ -16104,6 +16493,7 @@
       const {yil, ay} = getYilAy();
       const gunSayisi = getGunSayisi(yil, ay);
       if (!sonListeDonemiHazir(yil, ay)) return alert('Önce dönem yüklemesinin veya devam eden hesabın bitmesini bekleyin.');
+      if (aySonu?.bekliyor) return alert('Önceki ayın son nöbetleri okunuyor. Lütfen okuma bitince tekrar deneyin.');
       if (!gorevler.length || gorevler.length !== Number(document.getElementById('inp-gunluk').value) ||
           !personelListesi.length || personelListesi.some(p => !normalizeAd(p.ad))) {
         return alert('Önce bu ayın görev sütunlarını ve personel adlarını tamamlayın.');
@@ -16363,6 +16753,13 @@
         if (!cizelgeSonucSnapshotGeriYukle({
           surum:1, girdiImzasi:imza, atanan:taslak, siraliGorevler:sutunlar, elleDuzenlendi:true
         }, yil, ay)) return alert('Çizelge doğrulanamadı. Mevcut liste korundu.');
+        // Yalnız uygulanan yeni listenin imzasına denetimde kullanılan
+        // son iki günü ekle. Taslağı incelemek önceki sonucu değiştirmez.
+        if (aySonu && aySonu.secim !== aySonuPlanSecimi()) {
+          aySonu.secim = aySonuPlanSecimi();
+          hesaplananListe._girdiImzasi = aktifCozumIstekImzasi = cozumGirdiImzasiOlustur();
+          aySonuGoster();
+        }
         hazirlikKismiCozumOnayi = null;
         devirListesi = [];
         gunTipiDegisimKayitlari = [];
@@ -17068,6 +17465,7 @@
         gorevKotaOverrides,
         devirListesi,
         sonucSnapshot: cizelgeSonucSnapshotOlustur(),
+        ...(aySonu?.anahtar === aySonuAnahtari(yil, ay) && aySonu.secim ? { aySonuSecimi: aySonu.secim } : {}),
         ...(gecmisNobetListesi?.yil === yil && gecmisNobetListesi.ay === ay ? {gecmisNobetListesi} : {}),
         ayarlar: {
           yil: String(yil),
@@ -17266,6 +17664,7 @@
 
     async function yukle(secenekler = {}) {
       portalIzlemeyiDurdur();
+      aySonu = null;
       gecmisNobetListesi = null;
       oncekiNobetTaslagi = null;
       const yuklemeId = ++_yuklemeSayaci;
@@ -17424,6 +17823,9 @@
       if (saved) {
         try {
           const data = JSON.parse(saved);
+          if (data.aySonuSecimi?.gunler) {
+            aySonu = {anahtar:aySonuAnahtari(yil, ay), secim:data.aySonuSecimi};
+          }
           if (data.gecmisNobetListesi?.yil === yil && data.gecmisNobetListesi.ay === ay) {
             gecmisNobetListesi = data.gecmisNobetListesi;
           }
@@ -17789,7 +18191,7 @@
     });
     document.addEventListener('change', event => {
       if (!veriYuklendi || donemDegistiriliyor || !event.target?.matches?.('input, select, textarea')) return;
-      if (event.target.closest('#yillik-denge, #portal-modal, #son-liste, #calisma-liste, #calisma-plan')) return;
+      if (event.target.closest('.ay-sonu, #yillik-denge, #portal-modal, #son-liste, #calisma-liste, #calisma-plan')) return;
       if (['inp-yil', 'inp-ay', 'kadro-tam-liste'].includes(event.target.id) || event.target.type === 'file') return;
       kaydet();
     });

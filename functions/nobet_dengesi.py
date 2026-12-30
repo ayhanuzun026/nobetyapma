@@ -1,6 +1,46 @@
-"""Aylık ek nöbet sırası ve aynı kişiye yığılan görevlerin maliyeti."""
+"""Aylık saat yükü, ek nöbet sırası ve aynı kişiye yığılan görevlerin maliyeti."""
 
 from utils import canonicalize_role_name
+
+
+def saat_yuku_cezalari(model, h, saatler, arz, bantlar, sinirlar, alt_sinirlar, agirlik, adim):
+    """Dar saat bandı herkes için tutmadığında da uç yükleri azalt.
+
+    Birim, kullanılan saatlerin ortak bölenidir. Varsayılan saatlerde
+    ilk 8 saatlik sapmadan sonraki her 8 saat dört kat maliyetlidir.
+    En ağır günün birden çok türü varsa (ör. özel gün ve cumartesi)
+    aynı havuzdan sayılır. Elle girilmiş ve kilitli günler yerinde kalır.
+    """
+    kullanilan = {tip: saat for tip, saat in saatler.items() if arz[tip]}
+    if len(set(kullanilan.values())) < 2:
+        return []
+    en_agir = max(kullanilan.values())
+    agir_tipler = [tip for tip, saat in kullanilan.items() if saat == en_agir]
+    adaylar = [pid for pid in sinirlar if (pid, 'saat') in bantlar]
+    uygun = {pid for pid in adaylar if any(sinirlar[pid][tip] for tip in agir_tipler)}
+    payda = sum(agirlik[pid] for pid in uygun)
+    agir_arz = sum(arz[tip] for tip in agir_tipler) - sum(
+        alt_sinirlar[pid][tip] for pid in sinirlar if pid not in uygun for tip in agir_tipler
+    )
+    cezalar = []
+    for pid in adaylar:
+        alt, ust = (s // adim for s in bantlar[pid, 'saat'])
+        yuk = sum((saat // adim) * h[pid, tip] for tip, saat in kullanilan.items())
+        tavan = max(alt, sinirlar[pid]['saat'] // adim)
+        fark = model.NewIntVar(0, tavan, f'saat_sapma_{pid}')
+        model.Add(fark >= yuk - ust)
+        model.Add(fark >= alt - yuk)
+        uc = model.NewIntVar(0, tavan, f'saat_uc_{pid}')
+        model.Add(uc >= fark - 1)
+        cezalar.extend([fark, 3 * uc])
+        if pid in uygun and payda:
+            # Kişinin ağırlığına düşen pay yukarı yuvarlanır. Sınırı
+            # aşmak gerektiğinde görev boş kalmaz, yalnızca puan düşer.
+            hak = (agir_arz * agirlik[pid] + payda - 1) // payda
+            fazla = model.NewIntVar(0, sinirlar[pid]['toplam'], f'agir_gun_fazla_{pid}')
+            model.Add(fazla >= sum(h[pid, tip] for tip in agir_tipler) - hak)
+            cezalar.append(2 * fazla)
+    return cezalar
 
 
 def tercih_puani(oncelikli, otomatik, gun_sayisi, yukler, slot_sayisi, besinci=None):

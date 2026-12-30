@@ -131,6 +131,33 @@ test('October summary counts holiday hours and exempts a day only for groups all
   assert.deepEqual(clone(app.run('GUN_TIPLERI.map(getSaatDeger)')), [0, 12, 16, 24, 16]);
 });
 
+test('Şubat önizlemesi kayar haftayı ve izin tercihlerini güncel atamalardan sayar', () => {
+  const app = browser(cloud());
+  app.element('inp-yil').value = '2027';
+  app.element('inp-ay').value = '2';
+  app.element('inp-aragun').value = '2';
+  const html = app.run(`
+    personelListesi = [
+      {id:1, ad:'<P1>', nobetIzinleri:[1, 11, 15, 19], mazeretler:[14]},
+      {id:2, ad:'P2', yillikIzinler:[8, 9, 10], nobetIzinleri:[9, 3]},
+    ];
+    aySonu = {anahtar:aySonuAnahtari(2027, 2), secim:{gunler:{'2027-01-31':[aySonuKimligi(personelListesi[1])]}}};
+    resmiTatiller = [{gun:4, tip:'cmt'}];
+    yerlesimOzetHtml({1:{gunler:[10,7,7,4,24]},2:{gunler:[5,12]}},2027,2,cizelgePersonelAdlari());
+  `);
+  assert.match(html, /7 günde 3 veya daha fazla nöbet alan 1 kişi/);
+  assert.match(html, /Nöbet izni öncesi 1\/2 talep karşılandı/);
+  assert.match(html, /&lt;P1&gt; \(4, 7, 10\)/);
+  assert.doesNotMatch(html, /<P1>/);
+  assert.match(html, /ardından pazar<\/th><td>1<\/td><td>.*\(4–7\)/);
+  assert.match(html, /P2 \(5 Cuma, izin başlangıcı 8\)/);
+  assert.match(html, /18\. gün nöbet, 19\. gün izin/);
+  assert.match(html, /değerlendirme dışı kalan talepler<\/th><td>3<\/td>/);
+  assert.match(html, /3\. gün, ay başı dinlenmesi/);
+  assert.match(html, /daha kısa aralık<\/th><td>2<\/td>/);
+  assert.match(html, /daha uzun aralık<\/th><td>1<\/td><td>.*\(10–24\)/);
+});
+
 test('Hedefler eksiksiz rol günlerini kişi bazında gösterir, kapasiteye ve elle girilen kotalara dokunmaz', async () => {
   const app = browser(cloud());
   app.element('inp-yil').value = '2027';
@@ -1138,6 +1165,121 @@ test('history writes cannot survive in the browser after the cloud refuses the c
   assert.equal(pc2.run('hesaplananListe'),null);
   await pc2.run('yukle({yil:2026,ay:10})');
   assert.equal(pc2.run('gecmisNobetListesi'),null);
+});
+
+test('Ay sonu, önceki ayın kesin listesini doğru kadroyla eşler ve değişiklikleri yeni ayla sınırlar', async () => {
+  const onceki = `users/${UID}/months/2027_1`;
+  const yeni = `users/${UID}/months/2027_2`;
+  const arsiv = {yil:2027, ay:1, siraliGorevler:[{id:2},{id:1}],
+    kimlikler:[{id:'M',ad:'Eski soyadı',sicil:'092'}, {id:2,ad:'İSMAİL'}, {id:3,ad:'Can'}, {id:4,ad:'Nil'}],
+    atanan:{29:{0:'M',1:2}, 30:{0:2,1:'M'}, 31:{0:4,1:3}}};
+  const oncekiVeri = {ayarlar:{yil:'2027',ay:'1'},gecmisNobetListesi:arsiv,
+    personelListesi:arsiv.kimlikler,sonucSnapshot:{...arsiv,atanan:{30:{0:4,1:3},31:{0:2,1:'M'}}}};
+  const kadro = [{id:4,ad:'Başka biri'}, {id:'X',ad:'Yeni soyadı',sicil:'092'},
+    {id:'7',ad:'Nil'}, {id:2.5,ad:'İsmail'}, {id:6,ad:'Can'}];
+  const server = cloud({[onceki]:oncekiVeri,[yeni]:{...monthData(),ayarlar:{yil:'2027',ay:'2',gunluk:2,aragun:2},
+    personelListesi:kadro,gorevler:[{id:1,ad:'A'},{id:2,ad:'B'}]}});
+  const app = browser(server);
+  await app.run('yukle({yil:2027,ay:2})');
+  await app.run('aySonuOku()');
+  const secim = {'2027-01-30':[2.5,'X'],'2027-01-31':[6,'7']};
+  assert.deepEqual(clone(app.run('JSON.parse(cozumGirdiImzasiOlustur()).oncekiAyNobetleri')), secim);
+  assert.ok(server.reads.some(r=>r.path===onceki && r.options?.source==='server'));
+  assert.match(app.element('ay-sonu-4').innerHTML, /30 Ocak 2027.*31 Ocak 2027/);
+  assert.match(app.element('ay-sonu-4').innerHTML,/Yeni soyadı/);
+  app.run('confirm = () => {throw Error("Ek onay istenmemeli")};');
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),true);
+  for (const [araGun, pid, gun, engel] of [[2,2.5,1,true],[2,2.5,2,false],[2,6,1,true],
+      [2,6,2,true],[2,6,3,false],[1,6,1,true],[1,6,2,false],[0,6,1,false],[2,4,1,false]]) {
+    assert.equal(app.run(`ortoolsOnKontrolYap(28,${araGun},[{personelId:${pid},gun:${gun},gorevIdx:0}],{sonListe:true}).kritik.length`), Number(engel));
+  }
+  app.run("manuelAtamalar = [{gun:2,personelId:6,gorevIdx:0}]");
+  assert.equal(await app.run('aySonuPlanlamayaHazir(false)'),false);
+  assert.match(app.alerts.at(-1),/Can.*31 Ocak 2027.*2 Şubat/);
+  app.run(`manuelAtamalar = [];
+    aktifPlanHash = 'eski';
+    aySonuSeciminiUygula({elle:true,adet:2,gunler:{'2027-01-31':[{id:4,ad:'Başka biri'}]}},true)`);
+  assert.equal(app.run('aktifPlanHash'),null);
+  assert.equal(await app.run('kaydetDonem(2027,2,true)'),true);
+  assert.deepEqual(server.docs.get(onceki),oncekiVeri);
+  assert.equal(server.writes.some(w=>w.path===onceki),false);
+  const pc = browser(server);
+  await pc.run('yukle({yil:2027,ay:2})');
+  await pc.run('aySonuOku()');
+  assert.deepEqual(clone(pc.run('aySonuIstekAlanlari().oncekiAyNobetleri')),{'2027-01-31':[4]});
+  pc.run('confirm = () => false');
+  assert.equal(await pc.run('aySonuPlanlamayaHazir(true)'),false);
+  assert.equal(pc.element('ay-sonu-4').open,true);
+  pc.auth.currentUser.uid='other';
+  assert.deepEqual(clone(pc.run('aySonuIstekAlanlari()')),{});
+});
+
+test('Ay sonu yıl ve artık yıl geçişlerini, çakışan sicilleri, eksik ve çevrimdışı kayıtları denetler', async () => {
+  const path = `users/${UID}/months/2026_12`;
+  const liste = {ayarlar:{yil:'2026',ay:'12'}, personelListesi:[{id:'1',ad:'Deniz',sicil:'110'},{id:2,ad:'Mert'}],
+    sonucSnapshot:{siraliGorevler:[{id:12}],atanan:{30:{0:'1'},31:{0:2}}}};
+  const server = cloud({[path]:liste});
+  const app = browser(server,{[`nobet_v2_${UID}_2026_12`]:JSON.stringify(liste)});
+  app.run(`document.getElementById('inp-yil').value='2027'; document.getElementById('inp-ay').value='1';
+    currentStep = 6; personelListesi = [{id:1,ad:'Deniz',sicil:'111'}, {id:4,ad:'Mert'}, {id:5,ad:'Mert'}];
+    confirm = () => false;`);
+  assert.deepEqual(clone(app.run('aySonuTarihleri({yil:2028,ay:3})')),['2028-02-28','2028-02-29']);
+  assert.deepEqual(clone(app.run('aySonuTarihleri({yil:2027,ay:3})')),['2027-02-27','2027-02-28']);
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),false);
+  assert.deepEqual(clone(app.run('aySonuIstekAlanlari()')),{});
+  assert.match(app.element('ay-sonu-6').innerHTML,/Eşleşmeyen kişiler.*Deniz, Mert/);
+  app.run(`personelListesi.pop(); personelListesi[0].sicil='110'`);
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),false);
+  assert.match(app.element('ay-sonu-6').innerHTML,/onaylanmamış önizlemeden/);
+  app.run('confirm = () => true');
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),true);
+  assert.deepEqual(clone(app.run('aySonuIstekAlanlari().oncekiAyNobetleri')),{'2026-12-30':[1],'2026-12-31':[4]});
+  app.run('aySonu=null; confirm = () => false');
+  server.docs.get(path).sonucSnapshot.kismiCozum=true;
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),false);
+  assert.deepEqual(clone(app.run('aySonuIstekAlanlari()')),{});
+  server.failReads.add(path);
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),false);
+  assert.match(app.element('ay-sonu-6').innerHTML,/Buluta ulaşılamadı/);
+  app.run(`document.getElementById('inp-ay').value='2'`);
+  assert.deepEqual(clone(app.run('aySonuIstekAlanlari()')),{});
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),false);
+  app.run('confirm = () => true');
+  assert.equal(await app.run('aySonuPlanlamayaHazir(true)'),true);
+  assert.equal(server.writes.length,0);
+});
+
+test('Ay sonu yeniden açılışta mevcut sonucu korur ve hesaplamadan önce başka cihazdaki değişikliği alır', async () => {
+  const donem = `users/${UID}/months/2027_2`, kaynak = `users/${UID}/months/2027_1`;
+  const personelListesi = [1,2,3].map(id => ({id,ad:'Kişi '+id}));
+  const gorevler=[{id:'A',ad:'Gece'}];
+  const onceki={ayarlar:{yil:'2027',ay:'1'},gecmisNobetListesi:{yil:2027,ay:1,
+    kimlikler:personelListesi,siraliGorevler:gorevler,atanan:{30:{0:1},31:{0:2}}}};
+  const server = cloud({[kaynak]:onceki,[donem]:{...monthData(),ayarlar:{yil:'2027',ay:'2',gunluk:1,aragun:2},
+    personelListesi,gorevler}});
+  const pc1 = browser(server);
+  await pc1.run('yukle({yil:2027,ay:2})');
+  await pc1.run('aySonuOku()');
+  await pc1.run(`hesaplananListe = {siraliGorevler:gorevler, _girdiImzasi:cozumGirdiImzasiOlustur(),
+    atanan:Object.fromEntries(Array.from({length:28},(_,i)=>[i+1,{0:1+((i+2)%3)}]))};
+    kaydetDonem(2027,2,true)`);
+  assert.ok(server.docs.get(donem).sonucSnapshot);
+  server.docs.get(kaynak).gecmisNobetListesi.atanan[31][0]=3;
+  const pc2=browser(server);
+  await pc2.run('yukle({yil:2027,ay:2})');
+  await pc2.run('aySonuOku()');
+  assert.equal(pc2.run('cozumGecerliMi()'),true);
+  assert.match(pc2.element('ay-sonu-4').innerHTML,/kaydı farklı/);
+  assert.match(pc2.run('aySonuAtamaUyarisi([{gun:2,personelId:3}])'),/31 Ocak 2027/);
+  assert.equal(pc2.run('aySonuAtamaUyarisi([{gun:2,personelId:2}])'),'');
+  assert.deepEqual(clone(pc2.run('aySonuIstekAlanlari().oncekiAyNobetleri')),{'2027-01-30':[1],'2027-01-31':[2]});
+  server.docs.get(kaynak).gecmisNobetListesi.atanan[30][0]=2;
+  assert.equal(await pc2.run('aySonuPlanlamayaHazir(false, true)'),false);
+  assert.equal(pc2.run('cozumGecerliMi()'),true);
+  assert.equal(await pc2.run('aySonuPlanlamayaHazir(true)'),true);
+  assert.deepEqual(clone(pc2.run('aySonuIstekAlanlari().oncekiAyNobetleri')),{'2027-01-30':[2],'2027-01-31':[3]});
+  assert.equal(pc2.run('cozumGecerliMi()'),false);
+  assert.equal(server.writes.some(w=>w.path===kaynak),false);
 });
 
 test('monthly leave, fixed days and quota overrides reset while fairness settings persist', async () => {

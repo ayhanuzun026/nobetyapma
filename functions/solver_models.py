@@ -68,6 +68,18 @@ class SolverPersonel:
     besinci_nobet_yuku: Optional[int] = None
     # Eşit yüzdelerde son 5+ nöbetli aydan beri geçen süre (1–12 ay).
     son_besinci_nobet_ay_farki: Optional[int] = None
+    # Takvim günü ile tatil nedeniyle değişebilen saat tipi birbirinden ayrı.
+    ayin_ilk_hafta_gunu: Optional[int] = None  # Pazartesi = 0
+    # İçinde bulunulan ayın 1. gününe göre önceki ayın son iki günü -1 ve 0.
+    # Bunlar bu ayın izin, mazeret, görev veya saat toplamlarına eklenmez.
+    onceki_ay_nobetleri: Set[int] = field(default_factory=set)
+
+    def ay_basi_dinlenmede(self, gun: int, ara_gun: int) -> bool:
+        return bool(self.onceki_ay_nobetleri) and gun - max(self.onceki_ay_nobetleri) <= ara_gun
+
+    def gun_musait(self, gun: int, ara_gun: int, mazeret_onayli: bool = False) -> bool:
+        """Mazeret onayı ay sınırındaki dinlenme zorunluluğunu kaldırmaz."""
+        return (mazeret_onayli or gun not in self.mazeret_gunleri) and not self.ay_basi_dinlenmede(gun, ara_gun)
 
 
 def kisit_nobet_araligi(kisit):

@@ -1691,6 +1691,47 @@ async function sonListeEkrani(t, cozum = true) {
   return p;
 }
 
+portalTest('Ay sonu nöbetçileri cihazdan okunur, elle tamamlanır, hedef ile kapasiteye taşınır', async t => {
+  const p = await sonListeEkrani(t,false);
+  const onceki = await p.evaluate(async () => {
+    const onceki = JSON.stringify({ayarlar:{yil:'2027',ay:'1'},gecmisNobetListesi:{
+      yil:2027,ay:1,kimlikler:personelListesi.map(aySonuKimligi),siraliGorevler:gorevler,
+      atanan:{30:{0:4,1:5,2:6},31:{0:1,1:2}}}});
+    localStorage.setItem(getStorageKey('LOCAL',2027,1),onceki);
+    await aySonuOku(true);
+    return onceki;
+  });
+  const panel = p.locator('#ay-sonu-6');
+  assert.match(await panel.locator('summary').textContent(),/31 Ocak 2027 · 2\/3/);
+  await panel.locator('summary').click();
+  const son = panel.locator('select[data-gun="1"]');
+  await son.selectOption({label:'Kişi 3'});
+  assert.equal(await panel.locator('.nobetci').count(),6);
+  assert.equal(await panel.locator('.uyari').count(),0);
+  assert.equal(await p.evaluate(()=>kayitOku().aySonuSecimi.elle),true);
+  const beklenen={'2027-01-30':[4,5,6],'2027-01-31':[1,2,3]};
+  assert.deepEqual(await p.evaluate(()=>aySonuIstekAlanlari().oncekiAyNobetleri),beklenen);
+  await panel.locator('button[aria-label="Kişi 2 seçimini kaldır"]').click();
+  assert.match(await panel.locator('summary').textContent(),/Kontrol edin/);
+  await son.selectOption({label:'Kişi 2'});
+  assert.deepEqual(await p.evaluate(async () => {
+    await yukle({yil:2027,ay:2});
+    await aySonuOku();
+    const istekler = [];
+    authFetch = async (_url,opts) => {
+      istekler.push(JSON.parse(opts.body).oncekiAyNobetleri);
+      return {ok:true,json:async()=>({basari:true,hedefler:[]})};
+    };
+    await hedefHesaplaOrtools();
+    hazirlikKapasiteKontrolEt = async istek=>{istekler.push(istek.oncekiAyNobetleri)};
+    await listeOlusturOrtools(2027,2,28,2,3,'kapasite');
+    return istekler;
+  }),[beklenen,beklenen]);
+  assert.equal(await p.evaluate(()=>localStorage.getItem(getStorageKey('LOCAL',2027,1))),onceki);
+  await p.setViewportSize({width:390,height:840});
+  await gorunum(p,'ay-sonu',390,'#ay-sonu-6');
+});
+
 const sonHucre = (gun,slot) => `#son-izgara button[data-gun="${gun}"][data-slot="${slot}"]`;
 const sonAc = '#son-liste-ac button:first-of-type';
 const sonExcel = '#son-liste-ac button:last-of-type';

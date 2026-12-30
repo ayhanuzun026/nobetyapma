@@ -392,7 +392,7 @@ class GunIskeletPlanlayici:
         personel = self.personeller.get(pid)
         if personel is None:
             return False
-        if gun in personel.mazeret_gunleri:
+        if not personel.gun_musait(gun, self.ara_gun):
             return False
         if not self._gun_kapasitesi_var_mi(gun, [pid]):
             return False

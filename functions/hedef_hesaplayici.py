@@ -23,7 +23,8 @@ from ekip_destegi import (
     KVC_GUNLUK_SINIR, ekip_destek_puani, ekip_gruplari, kvc_gunluk_sinirlari,
     kvc_sabit_atama_hatasi, kvc_uyeleri,
 )
-from nobet_dengesi import besinci_nobet_tercihi, gorev_yuku_cezasi, tercih_puani
+from nobet_dengesi import besinci_nobet_tercihi, gorev_yuku_cezasi, saat_yuku_cezalari, tercih_puani
+from yerlesim_tercihleri import yerlesim_cezalari
 
 # Lazy import for ortools (Firebase deploy timeout fix) — thread-safe
 import threading
@@ -741,7 +742,7 @@ class HedefHesaplayici:
             p.musait_gunler = set()
             onayli_gunler = manuel_mazeret_onayli_gunler.get(p.id, set())
             for g, tip in self.gun_tipleri.items():
-                if g not in p.mazeret_gunleri or g in onayli_gunler:
+                if p.gun_musait(g, self.ara_gun, g in onayli_gunler):
                     p.musait_tipler[tip] += 1
                     p.musait_gunler.add(g)
 
@@ -853,9 +854,8 @@ class HedefHesaplayici:
                     pid: [
                         slot_idx for slot_idx in slot_list
                         if (
-                            (
-                                gun not in self.personeller[pid].mazeret_gunleri
-                                or (pid, gun, slot_idx) in manual_override_slots
+                            self.personeller[pid].gun_musait(
+                                gun, self.ara_gun, (pid, gun, slot_idx) in manual_override_slots
                             )
                             and role_allowed(pid, self._rol_adi(self.gorevler[slot_idx]), gun)
                         )
@@ -1233,6 +1233,8 @@ class HedefHesaplayici:
             if len(tekil_manuel_gunler) != len(manuel_gunler[pid]):
                 return engel(f"Aynı kişiye aynı gün birden fazla manuel görev atanmış: {p.ad}")
             for atama in manuel_atama_map[pid]:
+                if p.ay_basi_dinlenmede(atama.gun, self.ara_gun):
+                    return engel(f"{p.ad} için {atama.gun}. gün önceki ayın son nöbetiyle çakışıyor.")
                 if atama.gun not in p.mazeret_gunleri:
                     continue
                 if not getattr(atama, 'mazeret_onayli', False):
@@ -1657,6 +1659,7 @@ class HedefHesaplayici:
         # çözüm üretir ve istatistikteki diğer adalet cezaları belirleyici
         # olur. Kilitli hedefler kullanıcı kararı olduğu için bu dengeden
         # etkilenmez.
+        tek_sinif_cezalari = []
         for p in self.personel_listesi:
             pid = p.id
             if pid in kilitli_ids or bool(getattr(p, 'esitlemeden_muaf', False)):
@@ -1687,6 +1690,7 @@ class HedefHesaplayici:
             model.AddBoolOr([iki_ve_uzeri.Not(), wd_var]).OnlyEnforceIf(wd_eksik.Not())
             penalties.append(we_eksik * 1500)
             penalties.append(wd_eksik * 1500)
+            tek_sinif_cezalari.extend([we_eksik, wd_eksik])
 
         birlikte_gunler = []
         oncelikli_gruplar, otomatik_gruplar = [], []
@@ -1762,6 +1766,14 @@ class HedefHesaplayici:
                     oncelikli_gruplar.append(kural.birlikte_puani(model, sayi, len(grup_sayilari)))
                 else:
                     otomatik_gruplar.append(sayi)
+
+        # Son çözüm gün türlerini sabit tutabilir. İzin isteklerini ve
+        # haftalık yığılmaları gün türleri belirlenirken de değerlendir.
+        tarih_cezalari = []
+        if self.kurum_profili == 'genel':
+            for p in self.personel_listesi:
+                tarih_cezalari.extend(yerlesim_cezalari(model, p, kisi_gun, self.gun_tipleri))
+            penalties.append(2_000 * sum(tarih_cezalari))
 
         # --- 6. ÇÖZÜM ---
         # Toplam ve hafta dengesi sağlandıktan sonra, seçilen grup
@@ -1867,15 +1879,27 @@ class HedefHesaplayici:
                         aday.Add(sapma >= 2 * fark - self.toplam_slot)
                         aday.Add(sapma >= -2 * fark - self.toplam_slot)
                         hafta_sapmalari.append(sapma)
-                if hafta_sapmalari:
+                saat_sapmalari = saat_yuku_cezalari(
+                    aday, h, self.saat, self.tip_slotlari, bantlar, person_dimension_bounds,
+                    person_dimension_lower, agirlik_map, saat_adimi,
+                ) if self.kurum_profili == 'genel' else []
+                if hafta_sapmalari or saat_sapmalari:
                     ipucu_aktar(aday, solver)
-                    hafta_amaci = sum(hafta_sapmalari)
-                    aday.Minimize(hafta_amaci)
-                    hafta_solver, hafta_status = coz(aday, max(2, sure * 0.35))
+                    # Oransal fark bir nöbet için toplam slot sayısı ölçeğinde.
+                    # Saat ve hafta sonu maliyetini aynı geçişte iyileştir.
+                    denge = 8 * sum(hafta_sapmalari)
+                    if saat_sapmalari:
+                        denge += self.toplam_slot * (
+                            4 * sum(saat_sapmalari) + 48 * sum(tek_sinif_cezalari)
+                            + sum(tarih_cezalari)
+                            - 24 * sum(oncelikli_gruplar) - 2 * sum(otomatik_gruplar)
+                        )
+                    aday.Minimize(denge)
+                    hafta_solver, hafta_status = coz(aday, max(2, sure * (0.65 if saat_sapmalari else 0.35)))
                     hafta_dengesi_durumu = hafta_solver.StatusName(hafta_status)
                     if hafta_status in basarili:
                         solver, status = hafta_solver, hafta_status
-                        aday.Add(hafta_amaci <= solver.Value(hafta_amaci))
+                        aday.Add(denge <= solver.Value(denge))
                 if tercih_var:
                     ipucu_aktar(aday, solver)
                     aday.Maximize(tercih_amaci)

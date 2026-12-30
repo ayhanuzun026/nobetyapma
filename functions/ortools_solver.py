@@ -11,6 +11,7 @@ from ekip_destegi import (
     kvc_gunluk_sinirlari, kvc_sabit_atama_hatasi, kvc_uyeleri,
 )
 from nobet_dengesi import gorev_yuku_cezasi, tercih_puani
+from yerlesim_tercihleri import yerlesim_cezalari
 import time
 import math
 
@@ -298,10 +299,7 @@ class NobetSolver:
             for g, tip in gun_tipleri.items():
                 # Onayli manuel mazeret atamasi, hedef ve birlikte ortak
                 # kapasite hesabinda o kisi-gunu kullanilabilir yapar.
-                if (
-                    g not in p.mazeret_gunleri
-                    or (p.id, g) in self.manual_mazeret_override_days
-                ):
+                if p.gun_musait(g, self.ara_gun, (p.id, g) in self.manual_mazeret_override_days):
                     p.musait_tipler[tip] += 1
                     p.musait_gunler.add(g)
 
@@ -932,7 +930,13 @@ class NobetSolver:
             manual_days.setdefault(pid, []).append(m.gun)
             manual_slots.setdefault((pid, m.gun), set()).add(m.slot_idx)
 
-            if m.gun in p.mazeret_gunleri and not getattr(m, "mazeret_onayli", False):
+            if p.ay_basi_dinlenmede(m.gun, self.ara_gun):
+                conflicts.append({
+                    "code": "AY_BASI_DINLENME",
+                    "mesaj": f"{p.ad} için {m.gun}. gün önceki ayın son nöbetiyle çakışıyor.",
+                    "personel_id": pid, "personel_ad": p.ad, "gun": m.gun, "gorev": role,
+                })
+            elif m.gun in p.mazeret_gunleri and not getattr(m, "mazeret_onayli", False):
                 conflicts.append({
                     "code": "MAZERET_GUNU",
                     "mesaj": f"{p.ad} mazeretli oldugu gun manuel atama almis",
@@ -1122,7 +1126,7 @@ class NobetSolver:
         p = self.personeller.get(pid)
         if p is None:
             return False
-        if gun in p.mazeret_gunleri and (pid, gun, slot_idx) not in self.manual_mazeret_override_slots:
+        if not p.gun_musait(gun, self.ara_gun, (pid, gun, slot_idx) in self.manual_mazeret_override_slots):
             return False
         if slot_idx < 0 or slot_idx >= self.slot_sayisi:
             return False
@@ -1328,7 +1332,7 @@ class NobetSolver:
 
             musait_gun_sayisi = sum(
                 1 for gun in range(1, self.gun_sayisi + 1)
-                if gun not in p.mazeret_gunleri
+                if p.gun_musait(gun, self.ara_gun)
             )
             neden_sayilari: Dict[str, int] = {}
             rol_ornekleri: Dict[str, List[str]] = {}
@@ -1337,6 +1341,9 @@ class NobetSolver:
                 nedenler = set()
                 slotlar = self.role_slots.get(role, [])
                 for gun in range(1, self.gun_sayisi + 1):
+                    if p.ay_basi_dinlenmede(gun, self.ara_gun):
+                        nedenler.add('önceki aydan dinlenme')
+                        continue
                     if gun in p.mazeret_gunleri and not any(
                         (p.id, gun, s) in self.manual_mazeret_override_slots for s in slotlar
                     ):
@@ -1657,6 +1664,8 @@ class NobetSolver:
 
             # Yapısal uygunluk (mazeret + görev/havuz/exclusive kısıtları)
             if not self._person_can_take_slot_on_day(pid, s, g, exclusive_roles, birlikte_uye_ids):
+                if p.ay_basi_dinlenmede(g, self.ara_gun):
+                    return ('ara_gun', f"{ad} (önceki ayın son nöbetinden sonra dinleniyor)")
                 if g in p.mazeret_gunleri:
                     return ('mazeret', f"{ad} (o gün izinli/mazeretli)")
                 return ('gorev_uygun_degil', f"{ad} (bu göreve uygun değil)")
@@ -2992,71 +3001,14 @@ class NobetSolver:
                     otomatik_gruplar.append(puan)
                 penalties.append((min(hedef, kural.birlikte_hedefi(hedef)) - puan) * 6000)
         
-        # S5. Homojen dağılım - Nöbetleri ay geneline yay (haftada ~1 nöbet hedefi)
-        # Mazeretler izin veriyorsa yay, vermiyorsa sıkışık tutulabilir
+        # S5. Kayan yedi günlük dönemler, kısa/uzun aralıklar ve izin tercihleri.
         for p in self.personel_listesi:
-            hedef = self.hedefler.get(p.id, {})
-            hedef_toplam = hedef.get('hedef_toplam', 0)
-
-            if hedef_toplam >= 2:
-                # İdeal aralık hesapla: ay_gunu / hedef_nobet
-                # Örn: 31 gün, 4 nöbet → ideal 7-8 gün arayla
-                ideal_aralik = self.gun_sayisi // hedef_toplam
-
-                # Ayı haftalara böl ve her haftada max 1 nöbet tercih et
-                hafta_sayisi = (self.gun_sayisi + 6) // 7  # Yukarı yuvarla
-
-                for hafta in range(hafta_sayisi):
-                    hafta_baslangic = hafta * 7 + 1
-                    hafta_bitis = min((hafta + 1) * 7, self.gun_sayisi)
-
-                    if hafta_bitis >= hafta_baslangic:
-                        hafta_gunleri = list(range(hafta_baslangic, hafta_bitis + 1))
-                        # Bu haftadaki toplam nöbet sayısı
-                        hafta_nobet = sum(
-                            x[p.id, g, s]
-                            for g in hafta_gunleri if g <= self.gun_sayisi
-                            for s in range(self.slot_sayisi)
-                        )
-                        # Haftada 1'den fazla nöbet varsa ceza
-                        fazla = model.NewIntVar(0, 7, f'hafta_fazla_{p.id}_{hafta}')
-                        model.Add(fazla >= hafta_nobet - 1)
-                        model.Add(fazla >= 0)
-                        penalties.append(fazla * WEIGHT_HOMOJEN)
-
-                # Max aralık penceresi (SOFT): nöbetler arasında çok uzun boşluk olmasın
-                # max_aralik = ideal_aralik + tolerans
-                tolerans = max(2, ideal_aralik // 2)
-                max_aralik = ideal_aralik + tolerans
-                # Sert üst sınır: ideal_aralik * 2'den büyük boşluklar için 5x ceza
-                sert_ust_sinir = ideal_aralik * 2
-                if max_aralik < self.gun_sayisi:
-                    for baslangic in range(1, self.gun_sayisi - max_aralik + 1):
-                        pencere_gunleri = list(range(baslangic, baslangic + max_aralik + 1))
-                        pencere_nobet = sum(
-                            x[p.id, g, s]
-                            for g in pencere_gunleri if 1 <= g <= self.gun_sayisi
-                            for s in range(self.slot_sayisi)
-                        )
-                        # Pencere içinde en az 1 nöbet olsun (SOFT)
-                        bos_pencere = model.NewBoolVar(f'bos_pencere_{p.id}_{baslangic}')
-                        model.Add(pencere_nobet == 0).OnlyEnforceIf(bos_pencere)
-                        model.Add(pencere_nobet >= 1).OnlyEnforceIf(bos_pencere.Not())
-                        penalties.append(bos_pencere * WEIGHT_HOMOJEN)
-
-                # Kademeli ceza: sert_ust_sinir penceresi (büyük boşluklar için 5x)
-                if sert_ust_sinir < self.gun_sayisi:
-                    for baslangic in range(1, self.gun_sayisi - sert_ust_sinir + 1):
-                        pencere_gunleri = list(range(baslangic, baslangic + sert_ust_sinir + 1))
-                        pencere_nobet = sum(
-                            x[p.id, g, s]
-                            for g in pencere_gunleri if 1 <= g <= self.gun_sayisi
-                            for s in range(self.slot_sayisi)
-                        )
-                        buyuk_bosluk = model.NewBoolVar(f'buyuk_bosluk_{p.id}_{baslangic}')
-                        model.Add(pencere_nobet == 0).OnlyEnforceIf(buyuk_bosluk)
-                        model.Add(pencere_nobet >= 1).OnlyEnforceIf(buyuk_bosluk.Not())
-                        penalties.append(buyuk_bosluk * WEIGHT_HOMOJEN * 5)
+            maliyetler = yerlesim_cezalari(
+                model, p, kisi_gun_atama, self.gun_tipleri,
+                hedef_toplam=self.hedefler.get(p.id, {}).get('hedef_toplam', 0),
+                gun_sayisi=self.gun_sayisi,
+            )
+            penalties.extend(maliyet * WEIGHT_HOMOJEN for maliyet in maliyetler)
 
         # S5b. Max ara gün (112 profili) — SABİT üst sınır, SOFT ceza.
         # ⚠️ KÖR-HARD DEĞİL: H4 (min ara gün, hard) ile makas kurup gevşetme

@@ -1093,6 +1093,13 @@ def gun_bazli_fizibilite_kontrolu(
     for pid, manuel_set in manuel_gunler.items():
         personel = personel_map[pid]
         for gun in sorted(manuel_set):
+            if personel.ay_basi_dinlenmede(gun, ara_gun):
+                return _fizibilite_sonucu(
+                    'INFEASIBLE', kod='MANUEL_ARA_GUN_CAKISMASI',
+                    mesaj=f'{_ad(pid)} için {gun}. gün önceki ayın nöbetiyle çakışıyor.',
+                    oneri='Önceki ayın son nöbetini ve sabit atamanın tarihini kontrol edin.',
+                    detay={'personel_id': pid, 'gun': gun, 'ara_gun': ara_gun},
+                )
             if gun in personel.mazeret_gunleri and (pid, gun) not in onayli_mazeret_gunleri:
                 return _fizibilite_sonucu(
                     'INFEASIBLE',
@@ -1135,10 +1142,7 @@ def gun_bazli_fizibilite_kontrolu(
                 )
 
     def musait_mi(pid: int, gun: int) -> bool:
-        return (
-            gun not in personel_map[pid].mazeret_gunleri
-            or (pid, gun) in onayli_mazeret_gunleri
-        )
+        return personel_map[pid].gun_musait(gun, ara_gun, (pid, gun) in onayli_mazeret_gunleri)
 
     kvc = kvc_uyeleri(personeller)
     for gun in gunler:
@@ -1150,25 +1154,36 @@ def gun_bazli_fizibilite_kontrolu(
             )
         musait_ids = [pid for pid in pids if musait_mi(pid, gun)]
         if len(musait_ids) < slot_sayisi:
-            mazeretli_ids = [pid for pid in pids if pid not in set(musait_ids)]
-            mazeretli_adlar = _adlar(mazeretli_ids)
+            dinlenen_ids = {pid for pid in pids if personel_map[pid].ay_basi_dinlenmede(gun, ara_gun)}
+            uygun_veya_dinlenen = set(musait_ids) | dinlenen_ids
+            mazeretli_adlar = _adlar([pid for pid in pids if pid not in uygun_veya_dinlenen])
+            dinlenen_adlar = _adlar([pid for pid in pids if pid in dinlenen_ids])
+            dinlenme_notu = (
+                f' {", ".join(dinlenen_adlar)} önceki aydaki nöbet nedeniyle dinleniyor.'
+                if dinlenen_adlar else ''
+            )
+            mazeret_notu = (
+                f' {", ".join(mazeretli_adlar)} izinli veya mazeretli.'
+                if mazeretli_adlar else ''
+            )
             eksik = slot_sayisi - len(musait_ids)
             return _fizibilite_sonucu(
                 'INFEASIBLE',
                 kod='GUNLUK_MAZERET_KAPASITESI',
                 mesaj='Bir günde görevleri dolduracak kadar müsait personel yok.',
-                oneri='Bu gündeki mazeretleri gözden geçirin, personel ekleyin veya slot sayısını azaltın.',
+                oneri=('Önceki ayın son nöbetlerini ve bu günün kadrosunu kontrol edin.' if dinlenen_adlar else
+                       'Bu gündeki mazeretleri gözden geçirin, personel ekleyin veya slot sayısını azaltın.'),
                 detay={
                     'aciklama': (
                         f'{gun}. gün {slot_sayisi} görev var, ama yalnız {len(musait_ids)} '
-                        f'personel müsait ({eksik} kişi eksik). O gün mazeretli/izinli olanlar: '
-                        f'{", ".join(mazeretli_adlar) if mazeretli_adlar else "yok"}.'
+                        f'personel müsait ({eksik} kişi eksik).{dinlenme_notu}{mazeret_notu}'
                     ),
                     'gun': gun,
                     'gereken': slot_sayisi,
                     'musait': len(musait_ids),
                     'eksik': eksik,
                     'mazeretli_adlar': mazeretli_adlar,
+                    'ay_basi_dinlenen_adlar': dinlenen_adlar,
                     'musait_adlar': _adlar(musait_ids),
                 },
             )
@@ -1537,7 +1552,7 @@ def kapasite_hesapla(gun_sayisi: int, gun_tipleri: Dict[int, str],
         musait = {t: 0 for t in GUN_TIPLERI}
         p.musait_gunler = set()
         for g, tip in gun_tipleri.items():
-            if g not in p.mazeret_gunleri or (p.id, g) in onayli:
+            if p.gun_musait(g, ara_gun, (p.id, g) in onayli):
                 musait[tip] += 1
                 p.musait_gunler.add(g)
         p.musait_tipler = musait

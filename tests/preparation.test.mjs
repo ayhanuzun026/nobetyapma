@@ -19,6 +19,7 @@ function preparation() {
     personelListesi: Array.from({ length: 20 }, (_, i) =>
       ({ id: i + 1, ad: 'P' + i, hedef: { ...planned } })),
     manuelAtamalar: [], kurallar: [], araGunIstisnalari: [], birlikteIstisnalari: [],
+    aySonuCakismalari: () => [], aySonuPlanlamayaHazir: async () => true,
     gorevKisitlamalari: [], kisitlamaIstisnalari: [], kilitliHedefler: {},
     gorevKotaOverrides: {}, gorevHavuzlari: {}, getOzelGorevler: () => [],
     normalizeGorevAdi: s => s, hedeflerBayatMi: () => false,
@@ -59,6 +60,14 @@ test('capacity action uses the current plan and stops before the final solve', a
   ui.document.getElementById = id => ({ value: id === 'inp-gunluk' ? '3' : '0' });
   await ui.hedefKapasitesiniDogrula(btn);
   assert.deepEqual(requests, [[2026, 10, 31, 0, 3, 'kapasite']]);
+  assert.equal(btn.disabled, false);
+  ui.aySonuPlanlamayaHazir = async (liste, kapasite) => {
+    assert.equal(liste, false);
+    assert.equal(kapasite, true);
+    return false;
+  };
+  await ui.hedefKapasitesiniDogrula(btn);
+  assert.equal(requests.length, 1);
   assert.equal(btn.disabled, false);
   ui.hedeflerBayatMi = () => true;
   await ui.hedefKapasitesiniDogrula(btn);

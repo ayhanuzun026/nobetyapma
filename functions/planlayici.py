@@ -220,6 +220,7 @@ def _hedef_hizli_on_kontrolu(
     gorevler: List[SolverGorev],
     manuel_atamalar: Optional[List[SolverAtama]] = None,
     saat_degerleri: Optional[Dict[str, int]] = None,
+    ara_gun: int = 2,
 ) -> Optional[HedefSonuc]:
     """Hedef CP-SAT modelinden önce kesin, ucuz kapasite çelişkilerini bulur.
 
@@ -269,8 +270,7 @@ def _hedef_hizli_on_kontrolu(
 
     def uygun_mu(personel, gun: int) -> bool:
         pid = normalize_id(personel.id)
-        return gun not in (getattr(personel, "mazeret_gunleri", set()) or set()) \
-            or (pid, gun) in onayli_mazeretler
+        return personel.gun_musait(gun, ara_gun, (pid, gun) in onayli_mazeretler)
 
     # Aynı gün her slot için farklı kişi gerekir. Bir günün aday sayısı
     # slot sayısından azsa, görev/havuz ayrıntılarına bakmadan çözüm yoktur.
@@ -307,6 +307,8 @@ def _hedef_hizli_on_kontrolu(
             ],
             "debug": {"gun_aciklari": gun_aciklari[:20], "kaynak": "hizli_on_kontrol"},
         }
+        if any(p.ay_basi_dinlenmede(ilk["gun"], ara_gun) for p in personeller):
+            tani["oneriler"].insert(0, "Önceki ayın son iki nöbet gününü ve ay başındaki dinlenme süresini kontrol edin.")
         cuma_onerisi_ekle(tani, [a["gun"] for a in gun_aciklari if a["gun_tipi"] == "cum"])
         stats = {
             "status": "INFEASIBLE",
@@ -408,6 +410,10 @@ def plan_girdi_hash(data: Dict) -> str:
     personel_girdileri = []
     for p in sorted(personeller, key=lambda p: p.id):
         kayit = asdict(p)
+        # Haftanın günü yıl ve aydan türetilir. Eski, devirsiz planların imzasını koru.
+        kayit.pop("ayin_ilk_hafta_gunu", None)
+        if not kayit.get("onceki_ay_nobetleri"):
+            kayit.pop("onceki_ay_nobetleri", None)
         # Hesaplanan görev kotaları da önizleme sonrasında istemciye yazılır.
         # Kullanıcının kota düzenlemesi frontend'de planı geçersizleştirir.
         for alan in ('hedef_tipler', 'gorev_kotalari', 'musait_gunler', 'musait_tipler'):
@@ -481,7 +487,9 @@ DEFAULT_PLAN_UYGULAMA = {
     "gun_iskeleti_kullan": True,
     "gun_iskeleti_toleransi": 1,
     "gun_iskeleti_hard": False,
-    "gun_iskeleti_sadakat_agirligi": 4000,
+    # Otomatik iskelet bir başlangıç önerisidir. Tarih tercihleri ve
+    # dinlenme aralıkları bu öneriye sadakatten daha değerli olmalı.
+    "gun_iskeleti_sadakat_agirligi": 120,
 }
 
 
@@ -803,6 +811,20 @@ def plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi) -> List[Solver
     from parsers import parse_manuel_atamalar
 
     atamalar = parse_manuel_atamalar(data, personeller, gorevler, gun_sayisi)
+    dinlenenler = {p.id: p for p in personeller if p.onceki_ay_nobetleri}
+    ara_gun = _safe_capacity_int(data.get("araGun"), 2)
+
+    def dinlenmeyi_dogrula(atama):
+        kisi = dinlenenler.get(atama.personel_id)
+        if kisi and kisi.ay_basi_dinlenmede(atama.gun, ara_gun):
+            ilk_uygun = max(kisi.onceki_ay_nobetleri) + ara_gun + 1
+            raise ValueError(
+                f"{kisi.ad} için {atama.gun}. gün sabit nöbeti önceki ayın son nöbetiyle çakışıyor. "
+                f"{ara_gun} boş gün için en erken {ilk_uygun}. gün nöbet yazılabilir."
+            )
+
+    for atama in atamalar:
+        dinlenmeyi_dogrula(atama)
     kilitler = data.get("kilitler") or data.get("kilitliHucreler")
     if not kilitler:
         return atamalar
@@ -815,6 +837,7 @@ def plan_sabit_atamalari(data, personeller, gorevler, gun_sayisi) -> List[Solver
     kisiler = {normalize_id(p.id) for p in personeller}
     dolu = {(m.gun, m.slot_idx): normalize_id(m.personel_id) for m in atamalar}
     for k in sorted(kilitli, key=lambda a: (a.gun, a.slot_idx)):
+        dinlenmeyi_dogrula(k)
         if k.personel_id not in kisiler or not 1 <= k.gun <= gun_sayisi or not 0 <= k.slot_idx < len(gorevler):
             raise ValueError("Kilitli hücrenin personeli, günü veya görevi geçersiz.")
         hucre = (k.gun, k.slot_idx)
@@ -1105,6 +1128,7 @@ def ortak_plan_uret(
         gorevler=gorevler,
         manuel_atamalar=manuel_atamalar,
         saat_degerleri=saat_degerleri,
+        ara_gun=ara_gun,
     )
     if hizli_on_kontrol is not None:
         return {

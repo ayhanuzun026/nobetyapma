@@ -3,6 +3,7 @@ Request verisi parse fonksiyonları — endpoint'ler arası tekrarı kaldırır.
 """
 
 import math
+from datetime import date, timedelta
 from typing import List, Dict, Set
 
 from utils import (
@@ -197,6 +198,40 @@ def build_gun_tipleri(yil: int, ay: int, gun_sayisi: int, resmi_tatiller: list) 
     return {g: gun_tipi_hesapla(yil, ay, g, resmi_tatiller) for g in range(1, gun_sayisi + 1)}
 
 
+def _takvimi_uygula(data: Dict, personeller: List[SolverPersonel]) -> List[SolverPersonel]:
+    """Sadece seçili aydan hemen önceki iki tarihteki aktif kadro kimliklerini kabul et."""
+    kayit = data.get("oncekiAyNobetleri", {})
+    if not isinstance(kayit, dict):
+        raise ValueError("Önceki ayın nöbetleri tarih ve personel listesi biçiminde olmalı.")
+    if not kayit and ("ay" not in data or "yil" not in data):
+        return personeller
+    try:
+        ilk = date(int(data["yil"]), int(data["ay"]), 1)
+        gunler = {(ilk - timedelta(days=k)).isoformat(): 1 - k for k in (1, 2)}
+    except (KeyError, ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("Nöbet takvimi için geçerli bir yıl ve ay gerekli.") from exc
+    kisiler = {p.id: p for p in personeller}
+    for p in personeller:
+        p.ayin_ilk_hafta_gunu = ilk.weekday()
+    for tarih, kimlikler in kayit.items():
+        if tarih not in gunler:
+            raise ValueError("Önceki ayın yalnızca son iki gününe ait nöbetler kullanılabilir.")
+        if not isinstance(kimlikler, list):
+            raise ValueError(f"{tarih} nöbetçileri liste olmalı.")
+        for kimlik in kimlikler:
+            if (type(kimlik) not in (str, int, float)
+                    or isinstance(kimlik, str) and not kimlik.strip()
+                    or isinstance(kimlik, float) and not math.isfinite(kimlik)):
+                raise ValueError(f"{tarih} için geçersiz personel kimliği.")
+            kisi = kisiler.get(normalize_id(kimlik))
+            if kisi is None:
+                raise ValueError(f"{tarih} için kadroda bulunmayan nöbetçi var. Önceki ayı kontrol edin.")
+            if gunler[tarih] in kisi.onceki_ay_nobetleri:
+                raise ValueError(f"{tarih} nöbetçilerinde aynı kişi iki kez seçilmiş.")
+            kisi.onceki_ay_nobetleri.add(gunler[tarih])
+    return personeller
+
+
 # ============================================
 # KAPASİTE (nobet_kapasite) PARSERLERİ
 # ============================================
@@ -223,7 +258,7 @@ def parse_kapasite_personeller(data: Dict) -> List[SolverPersonel]:
             **adalet_alanlari,
         ))
 
-    return personeller
+    return _takvimi_uygula(data, personeller)
 
 
 # ============================================
@@ -327,7 +362,7 @@ def parse_solver_personeller_hedef(data: Dict) -> List[SolverPersonel]:
             **adalet_alanlari,
         ))
 
-    return personeller
+    return _takvimi_uygula(data, personeller)
 
 
 def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> List[SolverPersonel]:
@@ -434,7 +469,7 @@ def parse_solver_personeller_coz(data: Dict, gorevler: List[SolverGorev]) -> Lis
                 raise ValueError(f"{p.ad} için nöbet sayısı girilen görev bulunamadı.")
     _yedek_sinirlarini_uygula(data, gorevler, personeller)
     _ekip_desteklerini_uygula(data, gorevler, personeller)
-    return personeller
+    return _takvimi_uygula(data, personeller)
 
 
 def _yedek_sinirlarini_uygula(data, gorevler, personeller):
