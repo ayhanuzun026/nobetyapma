@@ -18,8 +18,11 @@ test('Çalışma planı seçilen biçimleri nöbete, izin ve raporlara uygular, 
   assert.deepEqual(stil(ilk[0]),['FFFFFF',true,'000000']);
   assert.deepEqual(stil(ilk[2]),['FFFF00',true,'000000']);
   assert.equal(ilk[3].kalin,true);
+  assert.deepEqual(stil(ilk[4]),['00B0F0',true,'000000']);
+  assert.deepEqual(stil(temel.satirlar[1].gunler[0]),['B7DEE8',true,'000000']);
   const bicimler = {nobet:{renk:'#112233',kalin:false}, raporlar:{renk:'ffcc00',kalin:false},
-    nobetIzinleri:{renk:'220011',kalin:false}, yillikIzinler:{renk:'red',kalin:'false'}};
+    nobetIzinleri:{renk:'220011',kalin:false}, otomatikNobetIzinleri:{renk:'#ccffee',kalin:true},
+    yillikIzinler:{renk:'red',kalin:'false'}};
   const yeni = plan(ekip,[0,0,0,0,0],{bicimler});
   const hucreler = yeni.satirlar[0].gunler;
   assert.deepEqual(stil(hucreler[0]),['112233',false,'FFFFFF']);
@@ -28,9 +31,49 @@ test('Çalışma planı seçilen biçimleri nöbete, izin ve raporlara uygular, 
   assert.deepEqual(stil(hucreler[4]),['220011',false,'FFFFFF']);
   const otomatik = yeni.satirlar[1].gunler[0];
   assert.ok(otomatik.otomatik);
-  assert.deepEqual(stil(otomatik),stil(hucreler[4]));
+  assert.deepEqual(stil(otomatik),['CCFFEE',true,'000000']);
   assert.deepEqual(yeni.gunler,temel.gunler);
   assert.deepEqual(yeni.satirlar.map(s=>s.kalan),temel.satirlar.map(s=>s.kalan));
+});
+
+test('Tarihli nöbet izni aylık tercih ve bakiye olmadan da korunur, eksik mevcut uyarılır', () => {
+  const ekip = Array.from({length:44},(_,i) => kisi(i));
+  const gunler = Array.from({length:5},()=>['nobetIzinleri']);
+  gunler[0].unshift('mazeretler');
+  Object.assign(ekip[0],{bakiye:0,gunler});
+  ekip[1].izin = true;
+  const r = plan(ekip,Array(5).fill(44));
+  for (const h of r.satirlar[0].gunler) {
+    assert.deepEqual([h.metin,h.renk,h.otomatik,h.sabah],['Nöbet İzni','00B0F0',false,false]);
+  }
+  assert.equal(r.satirlar[0].kalan,0);
+  for (const g of r.gunler) {
+    assert.deepEqual([g.ilk,g.sabah,g.izin,g.eksik],[43,43,0,1]);
+    assert.ok(r.uyarilar.some(u => u.startsWith(g.gun + '. gün · 1 kişi eksik')));
+  }
+});
+
+test('Resmî tatil ve hafta sonu nöbet, nöbet ertesi ve boş hücreler gri, özel kayıtlar kendi rengindedir', () => {
+  const ekip = [
+    kisi(1,{gunler:[['nobet'],[],[],[],['nobet']]}),
+    kisi(2,{gunler:[[],[],[],[],[],['nobet']]}),
+    kisi(3,{gunler:[[],[],[],[],['nobetIzinleri'],['yillikIzinler'],['raporlar']]})
+  ];
+  const hedefler = Array(7).fill(1), tatiller = ['5'];
+  const r = plan(ekip,hedefler,{tatiller});
+  const [a,b,c] = r.satirlar.map(s => s.gunler);
+  assert.deepEqual(a.slice(4).map(h => [h.metin,h.renk]),
+    [['08:00-08:00','BFBFBF'],['__','BFBFBF'],['','BFBFBF']]);
+  assert.deepEqual(b.slice(4).map(h => [h.metin,h.renk]),
+    [['','BFBFBF'],['08:00-08:00','BFBFBF'],['__','BFBFBF']]);
+  assert.deepEqual(c.slice(4).map(h => h.renk),['00B0F0','FFFF00','FF0000']);
+  const bicimler = {tatil:{renk:'#123456'},nobet:{renk:'#ffdd99',kalin:false}};
+  const ozel = plan(ekip,hedefler,{tatiller,bicimler});
+  const h = ozel.satirlar[0].gunler;
+  assert.equal(h[0].renk,'FFDD99');
+  assert.equal(h[4].kalin,false);
+  assert.ok(h.slice(4).every(g => g.renk === '123456' && g.yaziRengi === 'FFFFFF'));
+  assert.deepEqual(ozel.gunler,r.gunler);
 });
 
 test('Sabah mevcuduna yalnız ana ekibin öğleden önce başlayan vardiyaları bir kez girer', () => {

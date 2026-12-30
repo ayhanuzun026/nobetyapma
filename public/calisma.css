@@ -151,6 +151,7 @@
   cursor: text;
 }
 .cb-satir label span { font-variant-numeric: tabular-nums; }
+:is(#calisma-liste,#calisma-plan) .cb-satir .cb-bicim { grid-column: 1 / 3; cursor: pointer; }
 :is(#calisma-liste,#calisma-plan) .cb-satir input {
   display: block;
   box-sizing: border-box;
@@ -195,6 +196,7 @@
 @container (max-width: 304px) {
   .cb-satir { grid-template-columns: minmax(0,1fr) 44px 35px; }
   .cb-satir label { grid-column: 1 / -1; }
+  :is(#calisma-liste,#calisma-plan) .cb-satir .cb-bicim { grid-column: 1; }
   .cb-baslik span:first-child { display: none; }
 }
 @media(max-width:640px) {

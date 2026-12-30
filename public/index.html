@@ -5,11 +5,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Nöbet Robotu Pro v2</title>
-  <link rel="stylesheet" href="/calisma.css">
+  <link rel="stylesheet" href="/calisma.css?v=20261230-2">
   <script defer src="/vendor/jszip.min.js"></script>
   <script defer src="/calisma-sablon.js"></script>
-  <script defer src="/calisma-plan.js"></script>
-  <script defer src="/calisma-arayuz.js"></script>
+  <script defer src="/calisma-plan.js?v=20261230-2"></script>
+  <script defer src="/calisma-arayuz.js?v=20261230-2"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"
     integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
@@ -973,8 +973,8 @@
       padding: 4px;
     }
 
-    .preview-weekend {
-      background: #fef3c7;
+    .custom-table .preview-weekend > :is(td, th) {
+      background: #BFBFBF;
     }
 
     .preview-empty {
@@ -1028,6 +1028,9 @@
       overflow-wrap:anywhere; cursor:grab; user-select:none;
     }
     #son-izgara button.degisti { color:#075e52; background:#cff5ed; border-color:#4eb5a1; }
+    #son-izgara .preview-weekend button.degisti:not([aria-pressed="true"]) {
+      background:transparent; color:#064e43; border:2px solid #0b7268;
+    }
     #son-izgara button[aria-pressed="true"] { color:white; background:#2458ac; }
     #son-izgara button:enabled:hover, #son-izgara button.hedef { outline:2px solid #2563eb; outline-offset:-2px; }
     #son-izgara button:disabled { opacity:1; color:#64748b; background:#e2e8f0; }
@@ -15312,6 +15315,12 @@
       }).join('');
     }
 
+    // Nöbet hesabında perşembe veya cuma sayılan resmî tatiller de gri gösterilir.
+    function nobetTatilMi(tarih) {
+      const hafta = tarih.getDay();
+      return hafta === 0 || hafta === 6 || resmiTatiller.some(t => Number(t.gun) === tarih.getDate());
+    }
+
     function onizlemeGuncelle() {
       if (!hesaplananListe) return;
       if (!cozumGecerliMi()) {
@@ -15503,11 +15512,8 @@
 
       for (let d = 1; d <= gunSayisi; d++) {
         const tarih = new Date(yil, ay - 1, d);
-        const tip = getGunTipi(yil, ay, d);
-        const isWeekend = tip === 'cmt' || tip === 'pzr';
-
         const tr = document.createElement('tr');
-        if (isWeekend) tr.classList.add('preview-weekend');
+        if (nobetTatilMi(tarih)) tr.classList.add('preview-weekend');
 
         let html = `
       <td>${String(d).padStart(2, '0')}.${String(ay).padStart(2, '0')}.${yil}</td>
@@ -15761,7 +15767,6 @@
 
       for (let d = 1; d <= gunSayisi; d++) {
         const tarih = new Date(yil, ay - 1, d);
-        const tip = getGunTipi(yil, ay, d);
         const gunAdi = gunIsimleri[tarih.getDay()];
 
         const rowData = [
@@ -15778,9 +15783,8 @@
         row.height = 21;
         row.alignment = { horizontal: 'center', vertical: 'middle', shrinkToFit: true };
 
-        // Hafta sonu sarı
-        if (tip === 'cmt' || tip === 'pzr') {
-          row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE699' } };
+        if (nobetTatilMi(tarih)) {
+          row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFBFBFBF' } };
         }
       }
 
@@ -16133,7 +16137,7 @@
         ${sutunlar.map(g => `<th>${escapeHtml(g.ad)}</th>`).join('')}</tr></thead>
         <tbody>${gunler.map(gun => {
           const tip = getGunTipi(yil, ay, gun);
-          return `<tr class="${tip === 'cmt' || tip === 'pzr' ? 'preview-weekend' : ''}">
+          return `<tr class="${nobetTatilMi(new Date(yil, ay - 1, gun)) ? 'preview-weekend' : ''}">
             <th scope="row">${gun} · ${GUN_TIPI_LABEL[tip]}</th>
             ${sutunlar.map((_, slot) => `<td><button data-gun="${gun}" data-slot="${slot}" aria-pressed="false"></button></td>`).join('')}
           </tr>`;
@@ -16369,9 +16373,14 @@
       nobet:         {ad:'Nöbet',      metin:'08:00-08:00'},
       mazeretler:    {ad:'Mazeret',    metin:''},
       yillikIzinler: {ad:'Yıllık izin',metin:'Yİ'},
-      nobetIzinleri: {ad:'Nöbet izni', metin:'Nİ'},
+      nobetIzinleri: {ad:'Tarihli nöbet izni', metin:'Nİ'},
       egitimler:     {ad:'Eğitim',     metin:'Eğ'},
       raporlar:      {ad:'Rapor',      metin:'Rp'}
+    };
+    const CALISMA_BICIMLERI = {
+      ...CALISMA_TURLERI,
+      otomatikNobetIzinleri: {ad:'Otomatik nöbet izni', metinTuru:'nobetIzinleri'},
+      tatil: {ad:'Hafta sonu ve resmî tatil'}
     };
 
     function calismaListesiModeli(liste, yil, ay) {
@@ -16401,7 +16410,8 @@
         });
         return {ad:adlar.get(id), gunler};
       });
-      return {yil, ay, gunSayisi, satirlar, sayilar, birlesen};
+      const tatiller = resmiTatiller.map(t => Number(t.gun));
+      return {yil, ay, gunSayisi, satirlar, sayilar, birlesen, tatiller};
     }
 
     function calismaExcelOlustur(model, metinler) {
@@ -16435,16 +16445,16 @@
       ws.getRow(1).height = 32;
 
       // Açıklamalar tablonun üstünde kalır. Günler C5'ten, personel B6'dan başlar.
-      const turler = Object.keys(CALISMA_TURLERI).filter(tur => sayilar[tur]);
+      const turler = Object.keys(CALISMA_BICIMLERI).filter(tur => sayilar[tur]);
       turler.forEach((tur, i) => {
-        const {ad} = CALISMA_TURLERI[tur];
+        const {ad, metinTuru = tur} = CALISMA_BICIMLERI[tur];
         const {renk, kalin} = bicimler[tur];
         const yazi = CalismaPlan.yaziRengi(renk);
         const ilk = i * 2 + 1;
         ws.mergeCells(2, ilk, 2, ilk + 1);
         ws.mergeCells(3, ilk, 3, ilk + 1);
         yaz(2, ilk, `${ad} · ${sayilar[tur]}`, renk, yazi, true);
-        yaz(3, ilk, metinler[tur] || null, renk, yazi, kalin);
+        yaz(3, ilk, metinler[metinTuru] || null, renk, yazi, kalin);
       });
       ws.getRow(2).height = 19;
       ws.getRow(3).height = 21;
@@ -16453,13 +16463,13 @@
       yaz(5, 1, 'Sıra', koyu, acik, true);
       yaz(5, 2, 'Personel', koyu, acik, true, 'left');
       const gunAdlari = ['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
-      const haftaSonu = [];
+      const tatil = [];
       for (let i = 0; i < gunSayisi; i++) {
         const gun = new Date(yil, ay - 1, i + 1).getDay();
-        haftaSonu[i] = model.plan?.gunler[i].tatil ?? (gun === 0 || gun === 6);
+        tatil[i] = model.plan?.gunler[i].tatil ?? CalismaPlan.tatilMi(gun, i + 1, model.tatiller);
         ws.getColumn(i + 3).width = 14;
-        yaz(4, i + 3, gunAdlari[gun], haftaSonu[i] ? '0F766E' : '315470', acik, true);
-        yaz(5, i + 3, i + 1, haftaSonu[i] ? '115E59' : koyu, acik, true);
+        yaz(4, i + 3, gunAdlari[gun], tatil[i] ? '0F766E' : '315470', acik, true);
+        yaz(5, i + 3, i + 1, tatil[i] ? '115E59' : koyu, acik, true);
       }
       ws.getRow(4).height = ws.getRow(5).height = 20;
       satirlar.forEach(({ad, gunler}, i) => {
@@ -16468,15 +16478,15 @@
         yaz(satir, 2, ad, zemin, koyu, true, 'left');
         let satirSayisi = 1;
         gunler.forEach((isaretler, j) => {
-          const bosRenk = haftaSonu[j] ? 'E8F1F5' : zemin;
-          // Mazeret dolgu rengini belirler. Aynı gündeki nöbet veya izin metni korunur.
+          // Tarihli nöbet izninin rengi mazeretle çakışsa da korunur.
           const renk = model.plan ? isaretler.renk :
+            isaretler.includes('nobetIzinleri') ? bicimler.nobetIzinleri.renk :
             isaretler.includes('mazeretler') ? bicimler.mazeretler.renk :
-            isaretler.length > 1 ? 'FED7AA' : bicimler[isaretler[0]]?.renk;
+            isaretler.length > 1 ? 'FED7AA' : CalismaPlan.gunRengi(tatil[j], isaretler[0], bicimler);
           const degerler = model.plan ? isaretler.metin.split('\n').filter(Boolean) : isaretler.map(tur => metinler[tur]).filter(Boolean);
           const kalin = model.plan ? isaretler.kalin : isaretler.some(tur => metinler[tur] && bicimler[tur].kalin);
           const hucre = yaz(satir, j + 3, degerler.length ? degerler.join('\n') : null,
-            renk || bosRenk, renk ? CalismaPlan.yaziRengi(renk) : koyu, kalin);
+            renk || zemin, renk ? CalismaPlan.yaziRengi(renk) : koyu, kalin);
           if (degerler.length) {
             hucre.numFmt = '@';
             const satirAdedi = degerler.reduce((n, s) => n + Math.ceil(s.length / 12), 0);
@@ -16502,37 +16512,49 @@
       const plan = onek === 'cp';
       kutu.innerHTML = `<div class="cb-satir cb-baslik" aria-hidden="true">
         <span>Tür · Adet</span><span>Excel metni</span><span>Zemin</span><span>Kalın</span></div>`;
-      const satirlar = Object.entries(CALISMA_TURLERI).map(([tur, {ad, metin}]) => {
+      const alanlar = Object.entries(CALISMA_BICIMLERI).filter(([tur]) => plan || tur !== 'otomatikNobetIzinleri');
+      const satirlar = alanlar.map(([tur, {ad, metin}]) => {
         const satir = document.createElement('div');
         satir.className = 'cb-satir';
-        satir.innerHTML = `
+        satir.innerHTML = metin == null
+          ? `<label class="cb-bicim" for="${onek}-renk-${tur}">${ad}</label>`
+          : `
           <label for="${onek}-${tur}">${ad}<span>${model.sayilar[tur]}</span></label>
-          <input id="${onek}-${tur}" type="text" maxlength="40" aria-label="${ad}">
-          <input id="${onek}-renk-${tur}" type="color" aria-label="${ad} zemin rengi">
-          <input id="${onek}-kalin-${tur}" type="checkbox" aria-label="${ad} kalın yazı">`;
-        const [etiket, girdi, renk, kalin] = satir.children;
-        girdi.name = tur;
-        girdi.value = metinler[tur] ?? metin;
-        if (plan) girdi.dataset.tur = tur;
-        else girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
-        if (tur === 'mazeretler') {
-          girdi.placeholder = 'Yalnızca renk';
-          girdi.title = 'Boş bırakırsanız mazeretler sadece seçili zemin rengiyle gösterilir.';
+          <input id="${onek}-${tur}" type="text" maxlength="40" aria-label="${ad}">`;
+        satir.insertAdjacentHTML('beforeend', `<input id="${onek}-renk-${tur}" type="color" aria-label="${ad} zemin rengi">`);
+        if ('kalin' in model.bicimler[tur]) {
+          satir.insertAdjacentHTML('beforeend', `<input id="${onek}-kalin-${tur}" type="checkbox" aria-label="${ad} kalın yazı">`);
+        }
+        const etiket = satir.firstElementChild, girdi = satir.querySelector('[type=text]');
+        const renk = satir.querySelector('[type=color]'), kalin = satir.querySelector('[type=checkbox]');
+        if (girdi) {
+          girdi.name = tur;
+          girdi.value = metinler[tur] ?? metin;
+          if (plan) girdi.dataset.tur = tur;
+          else girdi.required = tur !== 'mazeretler' && model.sayilar[tur] > 0;
+          if (tur === 'mazeretler') {
+            girdi.placeholder = 'Yalnızca renk';
+            girdi.title = 'Boş bırakırsanız mazeretler sadece seçili zemin rengiyle gösterilir.';
+          }
         }
         function goster() {
           const stil = model.bicimler[tur];
           renk.value = '#' + stil.renk;
           renk.title = ad + ' · #' + stil.renk;
-          kalin.checked = stil.kalin;
+          if (kalin) kalin.checked = stil.kalin;
           etiket.style.backgroundColor = renk.value;
           etiket.style.color = '#' + CalismaPlan.yaziRengi(stil.renk);
-          etiket.style.fontWeight = girdi.style.fontWeight = stil.kalin ? '700' : '400';
+          etiket.style.fontWeight = stil.kalin ? '700' : '400';
+          if (girdi) girdi.style.fontWeight = etiket.style.fontWeight;
         }
-        renk.oninput = kalin.onchange = () => {
-          model.bicimler[tur] = {renk:renk.value.slice(1).toUpperCase(), kalin:kalin.checked};
+        function guncelle() {
+          model.bicimler[tur].renk = renk.value.slice(1).toUpperCase();
+          if (kalin) model.bicimler[tur].kalin = kalin.checked;
           goster();
           degisti();
-        };
+        }
+        renk.oninput = guncelle;
+        if (kalin) kalin.onchange = guncelle;
         kutu.appendChild(satir);
         goster();
         return {girdi,goster};
@@ -16548,7 +16570,7 @@
         degisti();
       };
       kutu.appendChild(alt);
-      return {girdiler:satirlar.map(s => s.girdi), yenile};
+      return {girdiler:satirlar.map(s => s.girdi).filter(Boolean), yenile};
     }
 
     function calismaListesiAc(liste = hesaplananListe, taslakGuncel = null) {
@@ -16580,6 +16602,19 @@
       let tercihler;
       try { tercihler = JSON.parse(localStorage.getItem(anahtar)); } catch {}
       model.bicimler = CalismaPlan.bicimler(tercihler);
+      // Eski ortak renk yeni tarihli izin rengiyle aynıysa otomatik izin açık mavi kalsın.
+      if (tercihler?.nobetIzinleri && !tercihler.otomatikNobetIzinleri) {
+        const {nobetIzinleri, otomatikNobetIzinleri} = model.bicimler;
+        const varsayilanlar = CalismaPlan.bicimler();
+        const tarihliRenk = varsayilanlar.nobetIzinleri.renk;
+        otomatikNobetIzinleri.kalin = nobetIzinleri.kalin;
+        if (nobetIzinleri.renk !== tarihliRenk) otomatikNobetIzinleri.renk = nobetIzinleri.renk;
+        nobetIzinleri.renk = tarihliRenk;
+        // Eski panel, başka bir rengi değiştirince eğitimin eski varsayılanını da kaydediyordu.
+        if (model.bicimler.egitimler.renk === varsayilanlar.egitimler.renk) {
+          model.bicimler.egitimler.kalin = varsayilanlar.egitimler.kalin;
+        }
+      }
       function bicimKaydet() {
         if (CANLI_TEST_MODU) return;
         try { localStorage.setItem(anahtar, JSON.stringify(model.bicimler)); }

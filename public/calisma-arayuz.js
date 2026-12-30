@@ -7,12 +7,11 @@
   const kilitli = 'Liste veya dönem değişti. Güncel listeyi yeniden açın.';
 
   function ac(model, duzenlenen, guncel, bitti, bicimDegisti) {
-    const {ay,yil,gunSayisi,satirlar} = model;
+    const {ay,yil,gunSayisi,satirlar,tatiller} = model;
     const esc = escapeHtml;
     const ayAdi = AY_ISIMLERI[ay] + ' ' + yil;
     const takvim = Array.from({length:gunSayisi}, (_,i) => new Date(yil,ay-1,i+1).getDay());
-    const tatiller = resmiTatiller.map(t => Number(t.gun));
-    const isGunu = i => takvim[i] > 0 && takvim[i] < 6 && !tatiller.includes(i+1);
+    const isGunu = i => !CalismaPlan.tatilMi(takvim[i], i+1, tatiller);
     const aylik = takvim.filter((_,i) => isGunu(i)).length * 8;
     // Komşu aylarda nöbet olmadığı varsayımıyla bitişik hafta sonunu dahil et.
     const oncekiBos = takvim[0] === 1 ? 2 : takvim[0] === 0 ? 1 : 0;
@@ -59,13 +58,14 @@
               </label>`).join('')}
               <label>Aylık saat<input type="number" id="cp-saat" min="0" max="744" step="0.5" value="${aylik}"></label>
             </div>
-            <p>Hafta sonu ve resmî tatillerde otomatik mesai yok. Mazeretli iş gününde mesai, seçtiğiniz mazeret rengiyle gösterilir. Nöbet izni isteyen kişiye o gün öncelik verilir.</p>
+            <p>Hafta sonu ve resmî tatillerde otomatik mesai yok. Mazeretli iş gününde mesai, seçtiğiniz mazeret rengiyle gösterilir. İki nöbet izni türü aynı Excel metnini kullanır.</p>
           </details>
           <details open>
             <summary>Sabah mevcudu · günlük alt sınır</summary>
             <div class="cp-grid">${[44,46,44,44,44].map((n,i) => `<label>${gunAdlari[i+1]}
               <input type="number" min="0" max="9999" id="cp-taban-${i+1}" value="${n}"></label>`).join('')}</div>
-            <p>12.00’den önce başlayan her vardiya bir kişi sayılır. Sırayla dağıtılan izinler alt sınırı korur. Mazeretle birleşen izinlerde sayı düşerse uyarı verilir.</p>
+            <p>12.00’den önce başlayan her vardiya bir kişi sayılır. Personelin bildirdiği tarihli nöbet izni, mevcut alt sınırın altına düşse de plana yazılır. Eksik kişi sayısı önizlemede görünür.</p>
+            <p>Otomatik dağıtımda mazeretli günlere öncelik verilir. Diğer günlerde alt sınır korunur.</p>
             <details><summary>Belirli günlerin sınırını değiştir</summary>
               <div class="cp-grid">${takvim.map((w,i) => !isGunu(i) ? '' : `<label>${i+1} ${gunAdlari[w]}
                 <input type="number" min="0" max="9999" id="cp-gun-${i+1}" placeholder="Haftalık"></label>`).join('')}</div>
@@ -75,7 +75,7 @@
             <summary>Personel, izin tercihleri ve fazla mesai</summary>
             <div class="cp-sira"><p role="status" id="cp-tercih"></p><button type="button" id="cp-yenile">Tercihleri yenile</button></div>
             <p id="cp-eslesme"></p>
-            <p>Yalnızca ana ekip sayılır ve işaretli kişilere 8’er saat izin verilir. Fazla saati boş bırakırsanız tahmin edilir. Mesai alanına kişiye özel vardiya yazabilirsiniz.</p>
+            <p>Yalnızca ana ekip sayılır. Otomatik dağıtımda işaretli kişilere 8’er saat izin verilir. Tarihli nöbet izinleri için kutuyu işaretlemeniz gerekmez. Fazla saati boş bırakırsanız tahmin edilir.</p>
             <p>Ay sınırında yalnızca bitişik hafta sonları boş varsayılır. Önceki ve sonraki boş günleri ve önceki ayın son durumunu kontrol edin. Otomatik izinle en çok 4 gün boşluk bırakılır. İzin ve rapor dönüşünde ilk iş günü mesaiye ayrılır.</p>
             <div class="cp-tablo"><table aria-label="Personel ayarları" id="cp-kisiler"></table></div>
           </details>
@@ -347,7 +347,7 @@
         ${plan.satirlar.map(s => `<tr><th>${esc(s.ad)}<small>${s.baslangic} → ${s.kalan} saat</small></th>${s.gunler.map((h,j) => {
           const id = s.id + ':' + (j+1);
           const kilit = elleMesai.has(id);
-          const renk = h.renk ? '#' + h.renk : h.haftaSonu ? '#e6edf2' : '';
+          const renk = h.renk ? '#' + h.renk : '';
           const metin = esc(h.metin);
           const cevir = h.otomatik || kilit ? `<button type="button" data-cevir="${id}">${metin}<small>${kilit ? 'Geri al' : 'Mesaiye çevir'}</small></button>` : metin;
           const yazi = h.yaziRengi ? '#' + h.yaziRengi : '#173548';
@@ -377,7 +377,7 @@
       al('hata').textContent = '';
       try {
         const sayilar = {...model.sayilar};
-        sayilar.nobetIzinleri += plan.gunler.reduce((n,g) => n+g.izin,0);
+        sayilar.otomatikNobetIzinleri = plan.gunler.reduce((n,g) => n+g.izin,0);
         const buffer = sablon
           ? await CalismaSablon.yaz(sablon,{ay,yil,gunSayisi,satirlar:aktarim,saat})
           : await calismaExcelOlustur({...model,satirlar:plan.satirlar,sayilar,plan},metinler).xlsx.writeBuffer();

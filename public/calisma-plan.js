@@ -9,20 +9,31 @@
     nobet:         {renk:'FFFFFF', kalin:true},
     mazeretler:    {renk:'FFC000', kalin:false},
     yillikIzinler: {renk:'FFFF00', kalin:true},
-    nobetIzinleri: {renk:'B7DEE8', kalin:true},
-    egitimler:     {renk:'E0F2FE', kalin:false},
-    raporlar:      {renk:'FF0000', kalin:true}
+    nobetIzinleri: {renk:'00B0F0', kalin:true},
+    otomatikNobetIzinleri: {renk:'B7DEE8', kalin:true},
+    egitimler:     {renk:'E0F2FE', kalin:true},
+    raporlar:      {renk:'FF0000', kalin:true},
+    tatil:         {renk:'BFBFBF'}
   };
   // Tarayıcıda saklanan tercihlerden yalnızca geçerli renkleri ve kalınlıkları al.
   function bicimler(tercih) {
     return Object.fromEntries(Object.entries(temelBicimler).map(([tur, temel]) => {
       const secim = tercih?.[tur];
       const renk = typeof secim?.renk === 'string' ? secim.renk.replace(/^#/,'').toUpperCase() : '';
-      return [tur, {
-        renk:/^[0-9A-F]{6}$/.test(renk) ? renk : temel.renk,
-        kalin:typeof secim?.kalin === 'boolean' ? secim.kalin : temel.kalin
-      }];
+      const stil = {renk:/^[0-9A-F]{6}$/.test(renk) ? renk : temel.renk};
+      if ('kalin' in temel) stil.kalin = typeof secim?.kalin === 'boolean' ? secim.kalin : temel.kalin;
+      return [tur, stil];
     }));
+  }
+
+  function tatilMi(hafta, gun, tatiller = []) {
+    return hafta === 0 || hafta === 6 || tatiller.includes(gun);
+  }
+
+  // Nöbet ve nöbet ertesi dahil, izin veya başka özel kaydı olmayan günlerin zemini.
+  function gunRengi(tatil, tur, stiller) {
+    if (tatil && (!tur || tur === 'nobet')) return stiller.tatil.renk;
+    return stiller[tur]?.renk || null;
   }
 
   // Zeminin bağıl parlaklığına göre daha yüksek kontrast veren yazıyı seç.
@@ -89,12 +100,12 @@
     }
     const m = {...varsayilan,...metinler};
     const stiller = bicimler(tercih);
-    const resmi = new Set(tatiller.map(Number));
+    const resmi = tatiller.map(Number);
     const kilitler = new Set(elleMesai);
     const uyarilar = [];
     const gunler = Array.from({length:gunSayisi}, (_, i) => {
       const gun = i+1, hafta = new Date(yil,ay-1,gun).getDay();
-      const tatil = hafta === 0 || hafta === 6 || resmi.has(gun);
+      const tatil = tatilMi(hafta, gun, resmi);
       const hedef = tatil ? 0 : Number(hedefler[i]);
       if (!Number.isSafeInteger(hedef) || hedef < 0) throw new Error(gun + '. gün için minimum personel sayısı girin.');
       return {gun,tatil,hedef,ilk:0,sabah:0,izin:0,ozel:0,eksik:0};
@@ -112,6 +123,7 @@
         const nobet = isaretler.has('nobet');
         const mz = isaretler.has('mazeretler');
         const sabit = kisi.sabit?.[i];
+        // Tarihli nöbet izni sabit kayıttır. Saat ve mevcut sınırları yalnızca dağıtımda uygulanır.
         const diger = [...isaretler].filter(t => t !== 'mazeretler' && t !== 'nobet');
         const sabitIzin = !nobet && !diger.length && !ertesi && sabit &&
           [m.yillikIzinler,m.raporlar,'İzin- Rapor','Rapor','Yİ','Rp'].includes(String(sabit).trim());
@@ -119,11 +131,11 @@
         const ilkIsGunu = donus && !tatil && !izin;
         const uyar = mesaj => uyarilar.push(ad + ' · ' + gun + '. gün · ' + mesaj);
         const normal = !nobet && !diger.length && !ertesi && !tatil;
-        let metin = '', renk = null, kalin = false, saatDegeri = 0;
+        let metin = '', kalin = false, saatDegeri = 0;
+        let renk = gunRengi(tatil, diger[0] || (nobet ? 'nobet' : null), stiller);
         if (nobet || diger.length) {
           const turler = nobet ? ['nobet',...diger] : diger;
           metin = turler.map(t => m[t]).filter(Boolean).join('\n');
-          renk = stiller[diger[0] || 'nobet'].renk;
           kalin = turler.some(t => stiller[t].kalin);
           saatDegeri = nobet ? saatHesapla(m.nobet) : isaretler.has('nobetIzinleri') ? 0 : 8;
           if (turler.length > 1) uyar('Aynı gündeki sabit kayıtları kontrol edin.');
@@ -172,7 +184,7 @@
       gun.izin++;
       if (ozel) gun.ozel++;
       Object.assign(s.satir.gunler[i], {
-        metin:m.nobetIzinleri, ...stiller.nobetIzinleri, yaziRengi:yaziRengi(stiller.nobetIzinleri.renk),
+        metin:m.nobetIzinleri, ...stiller.otomatikNobetIzinleri, yaziRengi:yaziRengi(stiller.otomatikNobetIzinleri.renk),
         otomatik:true, ozel, sabah:false
       });
     }
@@ -203,6 +215,6 @@
     return {satirlar:ekip.map(s => s.satir),gunler,uyarilar};
   }
 
-  globalThis.CalismaPlan = Object.freeze({hesapla, sabahMi, saatHesapla, vardiya, bicimler, yaziRengi,
+  globalThis.CalismaPlan = Object.freeze({hesapla, sabahMi, saatHesapla, vardiya, bicimler, yaziRengi, tatilMi, gunRengi,
     varsayilan:Object.freeze(varsayilan)});
 })();

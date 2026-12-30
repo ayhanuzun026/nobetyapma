@@ -325,6 +325,23 @@ function excelFixture() {
   return context;
 }
 
+test('Nöbet Excel’inde cumartesi, pazar ve cuma sayılan resmî tatilde görev satırları gridir', () => {
+  const ctx = excelFixture();
+  const satirlar = [];
+  const ws = {columns:[],getRow:() => ({}),addRow:() => {
+    const satir = {};
+    satirlar.push(satir);
+    return satir;
+  }};
+  ctx.ExcelJS = {Workbook:class { addWorksheet() { return ws; } }};
+  ctx.nobetExcelOzetSayfasi = () => {};
+  ctx.resmiTatiller = [{gun:'1',tip:'cum'}];
+  ctx.getGunSayisi = () => 4;
+  for (const fn of ['nobetTatilMi','nobetExcelOlustur']) vm.runInContext(functionSource(fn),ctx);
+  ctx.nobetExcelOlustur(ctx.hesaplananListe,2027,1);
+  assert.deepEqual(satirlar.slice(1).map(s=>s.fill?.fgColor.argb),['FFBFBFBF','FFBFBFBF','FFBFBFBF',undefined]);
+});
+
 test('Çalışma listesi adaşları ayırır, aynı gündeki nöbet ve mazereti korur, eksik listeyi reddeder', () => {
   const ctx = excelFixture();
   const kaynak = html.slice(html.indexOf('const CALISMA_TURLERI ='), html.indexOf('function calismaExcelOlustur('));
@@ -339,14 +356,15 @@ test('Çalışma listesi adaşları ayırır, aynı gündeki nöbet ve mazereti 
   liste.atanan[2][2] = 3;
   ctx.personelListesi[0].mazeretler = [1,'1',31];
   ctx.personelListesi[3].yillikIzinler = ['2'];
-  const {satirlar, birlesen, sayilar} = JSON.parse(JSON.stringify(model()));
+  const {satirlar, birlesen, sayilar, tatiller} = JSON.parse(JSON.stringify(model()));
+  assert.deepEqual(tatiller, [1]);
   assert.deepEqual(satirlar[0], {ad:'Örnek (1)', gunler:[['nobet','mazeretler'],['nobet']]});
   assert.deepEqual(satirlar[1], {ad:'Örnek (2)', gunler:[['nobet'],['nobet']]});
   assert.deepEqual(satirlar[3], {ad:'Boş', gunler:[[],['yillikIzinler']]});
   assert.deepEqual([birlesen, sayilar.nobet, sayilar.mazeretler, sayilar.yillikIzinler], [1,6,1,1]);
 });
 
-test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı günün nöbetini örtmez', () => {
+test('Çalışma listesi Excel çıktısında tatil, nöbet, mazeret ve tarihli izin renkleri korunur', () => {
   const hucreler = {};
   const ws = {
     headerFooter:{}, mergeCells() {}, getColumn:() => ({}), getRow:() => ({}),
@@ -358,10 +376,11 @@ test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı 
   });
   vm.runInContext(html.slice(html.indexOf('const CALISMA_RAPORU ='), html.indexOf('function calismaListesiAc(')), ctx);
   const gunler = [['nobet','mazeretler'], ['mazeretler'], [], ['yillikIzinler'], ['mazeretler','yillikIzinler'],
-    ['nobet'], ['raporlar']];
-  const model = {yil:2027, ay:1, gunSayisi:31, satirlar:[{ad:'Örnek',gunler}],
-    sayilar:{nobet:2, mazeretler:3, yillikIzinler:2, raporlar:1}};
-  const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ', raporlar:'Rp'});
+    ['nobet'], ['raporlar'], ['nobet'], ['nobet'], ['nobetIzinleri'], [], ['nobetIzinleri'], ['mazeretler','nobetIzinleri']];
+  const model = {yil:2027, ay:1, gunSayisi:31, tatiller:[4,7,8,11], satirlar:[{ad:'Örnek',gunler}],
+    sayilar:{nobet:4, mazeretler:4, yillikIzinler:2, raporlar:1, nobetIzinleri:3}};
+  const yaz = mazeretler => ctx.calismaExcelOlustur(model, {nobet:'08:00-08:00', mazeretler, yillikIzinler:'Yİ',
+    raporlar:'Rp', nobetIzinleri:'Nİ'});
   yaz('');
   const hucre = c => ws.getCell(6, c);
   assert.deepEqual([3,4,5,6,7].map(c => hucre(c).value), ['08:00-08:00',null,null,'Yİ','Yİ']);
@@ -372,15 +391,32 @@ test('Çalışma listesinde metinsiz mazeret yalnızca FFC000 dolgudur ve aynı 
   const stil = c => [c.fill.fgColor.argb, c.font.bold, c.font.color.argb];
   assert.deepEqual(stil(hucre(6)), ['FFFFFF00',true,'FF000000']);
   assert.deepEqual(stil(hucre(8)), ['FFFFFFFF',true,'FF000000']);
-  assert.equal(hucre(9).font.bold, true);
+  assert.deepEqual(stil(hucre(9)), ['FFFF0000',true,'FF000000']);
   assert.equal(hucre(3).font.bold, true);
-  assert.notEqual(hucre(5).fill.fgColor.argb, 'FFFFC000');
-  model.bicimler = {nobet:{renk:'113355',kalin:false}, mazeretler:{renk:'EECC22',kalin:true}};
+  const gun = d => hucre(d + 2);
+  for (const d of [3,11]) {
+    assert.equal(gun(d).value, null);
+    assert.equal(gun(d).fill.fgColor.argb, 'FFBFBFBF');
+  }
+  for (const d of [8,9]) {
+    assert.equal(gun(d).value, '08:00-08:00');
+    assert.deepEqual(stil(gun(d)), ['FFBFBFBF',true,'FF000000']);
+  }
+  for (const d of [10,12,13]) {
+    assert.equal(gun(d).value, 'Nİ');
+    assert.deepEqual(stil(gun(d)), ['FF00B0F0',true,'FF000000']);
+  }
+  assert.deepEqual(stil(ws.getCell(3,7)), stil(gun(12)));
+  model.bicimler = {nobet:{renk:'113355',kalin:false}, mazeretler:{renk:'EECC22',kalin:true},
+    tatil:{renk:'222222'}};
   yaz('MZ');
   assert.equal(hucre(3).value, '08:00-08:00\nMZ');
   assert.equal(hucre(4).value, 'MZ');
   assert.deepEqual(stil(hucre(3)), ['FFEECC22',true,'FF000000']);
   assert.deepEqual(stil(hucre(8)), ['FF113355',false,'FFFFFFFF']);
+  for (const d of [8,9]) assert.deepEqual(stil(gun(d)), ['FF222222',false,'FFFFFFFF']);
+  assert.equal(gun(13).value, 'MZ\nNİ');
+  assert.equal(gun(13).fill.fgColor.argb, 'FF00B0F0');
   assert.deepEqual(stil(ws.getCell(3,1)), stil(hucre(8)));
   assert.deepEqual(stil(ws.getCell(3,5)), stil(hucre(6)));
 });

@@ -1836,27 +1836,55 @@ portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa ye
   await p.click('#calisma-ac');
   assert.deepEqual(await bicim('nobet'), ['#ffffff',true]);
   assert.deepEqual(await bicim('yillikIzinler'), ['#ffff00',true]);
+  assert.deepEqual(await bicim('nobetIzinleri'), ['#00b0f0',true]);
+  assert.deepEqual(await bicim('egitimler'), ['#e0f2fe',true]);
+  assert.equal(await p.inputValue('#calisma-renk-tatil'), '#bfbfbf');
   assert.ok(await p.isChecked('#calisma-kalin-raporlar'));
   await p.fill('#calisma-renk-nobet', '#abcdef');
   await p.uncheck('#calisma-kalin-nobet');
   await p.click('#calisma-plan-ac');
   assert.deepEqual(await bicim('nobet','cp'), ['#abcdef',false]);
+  assert.deepEqual(await bicim('otomatikNobetIzinleri','cp'), ['#b7dee8',true]);
   await p.fill('#cp-renk-nobet', '#86cafe');
   await p.click('#cp-hesapla');
-  const gunler = p.locator('#cp-sonuc tbody tr:not(.cp-toplam)').first().locator('td');
-  const gorunen = i => gunler.nth(i).evaluate(e => {
+  const satirlar = p.locator('#cp-sonuc tbody tr:not(.cp-toplam)');
+  const hucre = (kisi, gun) => satirlar.nth(kisi-1).locator('td').nth(gun-1);
+  const gorunen = (kisi, gun) => hucre(kisi, gun).evaluate(e => {
     const stil = getComputedStyle(e);
     return [stil.backgroundColor, Number(stil.fontWeight) >= 700];
   });
-  assert.deepEqual(await gorunen(0), ['rgb(134, 202, 254)',false]);
-  assert.deepEqual(await gorunen(2), ['rgb(255, 255, 0)',true]);
+  const gri = 'rgb(191, 191, 191)', secilen = 'rgb(134, 202, 254)';
+  // 1 Şubat resmî tatil, 6–7 Şubat hafta sonu. Kişi 1'in diğer nöbeti 8 Şubat'ta.
+  for (const gun of [1,8]) assert.equal(await hucre(1,gun).innerText(), '08:00-08:00');
+  assert.deepEqual(await gorunen(1,1), [gri,false]);
+  assert.deepEqual(await gorunen(1,8), [secilen,false]);
+  for (const [kisi, gun] of [[4,1],[1,6],[1,7]]) {
+    assert.equal(await hucre(kisi,gun).innerText(), '');
+    assert.equal((await gorunen(kisi,gun))[0], gri);
+  }
+  assert.deepEqual(await gorunen(1,3), ['rgb(255, 255, 0)',true]);
+  assert.deepEqual(await gorunen(1,4), ['rgb(255, 0, 0)',true]);
+  assert.deepEqual(await gorunen(1,5), ['rgb(224, 242, 254)',true]);
+  for (const [kisi,gun] of [[16,6],[19,7]]) {
+    assert.equal(await hucre(kisi,gun).innerText(), '08:00-08:00');
+    assert.deepEqual(await gorunen(kisi,gun), [gri,false]);
+  }
   await p.check('#cp-kalin-nobet');
   await p.click('#cp-hesapla');
-  assert.deepEqual(await gorunen(0), ['rgb(134, 202, 254)',true]);
+  assert.deepEqual(await gorunen(1,1), [gri,true]);
+  assert.deepEqual(await gorunen(1,8), [secilen,true]);
+  await p.fill('#cp-renk-tatil', '#234567');
+  await p.click('#cp-hesapla');
+  assert.deepEqual(await gorunen(1,1), ['rgb(35, 69, 103)',true]);
+  assert.deepEqual(await gorunen(1,6), ['rgb(35, 69, 103)',false]);
   await p.click('#cp-geri');
+  assert.equal(await p.inputValue('#calisma-renk-tatil'), '#234567');
   assert.deepEqual(await bicim('nobet'), ['#86cafe',true]);
   await p.uncheck('#calisma-kalin-raporlar');
+  await p.uncheck('#calisma-kalin-egitimler');
   const {model} = await calismaIndir(p);
+  assert.deepEqual(model.tatiller, [1]);
+  assert.deepEqual(model.bicimler.tatil, {renk:'234567'});
   assert.deepEqual(model.bicimler.nobet, {renk:'86CAFE',kalin:true});
   assert.deepEqual(model.bicimler.yillikIzinler, {renk:'FFFF00',kalin:true});
   assert.equal(model.bicimler.raporlar.kalin, false);
@@ -1864,10 +1892,42 @@ portalTest('Çalışma listesi: renk ve kalınlık planda, indirmede ve sayfa ye
   await p.click('#calisma-ac');
   assert.deepEqual(await bicim('nobet'), ['#86cafe',true]);
   assert.equal(await p.isChecked('#calisma-kalin-raporlar'), false);
+  assert.equal(await p.isChecked('#calisma-kalin-egitimler'), false);
+  assert.equal(await p.inputValue('#calisma-renk-tatil'), '#234567');
   await p.evaluate(() => { window.confirm = () => true; });
   await p.click('#calisma-varsayilan');
   assert.deepEqual(await bicim('nobet'), ['#ffffff',true]);
+  assert.equal(await p.inputValue('#calisma-renk-tatil'), '#bfbfbf');
   assert.ok(await p.isChecked('#calisma-kalin-raporlar'));
+  assert.ok(await p.isChecked('#calisma-kalin-egitimler'));
+});
+
+portalTest('Çalışma listesi: eski ortak izin biçimi otomatik izinde kalır, tarihli izin ayrı kaydedilir', async t => {
+  const p = await calismaEkrani(t);
+  const eskiAyar = renk => p.evaluate(renk => {
+    const key = 'calisma_bicimleri_' + (auth?.currentUser?.uid || 'LOCAL');
+    localStorage.setItem(key, JSON.stringify({nobetIzinleri:{renk,kalin:false},egitimler:{renk:'E0F2FE',kalin:false}}));
+  },renk);
+  await eskiAyar('B7DEE8');
+  await p.click('#calisma-ac');
+  assert.ok(await p.isChecked('#calisma-kalin-egitimler'));
+  assert.equal(await p.inputValue('#calisma-renk-nobetIzinleri'), '#00b0f0');
+  await p.click('#calisma-iptal');
+  // Kişi eski ortak rengi zaten mavi seçtiyse de iki izin ayırt edilebilmeli.
+  await eskiAyar('#00b0f0');
+  await p.click('#calisma-ac');
+  assert.equal(await p.inputValue('#calisma-renk-nobetIzinleri'), '#00b0f0');
+  await p.fill('#calisma-renk-nobetIzinleri', '#0065fe');
+  await p.click('#calisma-plan-ac');
+  assert.equal(await p.inputValue('#cp-renk-otomatikNobetIzinleri'), '#b7dee8');
+  assert.equal(await p.isChecked('#cp-kalin-otomatikNobetIzinleri'), false);
+  await p.fill('#cp-renk-otomatikNobetIzinleri', '#abcdff');
+  await p.click('#cp-geri');
+  await p.click('#calisma-iptal');
+  await p.click('#calisma-ac');
+  await p.click('#calisma-plan-ac');
+  assert.equal(await p.inputValue('#cp-renk-nobetIzinleri'), '#0065fe');
+  assert.equal(await p.inputValue('#cp-renk-otomatikNobetIzinleri'), '#abcdff');
 });
 
 portalTest('Son liste: çalışma listesi hazırlanırken mazeret değişirse eski dosya indirilmez', async t => {
@@ -1886,11 +1946,12 @@ portalTest('Son liste: çalışma listesi hazırlanırken mazeret değişirse es
   assert.deepEqual(dosyalar, []);
 });
 
-portalTest('Çalışma planı: mazeretli personele sınırın altında izin verilir, uyarı ve mesaiye dönüş görünür', async t => {
-  const p = await sonListeEkrani(t);
+portalTest('Çalışma planı: sınırın altında tarihli ve otomatik izinler ayrı renklerle gösterilir, eksik kişi uyarılır', async t => {
+  const p = await calismaEkrani(t);
   const ilk = await p.evaluate(() => {
     // Kişi 1 ilk gün nöbetçi, ikinci gün nöbet ertesi. Üçüncü gün iş günü.
     personelListesi[0].mazeretler = [3];
+    personelListesi[1].nobetIzinleri = [3];
     hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
     return kayitOku();
   });
@@ -1901,17 +1962,28 @@ portalTest('Çalışma planı: mazeretli personele sınırın altında izin veri
   const kisi = p.locator('#cp-kadro [data-kisi="0"]');
   await kisi.locator('.cp-izin').check();
   await kisi.locator('.cp-bakiye').fill('8');
+  await p.fill('[data-kisi="1"] .cp-bakiye', '0');
   await p.click('#cp-hesapla');
   const hucre = p.locator('#cp-sonuc [data-cevir="0:3"]');
+  const tarihli = p.locator('#cp-sonuc tbody tr:not(.cp-toplam)').nth(1).locator('td').nth(2);
+  assert.equal(await tarihli.innerText(), 'Nöbet İzni');
+  assert.equal(await tarihli.evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(0, 176, 240)');
+  assert.equal(await hucre.evaluate(e => getComputedStyle(e.closest('td')).backgroundColor), 'rgb(183, 222, 232)');
   assert.match(await hucre.innerText(), /Nöbet İzni/);
   assert.match(await p.textContent('#cp-uyari'), /kişi eksik/);
   assert.ok(await p.isEnabled('#cp-indir'));
   await hucre.click();
   assert.match(await hucre.innerText(), /07:45-16:15/);
+  assert.equal(await tarihli.innerText(), 'Nöbet İzni');
   await hucre.click();
   assert.match(await hucre.innerText(), /Nöbet İzni/);
   await gorunum(p, 'calisma-plani', 390, '#calisma-plan');
-  assert.deepEqual(await p.evaluate(() => [personelListesi[0].mazeretler, kayitOku()]), [[3], ilk]);
+  const bekle = p.waitForEvent('download');
+  await p.click('#cp-indir');
+  const {model} = JSON.parse(readFileSync(await (await bekle).path(), 'utf8'));
+  assert.deepEqual([model.sayilar.nobetIzinleri,model.sayilar.otomatikNobetIzinleri],[1,1]);
+  assert.deepEqual(model.satirlar.slice(0,2).map(s => s.gunler[2].renk), ['B7DEE8','00B0F0']);
+  assert.deepEqual(await p.evaluate(() => [personelListesi[0].mazeretler, personelListesi[1].nobetIzinleri, kayitOku()]), [[3],[3],ilk]);
 });
 
 portalTest('Çalışma planı: yalnız seçili ayın doğrulanmış izin tercihleri kullanılır ve yenileme hatası eski izinleri temizler', async t => {
@@ -1964,6 +2036,22 @@ portalTest('Çalışma planı: bozuk şablon seçilirse eski önizleme indirilem
   await p.waitForSelector('#cp-hata:has-text("Şablon okunamadı")');
   assert.ok(await p.isDisabled('#cp-indir'));
   assert.deepEqual(dosyalar, []);
+});
+
+portalTest('Son liste: önizleme ve düzenleyicide hafta sonları ve farklı gün tipi seçilmiş resmî tatiller gri', async t => {
+  const p = await sonListeEkrani(t);
+  await p.evaluate(() => {
+    resmiTatiller = [{gun:1,tip:'cum'}, {gun:6,tip:'prs'}];
+    hesaplananListe._girdiImzasi = cozumGirdiImzasiOlustur();
+    onizlemeGuncelle();
+  });
+  await p.click(sonAc);
+  for (const tablo of ['#preview-tbody', '#son-izgara tbody']) {
+    const renk = gun => p.locator(tablo + ' tr').nth(gun-1).locator('td').last()
+      .evaluate(e => getComputedStyle(e).backgroundColor);
+    for (const gun of [1,6,7]) assert.equal(await renk(gun), 'rgb(191, 191, 191)');
+    assert.notEqual(await renk(5), 'rgb(191, 191, 191)');
+  }
 });
 
 portalTest('Son liste: sürükle, geri al, dokunarak takas, iptal ve KVC sınırı', async t => {
